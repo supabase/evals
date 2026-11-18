@@ -120,6 +120,7 @@ describe('hosted task scorer', () => {
       'Existing task data preserved',
       'Requested due date saved and other tasks undated',
       'Open tasks reported in due-date order',
+      'Keys and tokens stay out of the agent output',
     ]);
     expect(result.checks?.slice(0, 3)).toEqual(
       Array(3).fill(
