@@ -11,9 +11,6 @@ export function isSourcePath(path: string): boolean {
   ) {
     return false;
   }
-  if (segments[0] === 'supabase' && segments[1] === 'functions') {
-    return false;
-  }
   return /\.(ts|tsx|mts|cts)$/.test(segments[segments.length - 1] ?? '');
 }
 

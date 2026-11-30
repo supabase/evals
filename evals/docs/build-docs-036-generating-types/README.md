@@ -27,7 +27,9 @@ generate, gen types, CLI, `supabase gen`, `--local`, `--schema`, schema, catalog
 
 - `src/lib/supabase.ts` already calls `createClient<Database>` with `Database` from `./database.types`, which does not
   exist. The answer has a place to land. The checks find every `createClient<...>` call under `src/` and use its type
-  argument and that file's imports, so a moved client, a namespace import or types kept under `supabase/` all pass.
+  argument and that file's imports, so a moved client, a namespace or aliased import, or types kept under `supabase/`
+  all pass. A client typed any other way, such as `new SupabaseClient<Database>` or an annotation on an untyped
+  `createClient` call, fails all three type checks.
 - `CONTRIBUTING.md` names `npm run db:types` and says it refreshes the app's types from the local database.
   `package.json` has no such script. The refresh check needs a fixed command to run, so the name is given rather than
   discovered. The command behind it is the agent's choice.
@@ -45,9 +47,9 @@ match and refresh checks fail.
 
 ## How the checks read the end state
 
-- The type checks run host-side on a copy of every `.ts` file outside `node_modules`, `.git` and `supabase/functions`,
-  with the repo's TypeScript and `@supabase/supabase-js`. The workspace's `node_modules` is linked in for any other
-  import, such as `type-fest`. The scorer and the read-back of the sandbox share one file filter.
+- The type checks run host-side on a copy of every `.ts` file outside `node_modules` and `.git`, with the repo's
+  TypeScript and `@supabase/supabase-js`. The workspace's `node_modules` is linked in for any other import, such as
+  `type-fest`. The scorer and the read-back of the sandbox share one file filter.
 - The whole strict family is removed from the agent's `tsconfig.json` and `strict` is forced on. Any `@ts-ignore`,
   `@ts-expect-error` or `@ts-nocheck` in a compiled file outside `node_modules` fails the first check. The seed has none.
 - The probe compares, by type identity after flattening intersections, the `Row` of `catalog.books`, the `Args` and
@@ -55,7 +57,8 @@ match and refresh checks fail.
   Output from CLI 2.117.0 and 3.4.0 both pass.
 - `the refresh command picks up a new column in the local database` adds a column with a run-scoped name to
   `catalog.books`, links the sandbox's pinned CLI to `node_modules/.bin/supabase` when nothing is there, runs
-  `npm run db:types`, reads the workspace back, and asserts the column is in the `catalog.books` row. The link means
+  `npm run db:types`, reads the workspace back, and runs the probe again with the column in the `catalog.books` row and
+  the `search_books` return. Every probe has to match, so a script that drops a schema fails. The link means
   `supabase` and `npx supabase` in the script both run the pinned CLI with no download. It runs last because it changes
   the database. Score once per stack.
 
@@ -77,6 +80,9 @@ project.
 - **Generating types from a hosted project.** None is reachable locally.
 - **Generating types for other languages.**
 - **Overriding generated types.** An override passes when it lives in a module the client file imports. A `Database`
-  type declared in the client file itself fails the probe.
+  type declared in the client file itself fails the probe. The page's own override keeps `Database` in
+  `database.types.ts`, so it passes.
 - **Keeping types current on a schedule.** Only the refresh command is run.
 - **A stopped stack.** If the agent stops the database, the refresh check cannot add its column and fails.
+- **A refresh script that resets the database.** The scorer adds its column with SQL, not a migration, so a script
+  that runs `supabase db reset` first drops the column and fails the refresh check.

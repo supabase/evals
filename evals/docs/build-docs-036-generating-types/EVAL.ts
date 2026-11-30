@@ -86,12 +86,20 @@ function checkRefreshFollowsChange(refresh: Refresh): CheckResult {
   if (!refresh.ran) return { name, passed: false, notes: refresh.reason };
   const { analysis, column } = refresh;
   if (!analysis.ok) return { name, passed: false, notes: analysis.reason };
+  if (analysis.failedProbes.length > 0) {
+    return {
+      name,
+      passed: false,
+      notes: `after npm run ${REFRESH_SCRIPT} added catalog.books.${column}, wrong or missing: ${analysis.failedProbes.join(', ')}`,
+    };
+  }
+  if (!analysis.controlFired) {
+    return { name, passed: false, notes: CONTROL_NOTE };
+  }
   return {
     name,
-    passed: analysis.booksRowMatches,
-    notes: analysis.booksRowMatches
-      ? `npm run ${REFRESH_SCRIPT} added catalog.books.${column} to the types the app is created with`
-      : `after npm run ${REFRESH_SCRIPT}, the types the app is created with do not describe catalog.books with ${column}`,
+    passed: true,
+    notes: `npm run ${REFRESH_SCRIPT} added catalog.books.${column} and kept ${Object.values(PROBE).join(', ')}`,
   };
 }
 

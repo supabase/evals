@@ -87,11 +87,20 @@ function hasScript(hostWorkspace: string): boolean {
   }
 }
 
+const NOISE = [
+  /^> /,
+  /^A new version of Supabase CLI/,
+  /^We recommend updating regularly/,
+  /^Try rerunning the command with --debug/,
+];
+
 function lastLines(output: string): string {
   return output
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line.length > 0)
+    .filter(
+      (line) => line.length > 0 && !NOISE.some((noise) => noise.test(line))
+    )
     .slice(-3)
     .join(' | ')
     .slice(0, 300);

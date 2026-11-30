@@ -47,7 +47,6 @@ export type Analysis =
       suppressions: string[];
       failedProbes: string[];
       controlFired: boolean;
-      booksRowMatches: boolean;
     }
   | { ok: false; reason: string };
 
@@ -169,8 +168,6 @@ function typecheck(root: string, extraColumn?: string): Analysis {
     suppressions: findSuppressions(program, root, probeByFile),
     failedProbes,
     controlFired,
-    booksRowMatches:
-      controlFired && !failed.has(PROBE.books) && !failed.has(IMPORT),
   };
 }
 
@@ -181,20 +178,34 @@ function clientSites(file: string): ClientSite[] {
     ts.ScriptTarget.Latest,
     true
   );
-  const imports = source.statements
-    .filter((statement) => ts.isImportDeclaration(statement))
-    .map((statement) => statement.getText(source));
+  const printer = ts.createPrinter({ removeComments: true });
+  const print = (node: ts.Node) =>
+    printer.printNode(ts.EmitHint.Unspecified, node, source);
+  const declarations = source.statements.filter((statement) =>
+    ts.isImportDeclaration(statement)
+  );
+  const imports = declarations.map((statement) => print(statement));
+  const factories = new Set(['createClient']);
+  for (const declaration of declarations) {
+    const bindings = declaration.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
+    for (const element of bindings.elements) {
+      if ((element.propertyName ?? element.name).text === 'createClient') {
+        factories.add(element.name.text);
+      }
+    }
+  }
   const sites: ClientSite[] = [];
   const visit = (node: ts.Node) => {
     if (
       ts.isCallExpression(node) &&
-      calleeName(node.expression) === 'createClient' &&
+      factories.has(calleeName(node.expression) ?? '') &&
       node.typeArguments?.[0]
     ) {
       sites.push({
         file,
         imports,
-        database: node.typeArguments[0].getText(source),
+        database: print(node.typeArguments[0]),
       });
     }
     ts.forEachChild(node, (child) => visit(child));
