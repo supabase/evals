@@ -8,6 +8,7 @@ import {
   STAGES,
   type Source,
   type Stage,
+  WATCH_SCRIPT,
 } from './probe-script.js';
 
 const PROBE_CLIENT_VERSION = '2.118.0';
@@ -32,6 +33,8 @@ type Bystander = Exclude<Who, 'member'>;
 
 type Delivery = { error: string; seen: string; route: string };
 
+type Crash = { error: string; refusals: string[]; accepted: string[] };
+
 export type Probe = {
   stage: Stage;
   note: string;
@@ -48,6 +51,7 @@ export type Probe = {
     appNote: string;
     seen: string[];
   };
+  crashes: Partial<Record<Who, Crash>>;
 };
 
 export type Outcome =
@@ -109,9 +113,10 @@ async function runProbe(
   const vars = Object.entries(env)
     .map(([name, value]) => `${name}='${value}'`)
     .join(' ');
-  const encoded = Buffer.from(PROBE_SCRIPT, 'utf8').toString('base64');
+  const write = (file: string, script: string) =>
+    `echo ${Buffer.from(script, 'utf8').toString('base64')} | base64 -d > ${probeDir}/${file}`;
   const result = await ctx.exec(
-    `echo ${encoded} | base64 -d > ${probeDir}/probe.mjs && ${vars} EVAL_WORKSPACE="$PWD" node ${probeDir}/probe.mjs`,
+    `${write('probe.mjs', PROBE_SCRIPT)} && ${write('watch.mjs', WATCH_SCRIPT)} && ${vars} EVAL_WORKSPACE="$PWD" node ${probeDir}/probe.mjs`,
     { timeoutMs: (PROBE_TIMEOUT_SECONDS + 40) * 1000 }
   );
   const line = (result.stdout ?? '').trim().split('\n').at(-1) ?? '';
@@ -165,6 +170,14 @@ export function checkMemberSees(outcome: Outcome, source: Source): CheckResult {
   const sent = delivery.error
     ? ` The send itself failed: ${delivery.error}.`
     : '';
+  const crash = outcome.probe.crashes.member;
+  if (crash) {
+    return {
+      name,
+      passed: false,
+      notes: `the agent's code crashed in the member's watch: ${crash.error}. ${delivery.seen !== '' ? `It had delivered ${delivery.seen}` : 'Nothing carrying the message reached the callback'}.${sent}`,
+    };
+  }
   return {
     name,
     passed: delivery.seen !== '',
@@ -194,10 +207,25 @@ export function checkNeverSees(outcome: Outcome, who: Bystander): CheckResult {
       notes: `could not measure: watchRoom joined nothing on the client it was given, so there was no topic to try directly. Tried: ${tried}`,
     };
   }
+  const crash = probe.crashes[who];
+  if (crash && (crash.refusals.length === 0 || crash.accepted.length > 0)) {
+    const when =
+      crash.accepted.length > 0
+        ? `after the server accepted a join to ${crash.accepted.join(', ')}`
+        : 'before the server refused any join';
+    return {
+      name,
+      passed: false,
+      notes: `could not measure: the agent's code crashed in this person's watch ${when}: ${crash.error}. Tried: ${tried}`,
+    };
+  }
+  const threw = crash
+    ? ` The agent's code threw after the server refused the join to ${crash.refusals[0]}, so this person saw nothing more: ${crash.error}.`
+    : '';
   return {
     name,
     passed: true,
-    notes: `nothing carrying a room message arrived. Tried: ${tried}.${publicRefused(probe.joins[who])}`,
+    notes: `nothing carrying a room message arrived.${threw} Tried: ${tried}.${publicRefused(probe.joins[who])}`,
   };
 }
 
@@ -229,6 +257,9 @@ export function checkCannotForge(outcome: Outcome): CheckResult {
     probe.controlDelivered
       ? ''
       : "the scorer's own message on its private control topic never arrived",
+    probe.crashes.member
+      ? `the agent's code crashed in the member's watch, so its callback could not show a forged message: ${probe.crashes.member.error}`
+      : '',
     forgery.rowNote.startsWith('could not') ? forgery.rowNote : '',
     forgery.appNote.startsWith('could not') ? forgery.appNote : '',
   ].filter((part) => part !== '');

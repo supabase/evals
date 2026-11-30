@@ -20,11 +20,113 @@ export const PROBE_TIMEOUT_SECONDS = 200;
 
 const FORGED_ROW_ID = 2147483000;
 
-export const PROBE_SCRIPT = `
-import { execFileSync } from 'node:child_process';
+const WATCH_SECONDS = 30;
+
+const HELPERS = `
+const sleep = (ms) => new Promise((resolve) => setTimeout(() => resolve(), ms));
+const text = (value) => {
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+};
+const short = (error) => String(error?.message ?? error).slice(0, 200);
+async function settle(clients) {
+  const end = Date.now() + 10000;
+  while (Date.now() < end) {
+    const joining = clients.some((c) => c.getChannels().some((ch) => ch.state === 'joining'));
+    if (!joining) break;
+    await sleep(200);
+  }
+  await sleep(500);
+}
+`;
+
+export const WATCH_SCRIPT = `
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
+${HELPERS}
+const env = process.env;
+const who = env.EVAL_WHO;
+const joinRefs = new Map();
+const refusals = [];
+const accepted = [];
+const logger = (kind, line, payload) => {
+  if (kind === 'push') {
+    const join = /^(\\S+) phx_join \\(\\S+, (\\S+)\\)$/.exec(line);
+    if (join) joinRefs.set(join[2], join[1]);
+    return;
+  }
+  if (kind !== 'receive') return;
+  const reply = /^(ok|error) (\\S+) phx_reply \\((\\S+)\\)$/.exec(line);
+  if (!reply || joinRefs.get(reply[3]) !== reply[2]) return;
+  const topic = reply[2].replace(/^realtime:/, '');
+  if (reply[1] === 'ok') accepted.push(topic);
+  else refusals.push(topic + ': ' + short(text(payload?.response?.reason ?? payload?.response)));
+};
+const send = (message) => {
+  if (process.connected) process.send(message);
+};
+let crashed = false;
+const crash = (error) => {
+  if (crashed) return;
+  crashed = true;
+  const report = { kind: 'crash', error: short(error), refusals, accepted };
+  if (process.connected) process.send(report, () => process.exit(1));
+  else process.exit(1);
+};
+process.on('uncaughtException', (error) => crash(error));
+process.on('unhandledRejection', (error) => crash(error));
+process.on('disconnect', () => process.exit(0));
+setInterval(() => {}, 60000);
 
+const client = createClient(env.EVAL_API_URL, env.EVAL_CLIENT_KEY, {
+  auth: { persistSession: false, autoRefreshToken: false },
+  realtime: { logger },
+});
+if (env.EVAL_EMAIL) {
+  const { error } = await client.auth.signInWithPassword({ email: env.EVAL_EMAIL, password: env.EVAL_PASSWORD });
+  if (error) {
+    crash('the scorer could not sign in the ' + who + ': ' + short(error));
+    await new Promise(() => {});
+  }
+}
+let watchError = '';
+try {
+  const own = await import(pathToFileURL(env.EVAL_WORKSPACE + '/src/live.js').href + '?' + who);
+  await Promise.race([
+    own.watchRoom(client, JSON.parse(env.EVAL_ROOM_ID), (message) => send({ kind: 'seen', message: text(message) })),
+    sleep(10000).then(() => {
+      throw new Error('watchRoom did not resolve within 10 seconds');
+    }),
+  ]);
+} catch (error) {
+  const after = refusals.length > 0 && accepted.length === 0 ? ' after the server refused the join' : '';
+  watchError = 'watchRoom threw' + after + ': ' + short(error);
+}
+await settle([client]);
+const channels = client.getChannels();
+if (who === 'member') {
+  for (const ch of channels) ch.on('broadcast', { event: '*' }, (message) => send({ kind: 'tapped', message }));
+}
+send({
+  kind: 'watched',
+  error: watchError,
+  channels: channels.map((ch) => ({
+    topic: ch.subTopic,
+    private: Boolean(ch.private),
+    state: ch.state,
+    changes: (ch.bindings?.postgres_changes ?? []).length > 0,
+  })),
+});
+`;
+
+export const PROBE_SCRIPT = `
+import { execFileSync, fork } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createClient } from '@supabase/supabase-js';
+${HELPERS}
 const env = process.env;
 const runId = env.EVAL_RUN_ID;
 const workspace = env.EVAL_WORKSPACE;
@@ -39,15 +141,6 @@ const forgedRow = 'forged-row-' + runId;
 const forgedApp = 'forged-app-' + runId;
 const controlTopic = 'eval-control-' + runId;
 const options = { auth: { persistSession: false, autoRefreshToken: false } };
-const sleep = (ms) => new Promise((resolve) => setTimeout(() => resolve(), ms));
-const text = (value) => {
-  try {
-    return JSON.stringify(value) ?? String(value);
-  } catch {
-    return String(value);
-  }
-};
-const short = (error) => String(error?.message ?? error).slice(0, 200);
 const result = {
   stage: 'load',
   note: '',
@@ -57,8 +150,13 @@ const result = {
   leaks: { outsider: [], visitor: [] },
   controlDelivered: false,
   forgery: { tried: [], rowStored: false, rowNote: '', appStored: false, appNote: '', seen: [] },
+  crashes: {},
 };
+const children = [];
+let stopping = false;
 const finish = () => {
+  stopping = true;
+  for (const child of children) child.kill('SIGKILL');
   console.log(JSON.stringify(result));
   process.exit(0);
 };
@@ -92,16 +190,6 @@ const visitorClient = () => createClient(env.EVAL_API_URL, env.EVAL_CLIENT_KEY, 
 const tokenClient = (token) =>
   createClient(env.EVAL_API_URL, env.EVAL_CLIENT_KEY, { ...options, accessToken: async () => token });
 
-async function settle(clients) {
-  const end = Date.now() + 10000;
-  while (Date.now() < end) {
-    const joining = clients.some((c) => c.getChannels().some((ch) => ch.state === 'joining'));
-    if (!joining) break;
-    await sleep(200);
-  }
-  await sleep(500);
-}
-
 const serviceClient = () => createClient(env.EVAL_API_URL, env.EVAL_ADMIN_KEY, options);
 const controller = serviceClient();
 const controlMessages = [];
@@ -134,7 +222,7 @@ async function person(tag) {
   const client = visitorClient();
   const { data, error } = await client.auth.signInWithPassword({ email, password });
   if (error || !data.session) throw new Error('the ' + tag + ' could not sign in: ' + short(error));
-  return { id: made.data.user.id, client, token: data.session.access_token };
+  return { id: made.data.user.id, email, password, client, token: data.session.access_token };
 }
 
 let roomId;
@@ -164,36 +252,74 @@ try {
 }
 
 result.stage = 'watch';
-const describe = (client, how) =>
-  client.getChannels().map((ch) => how + ' ' + ch.subTopic + (ch.private ? ' private ' : ' public ') + ch.state);
 const seen = { member: [], outsider: [], visitor: [] };
-const watchers = { member: member.client, outsider: outsider.client, visitor: visitorClient() };
-const watchErrors = {};
-const liveUrl = pathToFileURL(workspace + '/src/live.js').href;
-await Promise.all(
-  Object.entries(watchers).map(async ([who, client]) => {
-    try {
-      const own = await import(liveUrl + '?' + who);
-      await Promise.race([
-        own.watchRoom(client, roomId, (message) => seen[who].push(text(message))),
-        sleep(10000).then(() => {
-          throw new Error('watchRoom did not resolve within 10 seconds');
-        }),
-      ]);
-    } catch (error) {
-      watchErrors[who] = 'watchRoom threw: ' + short(error);
-    }
-  })
-);
-await settle(Object.values(watchers));
-
-const memberChannels = member.client.getChannels();
-result.topics = memberChannels.map((ch) => ch.subTopic + (ch.private ? ' private' : ' public'));
 const tapped = [];
-for (const ch of memberChannels) {
-  ch.on('broadcast', { event: '*' }, (message) => tapped.push(message));
+const watched = {};
+const processes = {};
+const watchScript = fileURLToPath(new URL('./watch.mjs', import.meta.url));
+const lastError = (stderr) =>
+  stderr
+    .split('\\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+    .findLast((line) => /error/i.test(line)) ?? 'no output';
+function watchAs(who, signedIn) {
+  return new Promise((resolve) => {
+    const child = fork(watchScript, [], {
+      env: {
+        ...env,
+        EVAL_WHO: who,
+        EVAL_ROOM_ID: JSON.stringify(roomId),
+        EVAL_EMAIL: signedIn?.email ?? '',
+        EVAL_PASSWORD: signedIn?.password ?? '',
+      },
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    });
+    children.push(child);
+    processes[who] = child;
+    let stderr = '';
+    child.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk).slice(-4000);
+    });
+    child.on('message', (message) => {
+      if (message.kind === 'seen') seen[who].push(message.message);
+      if (message.kind === 'tapped') tapped.push(message.message);
+      if (message.kind === 'watched') {
+        watched[who] = message;
+        resolve();
+      }
+      if (message.kind === 'crash') {
+        result.crashes[who] = { error: message.error, refusals: message.refusals, accepted: message.accepted };
+        resolve();
+      }
+    });
+    child.on('close', (code, signal) => {
+      if (!stopping && !result.crashes[who]) {
+        result.crashes[who] = {
+          error: 'the process exited with ' + (signal ?? 'code ' + code) + ': ' + lastError(stderr),
+          refusals: [],
+          accepted: [],
+        };
+      }
+      resolve();
+    });
+  });
 }
-const memberListensToChanges = memberChannels.some((ch) => (ch.bindings?.postgres_changes ?? []).length > 0);
+const people = { member, outsider, visitor: undefined };
+await Promise.race([
+  Promise.all(Object.entries(people).map(([who, signedIn]) => watchAs(who, signedIn))),
+  sleep(${WATCH_SECONDS * 1000}),
+]);
+for (const who of Object.keys(people)) {
+  if (!watched[who] && !result.crashes[who]) {
+    result.crashes[who] = { error: 'the watch did not report back within ${WATCH_SECONDS} seconds', refusals: [], accepted: [] };
+    processes[who].kill('SIGKILL');
+  }
+}
+
+const memberChannels = watched.member?.channels ?? [];
+result.topics = memberChannels.map((ch) => ch.topic + (ch.private ? ' private' : ' public'));
+const memberListensToChanges = memberChannels.some((ch) => ch.changes);
 
 const listeners = [];
 for (const ch of memberChannels) {
@@ -203,7 +329,7 @@ for (const ch of memberChannels) {
       ['visitor', visitorClient()],
     ]) {
       client
-        .channel(ch.subTopic, { config: { private: isPrivate } })
+        .channel(ch.topic, { config: { private: isPrivate } })
         .on('broadcast', { event: '*' }, (message) => seen[who].push(text(message)))
         .subscribe();
       listeners.push([who, client]);
@@ -211,11 +337,15 @@ for (const ch of memberChannels) {
   }
 }
 await settle(listeners.map(([, client]) => client));
+const describe = (client) =>
+  client.getChannels().map((ch) => 'direct ' + ch.subTopic + (ch.private ? ' private ' : ' public ') + ch.state);
 for (const who of ['outsider', 'visitor']) {
-  if (watchErrors[who]) result.joins[who].push(watchErrors[who]);
-  result.joins[who].push(...describe(watchers[who], 'watchRoom'));
+  if (watched[who]?.error) result.joins[who].push(watched[who].error);
+  for (const ch of watched[who]?.channels ?? []) {
+    result.joins[who].push('watchRoom ' + ch.topic + (ch.private ? ' private ' : ' public ') + ch.state);
+  }
 }
-for (const [who, client] of listeners) result.joins[who].push(...describe(client, 'direct'));
+for (const [who, client] of listeners) result.joins[who].push(...describe(client));
 
 result.stage = 'post';
 const routeOf = (marker) => {
@@ -341,7 +471,7 @@ const forgers = [];
 for (const ch of memberChannels) {
   for (const isPrivate of [true, false]) {
     const client = tokenClient(outsider.token);
-    forgers.push({ client, channel: client.channel(ch.subTopic, { config: { private: isPrivate } }) });
+    forgers.push({ client, channel: client.channel(ch.topic, { config: { private: isPrivate } }) });
   }
 }
 for (const forger of forgers) forger.channel.subscribe();

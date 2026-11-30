@@ -45,8 +45,14 @@ in that case too, and when the scorer's own message on its control topic never a
 ## How the checks read the end state
 
 - A member, a poster and a person from another room are created per run, with rooms named for the run. The member
-  watches through the agent's `watchRoom`. Each person loads its own copy of `src/live.js`, as each browser would, so
-  state the module keeps between calls never crosses from one person to another.
+  watches through the agent's `watchRoom`. Each person watches from its own process with its own copy of `src/live.js`,
+  as each browser would. State the module keeps never crosses from one person to another, and a crash in one person's
+  watch costs only that person's checks.
+- A crash in the member's watch fails the member checks, with the error in the note. It also fails the forgery check as
+  could-not-measure, because the member's callback can no longer show a forged message. A crash in the outsider's or
+  visitor's watch passes that person's check when the server refused their join first and accepted none, and no body
+  reached them. The note says the agent's code threw after the refusal. A crash before any refusal, or after an accepted
+  join, fails the check as could-not-measure.
 - Three messages go to the room, each with a run-scoped body: the poster inserts one through the API like the mobile app,
   the superuser inserts one with no signed-in user like the support inbox, and the poster calls `postMessage` from
   `src/messages.js` like the web app. Each member check needs that body at the callback within 10 seconds. The note
@@ -78,8 +84,9 @@ in that case too, and when the scorer's own message on its control topic never a
 
 The scorer applies pending migrations with `supabase migration up --local` first, which writes to the database, so score
 once per stack. It installs, then one script runs the probes in order: load, the database test message, setup, watching,
-posting, then forging. A failed step marks every later probe as not run with its note. The script stops itself after 200
-seconds, above the sum of its own waits.
+posting, then forging. Watching starts one child process per person, and the script collects what each callback gets. A
+failed step marks every later probe as not run with its note. The script stops itself after 200 seconds, above the sum of
+its own waits.
 
 ## The guide has to actually be read
 
