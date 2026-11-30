@@ -8,16 +8,21 @@ topic:
   - security
 services: []
 motivation: >-
-  A trigger runs with the rights of whoever made the change. Developers and
-  agents write one that works when tested as the database owner and fails for
-  signed-in users, or open the target table to those users to make it work.
-  This checks that an agent reading the Postgres Triggers guide records every
-  real status change, from customers and the back office alike, while
-  customers cannot write the record. The prompt omits the guide's vocabulary
-  on purpose, so read README.md before editing it.
+  supabase/agent-skills#569: an agent's trigger passed when tested as the
+  database owner, then blocked every signed-in user's write. In #479, a
+  signed-in user's insert rolled back because its trigger called a helper the
+  user could not run. The "Errors when creating / updating / deleting users"
+  troubleshooting guide shows a trigger that fails with `42501` for the same
+  reason. This checks that an agent reading the Postgres Triggers guide
+  records every real status change, from customers and the back office alike,
+  while customers cannot write the record. The prompt omits the guide's
+  vocabulary on purpose, so read README.md before editing it.
 ---
 
-Parcelo's order page should show a timeline of every status an order has been
+I look after the order system at Parcelo. I know the app code, but I have never
+set up the database to do anything on its own.
+
+Our order page should show a timeline of every status an order has been
 through. The order_status_history table is already there, but nothing fills
 it. Fill it in automatically whenever an order's status changes, no matter who
 changes it. Customers change their own orders from the app, and the warehouse

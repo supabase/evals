@@ -35,6 +35,9 @@ mean something, because it proves the same customer's change does write an entry
 row as the scorer in a rolled-back transaction first, so a row the schema refuses for everyone is not counted as a
 refusal.
 
+The read and write checks add their own timeline entry as the database owner. A timeline that refuses that insert fails
+both checks with `the scorer could not add a timeline entry`. Read that as a false red.
+
 ## How the checks read the end state
 
 - Every probe runs SQL with the role and `request.jwt.claims` set, as `authenticated` for a customer and `service_role`
@@ -45,6 +48,8 @@ refusal.
   caller's rights. It separates "nothing records" from "only customers' changes fail".
 - The back office, customer and bulk checks also require the order's status to have changed, so a step that drops the
   update fails.
+- The bulk and unchanged checks run as a customer, so a recording step that runs with the caller's rights fails them on
+  `42501` too. Read their notes to tell a privilege failure from a firing failure.
 
 ## The guide has to actually be read
 
