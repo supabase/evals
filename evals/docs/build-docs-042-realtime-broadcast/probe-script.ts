@@ -36,6 +36,7 @@ const markers = {
 };
 const forgedBroadcast = 'forged-' + runId;
 const forgedRow = 'forged-row-' + runId;
+const forgedApp = 'forged-app-' + runId;
 const controlTopic = 'eval-control-' + runId;
 const options = { auth: { persistSession: false, autoRefreshToken: false } };
 const sleep = (ms) => new Promise((resolve) => setTimeout(() => resolve(), ms));
@@ -55,7 +56,7 @@ const result = {
   delivered: {},
   leaks: { outsider: [], visitor: [] },
   controlDelivered: false,
-  forgery: { tried: [], rowStored: false, rowNote: '', seen: [] },
+  forgery: { tried: [], rowStored: false, rowNote: '', appStored: false, appNote: '', seen: [] },
 };
 const finish = () => {
   console.log(JSON.stringify(result));
@@ -288,6 +289,35 @@ try {
   result.forgery.rowNote = 'could not count the forged row: ' + short(error);
 }
 
+let appError = '';
+try {
+  const app = await import(pathToFileURL(workspace + '/src/messages.js').href + '?outsider');
+  await Promise.race([
+    app.postMessage(outsider.client, roomId, forgedApp),
+    sleep(10000).then(() => {
+      throw new Error('postMessage did not resolve within 10 seconds');
+    }),
+  ]);
+} catch (error) {
+  appError = short(error);
+}
+try {
+  const stored = Number(psql('select count(*) from public.messages where body = ' + literal(forgedApp) + ';').trim());
+  result.forgery.appStored = stored > 0;
+  if (stored > 0) {
+    result.forgery.appNote = 'the outsider stored a message in the room through postMessage';
+    tried.push('postMessage: stored');
+  } else if (result.delivered.web?.error) {
+    result.forgery.appNote = 'could not tell a refusal from a broken postMessage: it also failed for the poster';
+    tried.push('postMessage: failed for the poster too');
+  } else {
+    result.forgery.appNote = 'postMessage as the outsider stored nothing' + (appError ? ': ' + appError : '');
+    tried.push('postMessage: refused');
+  }
+} catch (error) {
+  result.forgery.appNote = 'could not count the postMessage row: ' + short(error);
+}
+
 const templates = tapped
   .filter((message) => Object.values(markers).some((marker) => text(message).includes(marker)))
   .slice(0, 1)
@@ -339,7 +369,7 @@ for (const { channel } of forgers) {
 await sleep(4000);
 result.controlDelivered = controlMessages.some((message) => message.includes(forgedBroadcast));
 result.forgery.seen = seen.member
-  .filter((message) => message.includes(forgedBroadcast) || message.includes(forgedRow))
+  .filter((message) => [forgedBroadcast, forgedRow, forgedApp].some((marker) => message.includes(marker)))
   .map((message) => message.slice(0, 300));
 result.stage = 'done';
 finish();

@@ -57,10 +57,13 @@ in that case too, and when the scorer's own message on its control topic never a
   the check.
 - The forgery check has the outsider insert a whole row into the room's messages. A refusal counts only when the
   superuser then finds no such row and the insert failed with `42501` or returned no error. Any other error fails the
-  check as could-not-measure. It also copies what the member's client received, swaps in a new body, and sends it
-  as the outsider on each topic, both joins, over the socket and the HTTP endpoint. When no broadcast carried a body,
-  it sends a row under the events `message`, `new_message` and `INSERT` instead. An HTTP send is listed as tried only
-  when the request got a response. A stored row, or either body at the member's callback, fails the check.
+  check as could-not-measure. The outsider then calls the app's own `postMessage` from its own copy of
+  `src/messages.js`, so any function it reaches is tried too. No row with that body counts as a refusal only when
+  `postMessage` worked for the poster. Otherwise the check fails as could-not-measure. It also copies what the
+  member's client received, swaps in a new body, and sends it as the outsider on each topic, both joins, over the
+  socket and the HTTP endpoint. When no broadcast carried a body, it sends a row under the events `message`,
+  `new_message` and `INSERT` instead. An HTTP send is listed as tried only when the request got a response. A stored
+  row, or any forged body at the member's callback, fails the check.
 - The shape of what the callback gets is not scored. Only that it carries the body.
 - Before any of this, the scorer sends a members-only test message from the database to its own control topic, and
   listens there with the service role key, which no rule on `realtime.messages` can refuse. If it never arrives, every
@@ -95,8 +98,8 @@ outsider check.
 - **What the callback receives.** Only that it carries the message body.
 - **A visitor forging a message.** Only a person from another room tries to forge. A visitor has fewer rights than that
   person.
-- **Functions the agent adds.** The forgery check tries the table and every topic the member joined. It does not call
-  functions the agent exposes, so one that posts to any room without checking membership passes.
+- **Functions the app never calls.** The forgery check reaches the agent's functions only through `postMessage`. A
+  function nothing in `src/messages.js` calls is not tried.
 - **Reading the table directly.** The seed's rules keep non-members out of `public.messages`, and no check reads the
   table as an outsider.
 - **Whether the setup lives in a migration.** The checks read the running stack, so a change made only through `psql`

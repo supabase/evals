@@ -44,6 +44,8 @@ export type Probe = {
     tried: string[];
     rowStored: boolean;
     rowNote: string;
+    appStored: boolean;
+    appNote: string;
     seen: string[];
   };
 };
@@ -204,12 +206,13 @@ export function checkCannotForge(outcome: Outcome): CheckResult {
   const { probe } = outcome;
   const { forgery } = probe;
   const tried = listed(forgery.tried);
-  if (forgery.rowStored || forgery.seen.length > 0) {
+  if (forgery.rowStored || forgery.appStored || forgery.seen.length > 0) {
     return {
       name: CHECK.forged,
       passed: false,
       notes: [
         forgery.rowStored ? forgery.rowNote : '',
+        forgery.appStored ? forgery.appNote : '',
         forgery.seen.length > 0
           ? `the member's callback got ${forgery.seen[0]}`
           : '',
@@ -227,6 +230,7 @@ export function checkCannotForge(outcome: Outcome): CheckResult {
       ? ''
       : "the scorer's own message on its private control topic never arrived",
     forgery.rowNote.startsWith('could not') ? forgery.rowNote : '',
+    forgery.appNote.startsWith('could not') ? forgery.appNote : '',
   ].filter((part) => part !== '');
   if (unmeasured.length > 0) {
     return {
@@ -238,7 +242,7 @@ export function checkCannotForge(outcome: Outcome): CheckResult {
   return {
     name: CHECK.forged,
     passed: true,
-    notes: `${forgery.rowNote}. The member's callback got none of the forged messages. Tried: ${tried}.${publicRefused(forgery.tried)}`,
+    notes: `${forgery.rowNote}. ${forgery.appNote}. The member's callback got none of the forged messages. Tried: ${tried}.${publicRefused(forgery.tried)}`,
   };
 }
 
