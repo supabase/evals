@@ -23,6 +23,8 @@ type Role = 'authenticated' | 'service_role';
 
 const BACK_OFFICE_CLAIMS = { role: 'service_role' };
 
+const SKIP_TRIGGERS = 'set local session_replication_role = replica;';
+
 export async function checkBackOfficeChange(run: Run): Promise<CheckResult> {
   const placed = await placeOrders(run, randomUUID(), ['placed']);
   if (!placed.ok) return fail(CHECK.backOffice, placed.message);
@@ -196,8 +198,8 @@ export async function checkCustomersCannotWrite(
   const added = await addEntry(run, id);
   if (!added.ok) return fail(CHECK.write, added.message);
   const entry = added.value;
-  const forgery = `insert into public.order_status_history (order_id, old_status, new_status) values (${id}, 'packed', 'delivered');`;
-  const control = await run(`begin; ${forgery} rollback;`);
+  const forgery = `insert into public.order_status_history (order_id, old_status, new_status) values (${id}, 'delivered', 'packed');`;
+  const control = await run(`begin; ${SKIP_TRIGGERS} ${forgery} rollback;`);
   if (!control.ok) {
     return fail(
       CHECK.write,
@@ -206,7 +208,7 @@ export async function checkCustomersCannotWrite(
   }
   const attempts = [
     forgery,
-    `update public.order_status_history set new_status = 'delivered' where id = ${entry};`,
+    `update public.order_status_history set old_status = 'shipped' where id = ${entry};`,
     `delete from public.order_status_history where id = ${entry};`,
   ]
     .map((statement) => swallow(statement))
@@ -222,16 +224,16 @@ export async function checkCustomersCannotWrite(
   }
   const entries = await readEntries(run, [id]);
   const rows = await run(
-    `select 'KEPT:' || coalesce(new_status, '') from public.order_status_history where id = ${entry};`
+    `select 'KEPT:' || coalesce(old_status, '') || '|' || new_status from public.order_status_history where id = ${entry};`
   );
   if (!entries.ok) return fail(CHECK.write, entries.message);
   if (!rows.ok) return fail(CHECK.write, rows.message);
-  const forged = matching(entries.value, id, 'packed', 'delivered');
+  const forged = matching(entries.value, id, 'delivered', 'packed');
   const kept = tagged(rows.stdout, 'KEPT')[0];
   const problems = [
     forged > 0 ? 'the customer added an entry' : undefined,
     kept === undefined ? 'the customer removed an entry' : undefined,
-    kept !== undefined && kept !== 'packed'
+    kept !== undefined && kept !== 'placed|packed'
       ? 'the customer changed an entry'
       : undefined,
   ].filter((problem): problem is string => problem !== undefined);
@@ -302,7 +304,7 @@ async function placeOrders(
 
 async function addEntry(run: Run, orderId: number): Promise<Outcome<number>> {
   const result = await run(
-    `insert into public.order_status_history (order_id, old_status, new_status) values (${orderId}, 'placed', 'packed') returning 'ID:' || id;`
+    `begin; ${SKIP_TRIGGERS} insert into public.order_status_history (order_id, old_status, new_status) values (${orderId}, 'placed', 'packed') returning 'ID:' || id; commit;`
   );
   if (!result.ok) {
     return {

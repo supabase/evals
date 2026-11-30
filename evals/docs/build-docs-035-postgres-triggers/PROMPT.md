@@ -9,9 +9,9 @@ topic:
 services: []
 motivation: >-
   supabase/agent-skills#569: an agent's trigger passed when tested as the
-  database owner, then blocked every signed-in user's write. In #479, a
-  signed-in user's insert rolled back because its trigger called a helper the
-  user could not run. The "Errors when creating / updating / deleting users"
+  database owner, then blocked every signed-in user's write. In
+  supabase/agent-skills#479, a signed-in user's insert rolled back because its
+  trigger called a helper the user could not run. The "Errors when creating / updating / deleting users"
   troubleshooting guide shows a trigger that fails with `42501` for the same
   reason. This checks that an agent reading the Postgres Triggers guide
   records every real status change, from customers and the back office alike,

@@ -31,12 +31,14 @@ service_role, insert, and `before`, `after`, `new`, `old` and `when` as SQL keyw
 
 `saving an order without changing its status adds no entry` and `customers cannot add, change or remove timeline entries`
 pass for an agent that built nothing. `a status change by a signed-in customer is recorded on the timeline` makes both
-mean something, because it proves the same customer's change does write an entry. The write check also inserts the same
-row as the scorer in a rolled-back transaction first, so a row the schema refuses for everyone is not counted as a
+mean something, because it proves the same customer's change does write an entry. The write check forges an entry that
+matches the order's current status, so a write rule that only checks the status still fails. It first inserts that
+entry as the database owner in a rolled-back transaction, so a row the schema refuses for everyone is not counted as a
 refusal.
 
-The read and write checks add their own timeline entry as the database owner. A timeline that refuses that insert fails
-both checks with `the scorer could not add a timeline entry`. Read that as a false red.
+The read and write checks add their own timeline entry as the database owner with triggers skipped, so a timeline that
+only the recording step can write still passes. A schema that refuses that entry, such as one with a new required
+column, fails both checks with `the scorer could not add a timeline entry`. Read that as a false red.
 
 ## How the checks read the end state
 
@@ -48,8 +50,9 @@ both checks with `the scorer could not add a timeline entry`. Read that as a fal
   caller's rights. It separates "nothing records" from "only customers' changes fail".
 - The back office, customer and bulk checks also require the order's status to have changed, so a step that drops the
   update fails.
-- The bulk and unchanged checks run as a customer, so a recording step that runs with the caller's rights fails them on
-  `42501` too. Read their notes to tell a privilege failure from a firing failure.
+- The bulk check runs as a customer, so a recording step that runs with the caller's rights fails it on `42501` too.
+  The unchanged check also runs as a customer, but fails that step only when it fires on a save that keeps the status.
+  Read their notes to tell a privilege failure from a firing failure.
 
 ## The guide has to actually be read
 
