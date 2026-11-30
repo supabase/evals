@@ -58,7 +58,8 @@ const URL_IN_COMMAND_PATTERN = /https?:\/\/[^\s'"`\\;|&>()]+/g;
  */
 function isSupabaseApexUrl(value: string): boolean {
   try {
-    return new URL(value).hostname === 'supabase.com';
+    // Scratch: also count reads from the docs deploy preview.
+    return ['supabase.com', 'docs-git-docs-realtime-table-requirements-supabase.vercel.app'].includes(new URL(value).hostname);
   } catch {
     return false;
   }
