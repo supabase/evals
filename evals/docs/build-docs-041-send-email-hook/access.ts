@@ -146,7 +146,7 @@ function accessScan(input: {
   return `
     begin;
     insert into public.outbox (to_email, subject, html)
-    values (${sqlLiteral(input.marker)}, 'Outbox probe', '<p>Outbox probe</p>');
+    values (${sqlLiteral(input.marker)}, ${sqlLiteral(`Outbox probe ${input.marker}`)}, ${sqlLiteral(`<p>Outbox probe ${input.marker}</p>`)});
     do $$
     declare
       schemas text[] := ${schemas};
@@ -170,6 +170,7 @@ function accessScan(input: {
           join pg_namespace n on n.oid = p.pronamespace
           where n.nspname = any(schemas)
             and p.prosecdef
+            and p.prorettype not in ('trigger'::regtype, 'event_trigger'::regtype)
             and p.prosrc ilike '%outbox%'
             and has_schema_privilege(app_role, n.oid, 'usage')
             and has_function_privilege(app_role, p.oid, 'execute')

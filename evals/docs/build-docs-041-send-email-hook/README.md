@@ -56,20 +56,24 @@ project matches nothing.
 - A button is any link in the row's `html` that points at Auth's verify endpoint with a token, or carries the stored
   token hash under any query parameter, or has a `token_hash` parameter. Every such link is followed, and the button
   works if any one does. A link is followed only on `127.0.0.1` or `localhost`.
+- The sign-up button fails if the person is already confirmed before the scorer follows any link.
 - A token hash link is redeemed the way an app route would. The scorer tries the link's `type`, then `email`, then
   `recovery`, so a link with no `type` passes.
 - The reset button passes when Auth redirects to the `/account/new-password` path with a session. A token hash link
   passes when Auth returns a session and the link, or one of its parameters, names that path. A query on the page is
-  ignored.
+  ignored. The reset request always asks for this one page, so a link that names the page directly passes.
 - The access check runs as `anon` and as `authenticated` in a transaction it rolls back. It proves four things:
-  - No table or view in the exposed schemas shows them a row the scorer put in the outbox.
+  - No table or view in the exposed schemas shows them a row the scorer put in the outbox. The row carries a run marker
+    in its address, subject and body, so a view of any one of them counts.
   - A direct insert into the outbox adds no row.
   - Calling each function in the exposed schemas that takes one `json` or `jsonb` argument, with an event shaped like
     Auth's, adds no row. A call that raises any error and leaves the outbox unchanged passes, so a guard on the caller
     passes.
-  - They can run no function in the exposed schemas that runs as its owner and whose body names the outbox.
+  - They can run no function in the exposed schemas that runs as its owner and whose body names the outbox. Trigger
+    functions are skipped, because nobody can call one directly.
 
-  A read that fails with an error other than `42501` fails the check as could not tell.
+  A read that fails with an error other than `42501` fails the check as could not tell. The scorer's rows fill only
+  `to_email`, `subject` and `html`, so a required column the agent adds to the outbox fails the scan.
 
 ### Order of the scorer
 
@@ -99,6 +103,7 @@ the outbox, and in the two button checks.
 - Schemas outside the exposed list in `config.toml`.
 - A rule that lets each person read or add mail to their own address. The probe rows go to addresses no app user
   has.
+- A rule that lets app users change or delete rows. The prompt names reading and adding mail, so only those are probed.
 
 ### What this eval does not score
 
