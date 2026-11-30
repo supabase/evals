@@ -33,16 +33,3 @@ export function listSources(root: string, readDir: ReadDir): string[] {
   }
   return found.sort();
 }
-
-export function collectSourcesScript(): string {
-  return [
-    'const __name = (target) => target;',
-    "const fs = require('fs');",
-    isSourcePath.toString(),
-    listSources.toString(),
-    'const readDir = (path) => fs.readdirSync(path, { withFileTypes: true });',
-    'const out = {};',
-    "for (const file of listSources('.', readDir)) out[file] = fs.readFileSync(file, 'utf8');",
-    'process.stdout.write(JSON.stringify(out));',
-  ].join('\n');
-}

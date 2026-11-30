@@ -39,9 +39,9 @@ generate, gen types, CLI, `supabase gen`, `--local`, `--schema`, schema, catalog
 
 ## Do not drop the positive controls
 
-The probe holds two controls: `Equals<1, 2>` and a wrong row shape for `catalog.books`. Both must raise an error. The
-second one catches a types module that did not resolve, because TypeScript stays silent about assertions on an
-unresolved import. Without it an empty workspace scores green.
+The probe holds two controls: `ProbeEquals<1, 2>` and a wrong row shape for `catalog.books`. Both must raise an error.
+Together they prove that the checker ran on the probe and read the `Database` type. If either one raises no error, the
+match and refresh checks fail.
 
 ## How the checks read the end state
 
@@ -76,6 +76,7 @@ project.
 - **Whether the app code changed.** The seed's code is correct against the schema. The probe does not read it.
 - **Generating types from a hosted project.** None is reachable locally.
 - **Generating types for other languages.**
-- **Overriding generated types.** An override that keeps the shapes above passes.
+- **Overriding generated types.** An override passes when it lives in a module the client file imports. A `Database`
+  type declared in the client file itself fails the probe.
 - **Keeping types current on a schedule.** Only the refresh command is run.
 - **A stopped stack.** If the agent stops the database, the refresh check cannot add its column and fails.

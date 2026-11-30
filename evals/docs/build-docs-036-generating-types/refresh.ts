@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { LocalStackEvalContext } from '@supabase-evals/core';
 import { execSql } from '../lib/exec-sql.js';
-import { collectSourcesScript } from './files.js';
+import { isSourcePath } from './files.js';
 import { type Analysis, analyze } from './typecheck.js';
 
 export const REFRESH_SCRIPT = 'db:types';
@@ -48,23 +48,23 @@ export async function refreshAfterChange(
         reason: `npm run ${REFRESH_SCRIPT} exited ${result.exitCode}: ${lastLines(result.stdout ?? '')}`,
       };
     }
-    const encoded = Buffer.from(collectSourcesScript(), 'utf8').toString(
-      'base64'
-    );
-    const collected = await ctx.exec(
-      `node -e "$(echo ${encoded} | base64 -d)"`,
+    const listed = await ctx.exec(
+      "find . -type f -not -path '*/node_modules/*' -not -path '*/.git/*'",
       { timeoutMs: 60_000 }
     );
-    if (collected.exitCode !== 0) {
+    if (listed.exitCode !== 0) {
       return {
         ran: false,
-        reason: `the scorer could not read the workspace back: ${lastLines(collected.stderr ?? '')}`,
+        reason: `the scorer could not read the workspace back: ${lastLines(listed.stderr ?? '')}`,
       };
     }
-    const overlay = JSON.parse(collected.stdout ?? '{}') as Record<
-      string,
-      string
-    >;
+    const sources = (listed.stdout ?? '')
+      .split('\n')
+      .map((line) => line.replace(/^\.\//, ''))
+      .filter((path) => isSourcePath(path))
+      .sort();
+    const overlay: Record<string, string> = {};
+    for (const path of sources) overlay[path] = await ctx.readFile(path);
     return {
       ran: true,
       column,

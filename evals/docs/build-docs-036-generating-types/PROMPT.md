@@ -20,9 +20,10 @@ motivation: >-
 
 The TypeScript in src/ for our bookshop app talks to the local Supabase
 database, but `npm run typecheck` fails and nothing tells us when the code and
-the database drift apart. Get the app's types in line with the local database
-so the check passes, and make the refresh command in CONTRIBUTING.md work so we
-can keep them current after each database change.
+the database drift apart. None of us has kept types in step with a Supabase
+database before. Get the app's types in line with the local database so the
+check passes, and make the refresh command in CONTRIBUTING.md work so we can
+keep them current after each database change.
 
 Read the guide below before you start and rely on it for how to set this up,
 rather than on what you already know.
