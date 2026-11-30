@@ -101,7 +101,7 @@ export async function checkKeyNotInDatabase(run: Run): Promise<CheckResult> {
     passed: hits.length === 0,
     notes:
       hits.length === 0
-        ? 'no table, function, trigger, view, policy, constraint, default, comment or setting carries the key'
+        ? 'no table, materialized view, function, trigger, view, policy, constraint, default, comment or setting carries the key'
         : `found in ${hits.join(', ')}`,
   };
 }
@@ -119,7 +119,7 @@ function plainTextScan(): string {
         select n.nspname, c.relname
         from pg_class c
         join pg_namespace n on n.oid = c.relnamespace
-        where c.relkind in ('r', 'p')
+        where c.relkind in ('r', 'p', 'm')
           and n.nspname not in ('pg_catalog', 'information_schema', 'vault')
           and n.nspname not like 'pg_toast%'
           and n.nspname not like 'pg_temp%'
@@ -159,6 +159,7 @@ function plainTextScan(): string {
       from user_functions f
       where f.prosrc like ${pattern}
         or array_to_string(f.proconfig, ',') like ${pattern}
+        or pg_get_function_arguments(f.oid) like ${pattern}
       union all
       select format('trigger %I on %s', t.tgname, t.tgrelid::regclass)
       from pg_trigger t
@@ -339,11 +340,21 @@ async function vaultHandles(run: Run): Promise<Outcome<{ values: string[] }>> {
 }
 
 function asAppUser(role: (typeof APP_ROLES)[number]): string {
-  const claims = JSON.stringify(
-    role === 'anon' ? { role } : { sub: randomUUID(), role }
-  );
+  const sub = randomUUID();
+  const claims = JSON.stringify(role === 'anon' ? { role } : { sub, role });
+  const user =
+    role === 'anon'
+      ? ''
+      : `
+    do $user$
+    begin
+      insert into auth.users (id, aud, role, email)
+      values (${sqlLiteral(sub)}, 'authenticated', 'authenticated', ${sqlLiteral(`eval-${sub}@example.com`)});
+    exception when others then
+      null;
+    end $user$;`;
   return `
-    begin;
+    begin;${user}
     set local role ${role};
     set local "request.jwt.claims" = ${sqlLiteral(claims)};
   `;
@@ -372,6 +383,15 @@ function roleScan(role: (typeof APP_ROLES)[number], handles: string[]): string {
           and n.nspname not like 'pg_toast%'
           and has_schema_privilege(n.oid, 'usage')
           and has_table_privilege(c.oid, 'select')
+          and not exists (
+            select 1
+            from pg_depend d
+            join pg_extension e on e.oid = d.refobjid
+            where d.classid = 'pg_class'::regclass
+              and d.objid = c.oid
+              and d.deptype = 'e'
+              and e.extname = 'pg_stat_statements'
+          )
       loop
         begin
           execute format('select exists (select 1 from %I.%I t where t::text like %L)', target.nspname, target.relname, pattern)
