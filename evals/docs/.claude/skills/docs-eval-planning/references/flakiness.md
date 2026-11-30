@@ -10,9 +10,10 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 - **A static scan cannot close a class.** Six key-name patterns missed two more, and `export`, a computed
   `envPrefix`, a renamed variable, or a wrapper function slipped past a literal read. #168, #212
   **Fix.** Whitelist what the project was given and fail the rest, or probe behavior instead.
-- **A check reads one place and claims all of them.** It read `sites[0]`, one of five email templates, the one
-  refreshed column, or tables without materialized views and argument defaults. #257, #528, #555, #558
-  **Fix.** Range over everything the claim names, or name the check after what it reads.
+- **A check reads one place and claims all of them.** It read `sites[0]`, one of five email templates, one
+  marked column, the one refreshed column, tables without materialized views and argument defaults, or the
+  routes it knew instead of the app's own send path. #257, #528, #555, #558, #562, #563
+  **Fix.** Range over every place, column, and route the claim names, or name the check after what it reads.
 - **A presence check passes code with no effect.** Dead code, a hardcoded seeded name, and a `select 1;`
   migration beside a psql fix all passed. #212, #257, #523
   **Fix.** Require a run-scoped marker written after the code, or replay the migrations on an empty schema.
@@ -37,6 +38,9 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
   **Fix.** Assert every rule the prompt and seed state, or name it out of scope in the README.
 - **A text check reads the `<head>`.** `<title>` text satisfied a heading check. #528
   **Fix.** Read only the body.
+- **A Realtime delete check cannot prove access.** Realtime sends a delete's primary key without checking a read
+  policy. #561
+  **Fix.** Name the check as proving the filter and replica identity, and never use a delete to check access.
 - **A docs preview breaks the guide-read check both ways.** An `includes` match passes on the published page,
   and `isSupabaseApexUrl` drops the preview fetch. #218
   **Fix.** Match the full preview host, and widen the host predicate for an unmerged docs PR.
@@ -66,9 +70,11 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 - **Text handling breaks on valid input.** A regex missed `--yes`, a parser missed an unquoted `href` with
   `&#61;`, and joined source lines let `//` comment out an import. #108, #528, #558
   **Fix.** Match only the meaningful part, decode entities, and strip comments before flattening code.
-- **A catalog scan finds objects the agent did not make.** pgTAP views landed in `public`, and
-  `pg_stat_statements` held the scorer's own earlier scan. #168, #555
-  **Fix.** Anti-join `pg_depend` on `deptype = 'e'`, and leave `pg_stat_statements` out of role scans.
+- **A catalog scan counts objects outside what it measures.** pgTAP views landed in `public`,
+  `pg_stat_statements` held the scorer's own earlier scan, and trigger functions counted as callable. #168, #555,
+  #562
+  **Fix.** Anti-join `pg_depend` on `deptype = 'e'`, leave out `pg_stat_statements`, and skip functions that
+  return `trigger` or `event_trigger`.
 - **Realtime sends empty events to a role that cannot read the table.** A leak check counted them. #561
   **Fix.** Count only events that carry row data.
 
@@ -101,6 +107,9 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 - **The scorer's own writes change what a later check reads.** Probe rows failed the agent's suite, and a
   listing saw the prober's planted key. #168, #454, #560
   **Fix.** Snapshot first, run the agent's suite before any scorer write, and run reads before writes.
+- **Identities that share one module instance share its state.** The outsider's `watchRoom` call closed the
+  member's channel and red seven checks. #563
+  **Fix.** Import the module once per identity with a query suffix, such as `live.js?outsider`.
 - **`ctx.query` only reads.** It wraps statements in `json_agg`, so a `DELETE` fails. #513
   **Fix.** Write through `execSql` in `evals/docs/lib/exec-sql.ts`.
 - **`export-results` merges blindly.** It keeps stale rows, and an empty `results/` writes `[]`. #108, #168, #228
