@@ -15,12 +15,10 @@ services:
 motivation: >-
   supabase/realtime#1730: broadcasts sent from the database never reached a
   private channel with no read policy. The suggested `using (true)` policy lets
-  every signed-in user read every topic. A chat room needs each new message pushed to the people in the room, and
-  only to them. Customers and agents send from the database to a client that
-  never receives it, or open the room to every signed-in user so that it does.
-  This checks that an agent reading the Broadcast guide gets a new message to
-  the room's members as it lands and to nobody outside the room. The prompt
-  omits the guide's vocabulary on purpose, so read README.md before editing it.
+  every signed-in user read every topic. Customers and agents send from the
+  database to a client that never receives it, or open the room to every
+  signed-in user so that it does. The prompt omits the guide's vocabulary on
+  purpose, so read README.md before editing it.
 ---
 
 Burrow is our team chat. Right now people only see new messages in a room when

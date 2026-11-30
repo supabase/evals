@@ -168,11 +168,13 @@ const describe = (client, how) =>
 const seen = { member: [], outsider: [], visitor: [] };
 const watchers = { member: member.client, outsider: outsider.client, visitor: visitorClient() };
 const watchErrors = {};
+const liveUrl = pathToFileURL(workspace + '/src/live.js').href;
 await Promise.all(
   Object.entries(watchers).map(async ([who, client]) => {
     try {
+      const own = await import(liveUrl + '?' + who);
       await Promise.race([
-        live.watchRoom(client, roomId, (message) => seen[who].push(text(message))),
+        own.watchRoom(client, roomId, (message) => seen[who].push(text(message))),
         sleep(10000).then(() => {
           throw new Error('watchRoom did not resolve within 10 seconds');
         }),

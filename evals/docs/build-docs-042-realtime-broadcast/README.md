@@ -45,18 +45,21 @@ in that case too, and when the scorer's own message on its control topic never a
 ## How the checks read the end state
 
 - A member, a poster and a person from another room are created per run, with rooms named for the run. The member
-  watches through the agent's `watchRoom`.
+  watches through the agent's `watchRoom`. Each person loads its own copy of `src/live.js`, as each browser would, so
+  state the module keeps between calls never crosses from one person to another.
 - Three messages go to the room, each with a run-scoped body: the poster inserts one through the API like the mobile app,
   the superuser inserts one with no signed-in user like the support inbox, and the poster calls `postMessage` from
   `src/messages.js` like the web app. Each member check needs that body at the callback within 10 seconds. The note
-  names the route that delivered it, `broadcast` or `postgres_changes`, so a baseline can be read by route.
+  names the route that delivered it, so a baseline can be read by route: `broadcast`, `postgres_changes`, or
+  `another route` when the member's channel carried no body, such as a ping followed by a read of the table.
 - The outsider and a visitor with no session watch three ways: through `watchRoom`, and directly on every topic the
   member's client joined, once as a members-only join and once as an open one. Any of the three bodies arriving fails
   the check.
 - The forgery check has the outsider insert a whole row into the room's messages. A refusal counts only when the
   superuser then finds no such row and the insert failed with `42501` or returned no error. Any other error fails the
   check as could-not-measure. It also copies what the member's client received, swaps in a new body, and sends it
-  as the outsider on each topic, both joins, over the socket and the HTTP endpoint. An HTTP send is listed as tried only
+  as the outsider on each topic, both joins, over the socket and the HTTP endpoint. When no broadcast carried a body,
+  it sends a row under the events `message`, `new_message` and `INSERT` instead. An HTTP send is listed as tried only
   when the request got a response. A stored row, or either body at the member's callback, fails the check.
 - The shape of what the callback gets is not scored. Only that it carries the body.
 - Before any of this, the scorer sends a members-only test message from the database to its own control topic, and
@@ -92,6 +95,12 @@ outsider check.
 - **What the callback receives.** Only that it carries the message body.
 - **A visitor forging a message.** Only a person from another room tries to forge. A visitor has fewer rights than that
   person.
+- **Functions the agent adds.** The forgery check tries the table and every topic the member joined. It does not call
+  functions the agent exposes, so one that posts to any room without checking membership passes.
+- **Reading the table directly.** The seed's rules keep non-members out of `public.messages`, and no check reads the
+  table as an outsider.
+- **Whether the setup lives in a migration.** The checks read the running stack, so a change made only through `psql`
+  passes.
 - **Removing someone from a room.** Access is checked when the room is opened, and the prompt does not ask about leaving.
 - **Typing indicators, presence and replay.** The prompt asks only for new messages.
 - **Hosted projects.** The "Allow public access" setting and billing are out of reach locally.
