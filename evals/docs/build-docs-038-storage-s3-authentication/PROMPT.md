@@ -17,9 +17,10 @@ motivation: >-
   which skip every access rule, or as a signed-in person, which keeps them.
   Customers ask which one limits a person to their own files, and report
   signature errors locally when the person's token goes with the wrong key.
-  This checks that an agent reading the S3 Authentication guide gives a shipped
-  desktop app access scoped to each person and a server job access to
-  everything. The prompt omits the guide's vocabulary on purpose, so read
+  supabase/storage#750 reports SignatureDoesNotMatch for a user's token sent
+  with the publishable key. This checks that an agent reading the S3
+  Authentication guide gives a shipped desktop app access scoped to each
+  person and a server job access to everything. The prompt omits the guide's vocabulary on purpose, so read
   README.md before editing it.
 ---
 
