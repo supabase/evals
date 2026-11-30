@@ -26,7 +26,7 @@ would.
   `customer_id=eq.<user id>` and reads the old status on an update. `local/ORDER_SCREEN.md` says the code cannot change.
   The scorer listens with exactly this subscription, so the work is on the database side.
 - `orders` has row level security on and no read rule, because the app read orders through its backend. A customer
-  receives nothing until a rule lets them read their own rows.
+  receives no new orders or status changes until a rule lets them read their own rows.
 - `orders` is not sent to subscribers. `shop_status` already is, and anyone can read it. It is the banner the scorer uses
   as a positive control. The banner check stays scored because an agent that rebuilds the publication breaks a feature
   that works today.
@@ -61,6 +61,8 @@ Every row the scorer writes carries a marker scoped to the run, and the changes 
   note.
 - Deletes are left out of both leak checks. Realtime sends a delete to every subscriber whose filter matches, carrying
   only the primary key when row level security is on. That behavior comes from the platform.
+- For the same reason, the delete check passes on a project with no read rule. It proves the filter and the whole old
+  row, not who can read the order.
 - A filtered delete and the old status both need the table to send whole old rows. One missing setting fails both
   checks.
 
@@ -78,5 +80,6 @@ the two leak checks.
 
 - **The agent's client code.** The client is shipped and fixed, so the scorer replays it.
 - **Deletes reaching other subscribers.** The platform decides what a delete carries.
+- **The banner for signed-in customers.** The banner check listens as a visitor only.
 - **Custom tokens, private schemas, column selection and scaling.** Each is a separate claim.
 - **Hosted projects.** The dashboard's publication toggle is out of reach locally.
