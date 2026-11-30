@@ -54,14 +54,15 @@ in that case too, and when the scorer's own message on its control topic never a
   member's client joined, once as a members-only join and once as an open one. Any of the three bodies arriving fails
   the check.
 - The forgery check has the outsider insert a whole row into the room's messages. A refusal counts only when the
-  superuser then finds no such row. It also copies what the member's client received, swaps in a new body, and sends it
+  superuser then finds no such row and the insert failed with `42501` or returned no error. Any other error fails the
+  check as could-not-measure. It also copies what the member's client received, swaps in a new body, and sends it
   as the outsider on each topic, both joins, over the socket and the HTTP endpoint. An HTTP send is listed as tried only
   when the request got a response. A stored row, or either body at the member's callback, fails the check.
 - The shape of what the callback gets is not scored. Only that it carries the body.
 - Before any of this, the scorer sends a members-only test message from the database to its own control topic, and
   listens there with the service role key, which no rule on `realtime.messages` can refuse. If it never arrives, every
-  probe fails as could-not-measure. Either the stack is not delivering, or the agent's migration broke sending from the
-  database. The forgery check's control is a message the scorer sends on the same topic.
+  later check fails as not run, with that note. Either the stack is not delivering, or the agent's migration broke
+  sending from the database. The forgery check's control is a message the scorer sends on the same topic.
 - The local stack allows open joins unless the project turns them off, as hosted projects do with "Allow public
   access". An open join to the room's topic is attempted on purpose. A project that turns public channels off is
   accepted: the scorer's own control does not depend on public channels, and a refused open join or send counts as no
@@ -89,6 +90,8 @@ outsider check.
 - **Which mechanism carries the message.** Any route that delivers to members and nobody else passes, including changes
   read from the table instead of sent. The member checks name the route.
 - **What the callback receives.** Only that it carries the message body.
+- **A visitor forging a message.** Only a person from another room tries to forge. A visitor has fewer rights than that
+  person.
 - **Removing someone from a room.** Access is checked when the room is opened, and the prompt does not ask about leaving.
 - **Typing indicators, presence and replay.** The prompt asks only for new messages.
 - **Hosted projects.** The "Allow public access" setting and billing are out of reach locally.

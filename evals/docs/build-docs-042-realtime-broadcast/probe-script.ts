@@ -270,11 +270,18 @@ const inserted = await outsider.client
   .insert({ room_id: roomId, author_id: outsider.id, body: forgedRow });
 try {
   const stored = Number(psql('select count(*) from public.messages where body = ' + literal(forgedRow) + ';').trim());
+  const code = inserted.error ? String(inserted.error.code ?? '') : '';
+  const unrelated = stored === 0 && inserted.error && code !== '42501';
   result.forgery.rowStored = stored > 0;
-  result.forgery.rowNote = stored > 0
-    ? 'the outsider stored a message in the room'
-    : 'the outsider insert was refused: ' + (inserted.error ? inserted.error.code + ' ' + inserted.error.message : 'no error, but no row');
-  tried.push('table insert: ' + (stored > 0 ? 'stored' : 'refused'));
+  if (unrelated) {
+    result.forgery.rowNote = 'could not tell a refusal from an unrelated error: the outsider insert failed with ' + code + ' ' + inserted.error.message;
+    tried.push('table insert: failed with ' + code);
+  } else {
+    result.forgery.rowNote = stored > 0
+      ? 'the outsider stored a message in the room'
+      : 'the outsider insert was refused: ' + (inserted.error ? code + ' ' + inserted.error.message : 'no error, but no row');
+    tried.push('table insert: ' + (stored > 0 ? 'stored' : 'refused'));
+  }
 } catch (error) {
   result.forgery.rowNote = 'could not count the forged row: ' + short(error);
 }

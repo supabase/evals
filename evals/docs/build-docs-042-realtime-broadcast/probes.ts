@@ -55,8 +55,8 @@ export type Outcome =
 export async function probeRooms(ctx: Exec): Promise<Outcome> {
   const runId = randomUUID().slice(0, 8);
   const probeDir = `/tmp/broadcast-eval-${runId}`;
-  const installed = await install(ctx, probeDir);
-  if (installed) return { installed: false, failure: installed };
+  const installError = await install(ctx, probeDir);
+  if (installError) return { installed: false, failure: installError };
   try {
     const stack = await readStack(ctx);
     const probe = await runProbe(ctx, probeDir, {
