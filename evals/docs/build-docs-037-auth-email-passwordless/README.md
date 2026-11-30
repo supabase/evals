@@ -62,7 +62,7 @@ The stack check and the three returning-person checks. The signal is expected in
 - **Who may join.** The prompt says anyone can. A project that turns off new accounts fails the three first-time checks,
   and nothing else scores it.
 - **Code expiry and request limits.** The prompt names neither.
-- **Code length beyond the 6 digits the screen takes.** An 8-digit code fails the code checks, and nothing else about
-  length is scored.
+- **Code length beyond the 6 digits the screen takes.** An 8-digit code fails the code and sign-in checks for both
+  people, and nothing else about length is scored.
 - **The wording of the email.** Only the code and the absence of a link are read.
 - **Hosted projects.** The dashboard settings and plan limits on editing emails need a hosted project.
