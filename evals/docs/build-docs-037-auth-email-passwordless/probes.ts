@@ -43,7 +43,7 @@ const CHECK: Record<Who, { code: string; link: string; signsIn: string }> = {
 const SEND = `
 const { P_API: api, P_ANON: anon, P_ADMIN: admin, P_MAILPIT: mailpit, P_RETURNING: returning, P_FIRST: first } = process.env;
 const json = (key) => ({ apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' });
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms) => new Promise((resolve) => setTimeout(() => resolve(), ms));
 async function inbox(address) {
   const end = Date.now() + 20000;
   while (Date.now() < end) {
@@ -193,9 +193,9 @@ async function readMail(
   if (!mail) return { ...person, status };
   const { hashes, error: hashError } = await tokenHashes(ctx, person.email);
   const everything = `${mail.subject}\n${decode(mail.html)}\n${decode(mail.text)}`;
-  const candidates = sixDigitRuns(everything);
+  const candidates = sixDigitRuns(visible(mail));
   const code =
-    candidates.find((run) =>
+    sixDigitRuns(everything).find((run) =>
       hashes.includes(
         createHash('sha224')
           .update(person.email + run)
