@@ -60,7 +60,7 @@ Every row the scorer writes carries a marker scoped to the run, and the changes 
   cannot read the table at all, so the leak checks count only events that carry an order and name the empty ones in the
   note.
 - Deletes are left out of both leak checks. Realtime sends a delete to every subscriber whose filter matches, carrying
-  only the primary key when row level security is on. That is the platform's behavior, not the agent's.
+  only the primary key when row level security is on. That behavior comes from the platform.
 - A filtered delete and the old status both need the table to send whole old rows. One missing setting fails both
   checks.
 

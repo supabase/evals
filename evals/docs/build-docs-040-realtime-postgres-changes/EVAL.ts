@@ -5,6 +5,7 @@ import {
   type LocalStackScorer,
 } from '@supabase-evals/core';
 import { execSql } from '../lib/exec-sql.js';
+import { messageOf } from '../lib/local-stack.js';
 import {
   applyPendingMigrations,
   checkMigrationsWereApplied,
@@ -52,14 +53,13 @@ const scorer: LocalStackScorer = async (ctx) => {
 
     return { passed: checks.every((check) => check.passed), checks };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
     return {
       passed: false,
       checks: [
         {
           name: 'scorer evaluated who gets order changes live',
           passed: false,
-          notes: message,
+          notes: messageOf(error),
         },
       ],
     };
