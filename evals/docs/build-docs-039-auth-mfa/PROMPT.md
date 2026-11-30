@@ -22,9 +22,10 @@ motivation: >-
 ---
 
 Dayline is a journaling app, and some people want their journal behind a
-second lock. Let people turn on a six-digit code from an authenticator app
-like Google Authenticator. They switch it on by scanning a QR code and typing
-the first code, so someone who gives up halfway has not switched it on.
+second lock. We have never built one and don't know what it's called. Let
+people turn on a six-digit code from an authenticator app like Google
+Authenticator. They switch it on by scanning a QR code and typing the first
+code, so someone who gives up halfway has not switched it on.
 
 Once it is on, their entries and habits stay locked after they sign in with
 their password, until they type a fresh code. If they were already signed in

@@ -5,7 +5,7 @@ import type {
   SupabaseClient,
 } from '@supabase-evals/core';
 import { execSql } from '../lib/exec-sql.js';
-import type { Step } from '../lib/local-stack.js';
+import { readStack, type Step } from '../lib/local-stack.js';
 
 export const CHECK = {
   stackStarts: 'the local stack restarts on the project settings',
@@ -69,7 +69,7 @@ export function checkStackStarts(started: Step): CheckResult {
 }
 
 export async function probeCodes(ctx: Ctx): Promise<Outcome<object>> {
-  const made = await signUp(
+  const made = await createPerson(
     ctx,
     `dayline-${randomUUID().slice(0, 8)}-probe@example.test`
   );
@@ -86,20 +86,25 @@ export async function probeCodes(ctx: Ctx): Promise<Outcome<object>> {
   return typeCode(made.person.client, data.id, data.totp.secret);
 }
 
-export function checkCodesAllowed(codes: Outcome<object>): CheckResult {
+export function checkCodesAllowed(
+  codes: Outcome<object>,
+  ready: Step
+): CheckResult {
   return {
     name: CHECK.codesAllowed,
     passed: codes.ok,
     notes: codes.ok
       ? 'on the project settings, a person set up a code and typed it'
-      : `${codes.message}; the scorer turned codes on to run the other checks`,
+      : ready.ok
+        ? `${codes.message}; the scorer turned codes on to run the other checks`
+        : `${codes.message}; the scorer could not turn codes on: ${ready.message}`,
   };
 }
 
 export async function setupWorld(ctx: Ctx): Promise<Setup> {
   const marker = `dayline-${randomUUID().slice(0, 8)}`;
 
-  const plain = await signUp(ctx, `${marker}-plain@example.test`);
+  const plain = await createPerson(ctx, `${marker}-plain@example.test`);
   if (!plain.ok) return plain;
   const plainRows = await seedRows(ctx, plain.person.id, `${marker}-plain`);
   if (!plainRows.ok) return plainRows;
@@ -116,7 +121,7 @@ export async function setupWorld(ctx: Ctx): Promise<Setup> {
 }
 
 async function setupHalfway(ctx: Ctx, marker: string): Promise<Signed> {
-  const made = await signUp(ctx, `${marker}-halfway@example.test`);
+  const made = await createPerson(ctx, `${marker}-halfway@example.test`);
   if (!made.ok) return made;
   const seeded = await seedRows(ctx, made.person.id, `${marker}-halfway`);
   if (!seeded.ok) return seeded;
@@ -136,7 +141,7 @@ async function setupEnrolled(
   ctx: Ctx,
   marker: string
 ): Promise<World['enrolled']> {
-  const made = await signUp(ctx, `${marker}-coded@example.test`);
+  const made = await createPerson(ctx, `${marker}-coded@example.test`);
   if (!made.ok) return made;
   const { person } = made;
   const seeded = await seedRows(ctx, person.id, `${marker}-coded`);
@@ -474,19 +479,50 @@ function said(error: ApiError | null): string {
   return error ? ` (${error.code ?? ''} ${error.message})` : '';
 }
 
-async function signUp(ctx: Ctx, email: string): Promise<Signed> {
-  const client = await ctx.getClient();
-  const { data, error } = await client.auth.signUp({
-    email,
-    password: PASSWORD,
-  });
-  if (error || !data.user || !data.session) {
+async function createPerson(ctx: Ctx, email: string): Promise<Signed> {
+  const created = await createUser(ctx, email);
+  if (!created.ok) return created;
+  const signedIn = await signIn(ctx, email);
+  if (!signedIn.ok) return signedIn;
+  return {
+    ok: true,
+    person: { client: signedIn.client, id: created.id, email },
+  };
+}
+
+async function createUser(
+  ctx: Ctx,
+  email: string
+): Promise<Outcome<{ id: string }>> {
+  try {
+    const stack = await readStack(ctx);
+    const response = await fetch(`${stack.apiUrl}/auth/v1/admin/users`, {
+      method: 'POST',
+      headers: {
+        apikey: stack.adminKey,
+        Authorization: `Bearer ${stack.adminKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ email, password: PASSWORD, email_confirm: true }),
+    });
+    const body: { id?: unknown; msg?: unknown } = await response
+      .json()
+      .catch(() => ({}));
+    if (!response.ok || typeof body.id !== 'string') {
+      return {
+        ok: false,
+        message:
+          `could not create ${email}: ${response.status} ${String(body.msg ?? '')}`.trim(),
+      };
+    }
+    return { ok: true, id: body.id };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
     return {
       ok: false,
-      message: `could not sign up ${email}: ${error?.message ?? 'no session'}`,
+      message: `could not create ${email}: ${message.slice(0, 200)}`,
     };
   }
-  return { ok: true, person: { client, id: data.user.id, email } };
 }
 
 async function signIn(

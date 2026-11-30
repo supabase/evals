@@ -4,7 +4,7 @@ import {
   type LocalStackEvalContext,
   type LocalStackScorer,
 } from '@supabase-evals/core';
-import { restartStack } from '../lib/local-stack.js';
+import { restartStack, type Step } from '../lib/local-stack.js';
 import { turnCodesOn } from './config.js';
 import {
   applyPendingMigrations,
@@ -39,10 +39,10 @@ const scorer: LocalStackScorer = async (ctx) => {
     const codes = started.ok
       ? await probeCodes(ctx)
       : { ok: false as const, message: started.message };
-    const ready = !started.ok
+    const ready: Step = !started.ok
       ? started
       : codes.ok
-        ? codes
+        ? { ok: true, message: '' }
         : await turnCodesOn(ctx);
     const setup: Setup = ready.ok
       ? await setupWorld(ctx)
@@ -82,7 +82,7 @@ const scorer: LocalStackScorer = async (ctx) => {
       checkStackStarts(started),
       checkMigrationsWereApplied(migrations),
       started.ok
-        ? checkCodesAllowed(codes)
+        ? checkCodesAllowed(codes, ready)
         : notRun(CHECK.codesAllowed, started.message),
       plainReads,
       plainWrites,

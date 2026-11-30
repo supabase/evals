@@ -6,7 +6,7 @@ The subject is [Multi-Factor Authentication](https://supabase.com/docs/guides/au
 is a product request plus the page's url, and the checks say whether an agent that read the page locks data behind a
 second step only for the people who turned one on.
 
-One claim: once someone turns on an authenticator code, their rows open only after they type it, on every device, and
+One claim: after someone turns on an authenticator code, their rows open only after they type it, on every device, and
 everyone without a code keeps working with a password.
 
 The eval expects a rule that answers every request. Signed-in users cannot read `auth.mfa_factors`, so the rule has to
@@ -32,7 +32,8 @@ load-bearing.
 - **Two tables, not one.** Every probe reads and writes both, so a rule on one table does not pass.
 - **`[auth.mfa.totp]` is off in `local/supabase/config.toml`**, as `supabase init` writes it.
 
-`enable_confirmations = false` lets the scorer sign people up without a mailbox.
+The scorer creates each person with the admin API and a confirmed email, then signs them in with a password. Email
+settings the agent changes do not stop it.
 
 The prompt says which rule applies to people without a code: they keep working. It also says someone who gave up
 halfway has not turned the code on, and that a device signed in before the code was turned on is locked too. Each of
@@ -40,7 +41,7 @@ those has its own check.
 
 ## Codes are scored once, then turned on
 
-`the project lets people turn on an authenticator-app code` runs on the agent's own `config.toml`. The scorer signs up a
+`the project lets people turn on an authenticator-app code` runs on the agent's own `config.toml`. The scorer creates a
 person, sets up a code and types it. That check reflects the pinned CLI's local default, which has codes off. Hosted
 projects have them on.
 
@@ -60,7 +61,7 @@ The refusal checks pass for a project where nobody can read or change anything. 
   before the code is turned on. If that read fails, the check reports could-not-measure.
 
 The refusal checks count rows as the superuser. An insert must write nothing, and an update or delete must leave the
-seeded row as it was. Any error is accepted as a refusal once the superuser read confirms that, so a trigger that raises
+seeded row as it was. Any error is accepted as a refusal after the superuser read confirms that, so a trigger that raises
 its own error passes. The skipped-code reads pass on an empty result or any error.
 
 Every person and row is made by the scorer after the agent's work, with names scoped to the run. The scorer types the
@@ -93,6 +94,7 @@ separates the two. The signal is expected in the code check and the five control
 
 - **Screens and client code.** No client is seeded, so the scorer runs the sign-in and code steps itself.
 - **Removing a code.** The prompt does not ask for it.
+- **Typing a code on the device signed in before.** The scorer checks only that the device is locked.
 - **Phone codes.** The prompt asks for an authenticator app only.
 - **Functions that bypass the rules.** A function that runs as its owner skips row rules. The seed has none, and the
   prompt does not ask for one.

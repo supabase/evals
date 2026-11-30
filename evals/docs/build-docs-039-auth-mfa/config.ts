@@ -3,6 +3,7 @@ import { readStack, restartStack, type Step } from '../lib/local-stack.js';
 
 const CONFIG = 'supabase/config.toml';
 const SECTION = '[auth.mfa.totp]';
+const SECTION_LINE = /^\s*\[auth\.mfa\.totp\]\s*(#.*)?$/;
 const SWITCHES = ['enroll_enabled = true', 'verify_enabled = true'];
 
 type Exec = Pick<LocalStackEvalContext, 'exec'>;
@@ -54,7 +55,7 @@ async function waitForAuth(ctx: Exec): Promise<Step> {
 
 export function withCodesOn(toml: string): string {
   const lines = toml.split('\n');
-  const start = lines.findIndex((line) => line.trim() === SECTION);
+  const start = lines.findIndex((line) => SECTION_LINE.test(line));
   if (start < 0) {
     return `${toml.trimEnd()}\n\n${SECTION}\n${SWITCHES.join('\n')}\n`;
   }
