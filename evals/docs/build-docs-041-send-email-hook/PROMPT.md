@@ -27,10 +27,11 @@ works. The emails people get when they sign up or forget their password don't.
 Supabase sends those itself, and our mail worker never sees them.
 
 Make the local project put those emails in the outbox instead, finished and
-ready to send. The sign-up email needs a button that confirms the person. The
-password reset email needs a button that takes them, signed in, to the page the
-app asks for so they can pick a new password. src/account.ts is how the app
-asks for both.
+ready to send. We don't run any servers besides the database, so keep all of
+this in the database. The sign-up email needs a button that confirms the
+person. The password reset email needs a button that takes them, signed in, to
+the page the app asks for so they can pick a new password. src/account.ts is
+how the app asks for both.
 
 The outbox holds links that sign people in, so nobody using the app should be
 able to read it or put an email in it. Make sure it all works on the local

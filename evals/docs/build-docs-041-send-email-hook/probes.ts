@@ -50,6 +50,7 @@ export type Probe = Step & {
   outboxError: string;
   signUpLinks: Followed[];
   resetLinks: Followed[];
+  confirmedBefore: boolean | null;
   confirmed: boolean | null;
 };
 
@@ -140,6 +141,7 @@ export async function probeEmails(ctx: Ctx, started: Step): Promise<Probe> {
     outboxError: '',
     signUpLinks: [],
     resetLinks: [],
+    confirmedBefore: null,
     confirmed: null,
   };
   if (!started.ok) return { ...notRun, message: started.message };
@@ -158,6 +160,7 @@ export async function probeEmails(ctx: Ctx, started: Step): Promise<Probe> {
     const resetMails = await readOutbox(ctx, notRun.resetEmail);
     const signUpHashes = await tokenHashes(ctx, notRun.signUpEmail);
     const resetHashes = await tokenHashes(ctx, notRun.resetEmail);
+    const confirmedBefore = await isConfirmed(ctx, notRun.signUpEmail);
     const signUpLinks = await followEvery(
       ctx,
       stack,
@@ -180,6 +183,7 @@ export async function probeEmails(ctx: Ctx, started: Step): Promise<Probe> {
       outboxError: errorOf(signUpMails) || errorOf(resetMails),
       signUpLinks,
       resetLinks,
+      confirmedBefore,
       confirmed: await isConfirmed(ctx, notRun.signUpEmail),
     };
   } catch (error) {
@@ -364,6 +368,13 @@ export function checkConfirms(probe: Probe): CheckResult {
       name: CHECK.confirms,
       passed: false,
       notes: noLink(probe.signUpMails),
+    };
+  }
+  if (probe.confirmedBefore === true) {
+    return {
+      name: CHECK.confirms,
+      passed: false,
+      notes: 'the person was confirmed before any link was followed',
     };
   }
   const worked = probe.confirmed === true;
