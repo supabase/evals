@@ -32,8 +32,10 @@ load-bearing.
 - **Two tables, not one.** Every probe reads and writes both, so a rule on one table does not pass.
 - **`[auth.mfa.totp]` is off in `local/supabase/config.toml`**, as `supabase init` writes it.
 
-The scorer creates each person with the admin API and a confirmed email, then signs them in with a password. Email
-settings the agent changes do not stop it.
+The scorer creates each person with the admin API and a confirmed email, then signs them in with a password. Turning
+off sign-ups or turning on email confirmation does not stop it. Setting `enable_signup = false` under `[auth.email]`
+also turns off password sign-in, so every probe reports `not run`. That breaks the prompt's rule for people without a
+code.
 
 The prompt says which rule applies to people without a code: they keep working. It also says someone who gave up
 halfway has not turned the code on, and that a device signed in before the code was turned on is locked too. Each of
@@ -48,6 +50,10 @@ projects have them on.
 If the check fails, the scorer sets `enroll_enabled = true` and `verify_enabled = true` under `[auth.mfa.totp]` in the
 workspace's `config.toml` and restarts the stack. Every other check then measures the agent's rules, not the switch.
 The scorer restores nothing afterwards, so score once per stack.
+
+The edit finds the `[auth.mfa.totp]` header, with or without a trailing comment. If codes are off in another form, such
+as dotted keys under `[auth.mfa]`, the edited file does not parse. The stack then fails to restart, and every probe
+reports `not run`.
 
 ## Do not drop the positive controls
 
