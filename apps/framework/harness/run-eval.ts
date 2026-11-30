@@ -37,7 +37,7 @@ import {
   evalSuiteSchema,
   rehydrateTruncatedDocsResults,
   getExperimentDisplayMetadata,
-  supabaseMcpServerMounts,
+  type RepoSource,
 } from '@supabase-evals/core';
 import type {
   AgentUsage,
@@ -378,6 +378,7 @@ async function runOne(
     agentRunEndedAt: number;
     scoringEndedAt: number;
     cliVersion?: string;
+    repoSources?: Record<string, RepoSource>;
   }
 > {
   const previewHost = process.env.DOCS_PREVIEW_HOST;
@@ -449,7 +450,6 @@ async function runOne(
             }
           : undefined,
         skills: skillSources,
-        mounts: supabaseMcpServerMounts(),
         skipCliInstall: ev.metadata.skipCliInstall,
       })
     );
@@ -524,6 +524,7 @@ async function runOne(
       agentRunEndedAt,
       scoringEndedAt,
       cliVersion: marker?.cliVersion ?? ev.metadata.cliVersion,
+      repoSources: session.repoSources,
     };
   }
 
@@ -537,8 +538,9 @@ async function runOne(
     ? disposable(
         await createBareSandbox({
           env: session.env,
+          mountDockerSocket: session.mountDockerSocket,
           skills: skillSources,
-          mounts: supabaseMcpServerMounts(),
+          mounts: session.mounts,
         })
       )
     : undefined;
@@ -598,6 +600,7 @@ async function runOne(
     scoringEndedAt,
     // No sandbox in tools mode, so no marker to read; only the frontmatter pin applies.
     cliVersion: ev.metadata.cliVersion,
+    repoSources: session.repoSources,
   };
 }
 

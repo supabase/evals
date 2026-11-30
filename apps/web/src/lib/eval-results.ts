@@ -3,7 +3,7 @@ import {
   evalResultSchema,
   type EvalResult,
 } from "@supabase-evals/core/eval-metadata"
-import rawResults from "@/data/eval-results.json"
+import rawResults from "@/data/eval-results.fixture.json"
 
 /**
  * The exported eval results and the queries the site runs over them. Everything
@@ -124,6 +124,14 @@ export function getSuiteResults(
 export function getExperimentDisplay(experiment: string) {
   return sortedResults.find((result) => result.experiment === experiment)
     ?.experimentDisplay
+}
+
+export function getExperimentRationale(
+  experiment: string,
+  sourceResults = sortedResults
+) {
+  return sourceResults.find((result) => result.experiment === experiment)
+    ?.experimentRationale
 }
 
 export function getExperimentResults(
