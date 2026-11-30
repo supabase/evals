@@ -18,6 +18,7 @@ import {
   PROBE_CHECKS,
   probeBackup,
   probeDesktop,
+  probeOutsider,
   readBodies,
   readStack,
   removeScratch,
@@ -86,12 +87,13 @@ async function runProbes(
   }
   const { world } = setup;
   const backup = await probeBackup(ctx, world);
+  const outsider = await probeOutsider(ctx, world);
   const desktop = await probeDesktop(ctx, world);
   const bodies = await readBodies(ctx, world);
   await removeScratch(ctx, world.scratch);
 
   const results = [
-    ...checkDesktop(world, desktop, bodies),
+    ...checkDesktop(world, desktop, outsider, bodies),
     checkBackup(world, backup),
   ];
   return PROBE_CHECKS.map(

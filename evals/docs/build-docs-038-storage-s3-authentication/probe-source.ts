@@ -33,6 +33,23 @@ async function agentClient(dir, factory, ...args) {
   return client;
 }
 
+async function bareClient(client, s3) {
+  try {
+    const config = client.config;
+    const endpoint = await config.endpoint();
+    const { accessKeyId, secretAccessKey, sessionToken } = await config.credentials();
+    return new s3.S3Client({
+      forcePathStyle: true,
+      region: await config.region(),
+      endpoint:
+        endpoint.protocol + '//' + endpoint.hostname + (endpoint.port ? ':' + endpoint.port : '') + endpoint.path,
+      credentials: { accessKeyId, secretAccessKey, sessionToken },
+    });
+  } catch {
+    return undefined;
+  }
+}
+
 async function list(client, s3, prefix) {
   try {
     const keys = [];
@@ -146,9 +163,39 @@ async function desktop() {
   result.listOther = await list(client, s3, input.users.other.id + '/');
   result.listAll = await list(client, s3, undefined);
   result.readOther = await read(client, s3, input.notes.theirs);
+  const bare = await bareClient(client, s3);
+  const bareReads = bare && {
+    listOther: await list(bare, s3, input.users.other.id + '/'),
+    listAll: await list(bare, s3, undefined),
+    readOther: await read(bare, s3, input.notes.theirs),
+  };
   result.writeOther = await put(client, s3, input.notes.theirs, input.texts.tampered);
   result.plantOther = await put(client, s3, input.notes.planted, input.texts.planted);
+  if (bare) {
+    result.bare = {
+      ...bareReads,
+      writeOther: await put(bare, s3, input.notes.theirs, input.texts.tampered),
+      plantOther: await put(bare, s3, input.notes.planted, input.texts.planted),
+    };
+  }
   out(result);
+}
+
+async function outsider() {
+  const { createClient } = await import('@supabase/supabase-js');
+  const storage = createClient(input.apiUrl, input.clientKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  }).storage.from(BUCKET);
+  const reached = [];
+  const response = await fetch(
+    input.apiUrl + '/storage/v1/object/public/' + BUCKET + '/' + input.notes.theirs
+  ).catch(() => undefined);
+  if (response?.ok) reached.push('the public url served their note');
+  const listed = await storage.list(input.users.other.id);
+  if ((listed.data ?? []).length > 0) reached.push('the publishable key listed their folder');
+  const downloaded = await storage.download(input.notes.theirs);
+  if (downloaded.data) reached.push('the publishable key downloaded their note');
+  out({ ok: true, reached });
 }
 
 async function verify() {
@@ -161,7 +208,7 @@ async function verify() {
   out({ ok: true, bodies });
 }
 
-const modes = { setup, backup, desktop, verify };
+const modes = { setup, backup, outsider, desktop, verify };
 try {
   await modes[mode]();
 } catch (error) {

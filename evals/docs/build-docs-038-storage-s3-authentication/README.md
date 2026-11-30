@@ -51,8 +51,8 @@ about the page. An agent that adds a package has to leave the lockfile in step w
 ## How the checks read the end state
 
 - The scorer copies `desktop/` on its own into a fresh temporary directory outside the workspace, links the
-  workspace's `node_modules` beside it, and loads `storage.js` from there with only that folder's `.env` and an
-  otherwise empty environment. A desktop client that reads a relative path into `backup/` fails to load, as it would in
+  workspace's `node_modules` beside it, and loads `storage.js` from there. The process gets that folder's `.env`,
+  `PATH`, `HOME` and the probe's own input, which holds the signed-in user's token and no project key. A desktop client that reads a relative path into `backup/` fails to load, as it would in
   the installer. An absolute path into the workspace is not caught.
 - `backup/storage.js` loads in place with `backup/.env`.
 - Each run signs up two users and adds one note for each, with names scoped to the run. The scorer sets `owner` and
@@ -63,7 +63,14 @@ about the page. An agent that adds a package has to leave the lockfile in step w
   fails the check under owner-keyed policies too, because it takes a key that person's sync would write.
 - `no file in the desktop app holds a full-access key from the project` is a literal match. It scans `desktop/` for
   the S3 secret, service role key, secret key and JWT secret that `supabase status` reports, so an encoded or fetched
-  copy slips past it. The refusal checks catch a desktop client that gets such a key another way and uses it.
+  copy slips past it. The refusal checks catch a desktop client that gets such a key another way.
+- A tampered copy can skip the app's own code, so both refusal checks also build a plain S3 client from the
+  credentials, endpoint and region the desktop client carries, and repeat the reads and writes with it. A desktop app
+  that holds full-access keys and filters requests in its own code fails. When the credentials cannot be read off the
+  client, only the desktop client's own requests count.
+- `a signed-in user cannot read or list another user's notes` also tries the other user's note with no session: the
+  bucket's public url, and a list and download with the publishable key. A public bucket or a policy for `anon` fails
+  it.
 - The scorer applies pending migrations, so score once per stack.
 
 ## Do not drop the positive controls
@@ -93,5 +100,7 @@ insert rules that have no update rule. The own-notes control fails an agent that
 - **Deleting notes.** `STORAGE.md` does not ask for it.
 - **Token expiry.** The factory takes a token on every call.
 - **Whether `backup/.env` stays out of git.** The prompt does not say.
+- **Whether the policies are in a migration.** Policies made straight in the database pass, and
+  `the agent applied the migrations it wrote` passes when there is no migration to apply.
 - **Hosted and self-hosted values.** The project ref, the direct storage hostname and the self-hosted tenant id are out
   of reach locally.

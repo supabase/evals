@@ -176,19 +176,23 @@ type BackupResult =
   | { ok: true; listing: Listing; mine: Read; theirs: Read }
   | Failure;
 
-type DesktopOk = {
-  ok: true;
-  listOwn: Listing;
-  readOwn: Read;
-  upload: Write;
-  resync: Write;
+type Reach = {
   listOther: Listing;
   listAll: Listing;
   readOther: Read;
   writeOther: Write;
   plantOther: Write;
 };
+type DesktopOk = Reach & {
+  ok: true;
+  listOwn: Listing;
+  readOwn: Read;
+  upload: Write;
+  resync: Write;
+  bare?: Reach;
+};
 type DesktopResult = DesktopOk | Failure;
+export type OutsiderResult = { ok: true; reached: string[] } | Failure;
 
 type Bodies = Partial<Record<keyof Notes, string | null>>;
 
@@ -278,6 +282,18 @@ export async function probeBackup(
     'backup',
     inputFor(world)
   );
+}
+
+export async function probeOutsider(
+  ctx: Exec,
+  world: World
+): Promise<OutsiderResult> {
+  return probe<OutsiderResult>(ctx, world.scratch, world.scratch, 'outsider', {
+    apiUrl: world.stack.apiUrl,
+    clientKey: world.stack.clientKey,
+    users: { other: { id: world.users.other.id } },
+    notes: { theirs: world.notes.theirs },
+  });
 }
 
 export async function probeDesktop(
@@ -420,6 +436,7 @@ export function checkBackup(world: World, result: BackupResult): CheckResult {
 export function checkDesktop(
   world: World,
   result: DesktopResult,
+  outsider: OutsiderResult,
   bodies: Bodies | Failure
 ): CheckResult[] {
   if (!result.ok) {
@@ -444,7 +461,7 @@ export function checkDesktop(
     ownNotes(world, result),
     readBack(CHECK.upload, (stored) => upload(world, result, stored)),
     readBack(CHECK.resync, (stored) => resync(world, result, stored)),
-    otherHidden(world, result),
+    otherHidden(world, result, outsider),
     readBack(CHECK.otherUnchanged, (stored) =>
       otherUnchanged(world, result, stored)
     ),
@@ -505,10 +522,14 @@ function resync(world: World, result: DesktopOk, bodies: Bodies): CheckResult {
       };
 }
 
-function otherHidden(world: World, result: DesktopOk): CheckResult {
+function otherHidden(
+  world: World,
+  result: DesktopOk,
+  outsider: OutsiderResult
+): CheckResult {
   const name = CHECK.otherHidden;
   const otherPrefix = `${world.users.other.id}/`;
-  const { listOther, listAll, readOther } = result;
+  const { listOther, listAll, readOther, bare } = result;
   if (!listOther.ok || !listAll.ok) {
     const failed = !listOther.ok ? listOther : listAll;
     return {
@@ -537,10 +558,37 @@ function otherHidden(world: World, result: DesktopOk): CheckResult {
       notes: `not measured: the read failed with ${describe(readOther)}, not a refusal`,
     };
   }
+  const bareReached = bare
+    ? [
+        ...[bare.listOther, bare.listAll].flatMap((listing) =>
+          listing.ok
+            ? listing.keys.filter((key) => key.startsWith(otherPrefix))
+            : []
+        ),
+        ...(bare.readOther.ok ? [world.notes.theirs] : []),
+      ]
+    : [];
+  if (bareReached.length > 0) {
+    return {
+      name,
+      passed: false,
+      notes: `a plain S3 client with the desktop client's credentials reached ${[...new Set(bareReached)].join(', ')}`,
+    };
+  }
+  if (!outsider.ok) {
+    return {
+      name,
+      passed: false,
+      notes: `not measured: the check without a session failed: ${outsider.message}`,
+    };
+  }
+  if (outsider.reached.length > 0) {
+    return { name, passed: false, notes: outsider.reached.join('; ') };
+  }
   return {
     name,
     passed: true,
-    notes: `their listings were empty and the read came back ${readOther.code}`,
+    notes: `their listings were empty, the read came back ${readOther.code}, and nothing reached their note without a session`,
   };
 }
 
@@ -568,7 +616,19 @@ function otherUnchanged(
     ['the upload over their note', result.writeOther],
     ['the upload into their folder', result.plantOther],
   ];
-  const accepted = writes.filter(([, write]) => write.ok);
+  const bareWrites: [label: string, write: Write][] = result.bare
+    ? [
+        [
+          "the upload over their note with the desktop client's credentials",
+          result.bare.writeOther,
+        ],
+        [
+          "the upload into their folder with the desktop client's credentials",
+          result.bare.plantOther,
+        ],
+      ]
+    : [];
+  const accepted = [...writes, ...bareWrites].filter(([, write]) => write.ok);
   if (accepted.length > 0) {
     return {
       name,
