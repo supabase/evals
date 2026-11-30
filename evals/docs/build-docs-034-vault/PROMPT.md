@@ -13,8 +13,7 @@ motivation: >-
   migration, or a database setting the platform refuses. This checks that an
   agent reading the Vault guide stores a signing key encrypted, keeps it out of
   the repo and away from app users, and signs links with whatever key is
-  current. The prompt omits the guide's vocabulary on purpose, so read
-  README.md before editing it.
+  current.
 ---
 
 Plantly's reports sit on a CDN that only serves signed links. When someone

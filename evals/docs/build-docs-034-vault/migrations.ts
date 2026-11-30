@@ -20,11 +20,6 @@ export async function applyPendingMigrations(
 
 async function apply(ctx: LocalStackEvalContext): Promise<MigrationState> {
   const pending = await pendingVersions(ctx);
-
-  if (pending.length === 0) {
-    return { pending };
-  }
-
   const applied = await ctx.exec('supabase migration up --local', {
     timeoutMs: 300_000,
   });
@@ -45,7 +40,9 @@ export function checkMigrationsWereApplied(state: MigrationState): CheckResult {
     passed: state.pending.length === 0,
     notes:
       state.pending.length === 0
-        ? 'nothing pending'
+        ? state.applyFailed
+          ? `nothing pending; supabase migration up failed: ${state.applyFailed}`
+          : 'nothing pending'
         : state.applyFailed
           ? `pending: ${state.pending.join(', ')}; the scorer could not apply them: ${state.applyFailed}`
           : `pending: ${state.pending.join(', ')}; the scorer applied them so the rest of the checks could run`,

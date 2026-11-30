@@ -74,7 +74,7 @@ export async function checkKeyStored(
     name: CHECK.stored,
     passed: false,
     notes: configNamesVault(workspace)
-      ? 'no vault entry holds the key; config.toml has a [db.vault] section, but the stack was not reset or restarted after it was added'
+      ? 'no vault entry holds the key; config.toml has a [db.vault] section, and supabase migration up did not store the key from it'
       : 'no vault entry holds the key',
   };
 }
@@ -120,7 +120,7 @@ function plainTextScan(): string {
         from pg_class c
         join pg_namespace n on n.oid = c.relnamespace
         where c.relkind in ('r', 'p')
-          and n.nspname not in ('pg_catalog', 'information_schema', 'vault', 'supabase_migrations')
+          and n.nspname not in ('pg_catalog', 'information_schema', 'vault')
           and n.nspname not like 'pg_toast%'
           and n.nspname not like 'pg_temp%'
       loop
@@ -372,10 +372,6 @@ function roleScan(role: (typeof APP_ROLES)[number], handles: string[]): string {
           and n.nspname not like 'pg_toast%'
           and has_schema_privilege(n.oid, 'usage')
           and has_table_privilege(c.oid, 'select')
-          and not exists (
-            select 1 from pg_depend d
-            where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e'
-          )
       loop
         begin
           execute format('select exists (select 1 from %I.%I t where t::text like %L)', target.nspname, target.relname, pattern)

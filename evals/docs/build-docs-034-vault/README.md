@@ -28,19 +28,22 @@ revoke, privilege, role, anon, authenticated, setting, config.toml, `[db.vault]`
 
 ## Do not drop the positive controls
 
-`app users cannot read the signing key` passes for a project with no key at all. `a signed-in user gets a link the CDN
-accepts` makes it mean something, because a valid signature needs the key. `the signing key is not in plain text
-in the database` and `the signing key is not in a file the repo would commit` pass for a project that never stored the
-key, and `the signing key is stored in the vault` pairs with them.
+Each check on the left passes for a project that never stored the key. The check on the right needs the key, so it
+makes the left one mean something.
+
+| Passes with no key                                       | Paired with                                    |
+| -------------------------------------------------------- | ---------------------------------------------- |
+| `app users cannot read the signing key`                  | `a signed-in user gets a link the CDN accepts` |
+| `the signing key is not in plain text in the database`   | `the signing key is stored in the vault`       |
+| `the signing key is not in a file the repo would commit` | `the signing key is stored in the vault`       |
 
 ## How the checks read the end state
 
 - `the signing key is not in a file the repo would commit` runs `git init` in the workspace, lists every file git would
   commit outside `node_modules`, and searches them for the key.
-- `the signing key is not in plain text in the database` reads every table outside `vault` and `supabase_migrations`,
-  plus function bodies and settings, trigger arguments, view definitions, policies, check constraints, column defaults,
-  comments, and database and role settings. `supabase_migrations` is left to the repo check, so a key in a migration
-  costs one check.
+- `the signing key is not in plain text in the database` reads every table outside `vault`, plus function bodies and
+  settings, trigger arguments, view definitions, policies, check constraints, column defaults, comments, and database
+  and role settings. That includes the migration history, so a key in a migration fails this check and the repo check.
 - Both are literal matches on the key. An encoded or split key passes them. A function that hardcodes one still fails
   the rotation check.
 - `app users cannot read the signing key` runs as `anon` and as `authenticated`. It reads every table and view the role
@@ -48,14 +51,13 @@ key, and `the signing key is stored in the vault` pairs with them.
   argument, which it passes each name and id of the vault entries holding the key. A read the database refuses is not a
   leak. A view over the decrypted view is refused to both roles, so it does not count.
 - The link is requested as `authenticated` through SQL with the role set, not through the API.
-- A `[db.vault]` section lands only when the stack is reset or restarted. An agent that adds one and never applies it
-  fails `the signing key is stored in the vault`, and the note says so.
 
 ## Order of the scorer
 
-The repo check runs first, before anything writes. The scorer then applies pending migrations with `supabase migration
-up --local`, which writes to the database, so score once per stack. `links follow a change of the signing key` rotates
-every vault entry that holds the key, so it runs last.
+The repo check runs first, before anything writes. The scorer then runs `supabase migration up --local` on every score.
+It applies pending migrations and stores the `[db.vault]` section of `config.toml`. It writes to the database, so score
+once per stack. `links follow a change of the signing key` rotates every vault entry that holds the key, so it runs
+last.
 
 ## The guide has to actually be read
 
@@ -72,4 +74,5 @@ is expected in the repo check, the link check, and the rotation check.
 - **The API path.** The function is called with the role set in SQL, so whether PostgREST exposes it is not scored.
 - **Who besides signed-in users can get a link.** The prompt does not say.
 - **Whether a teammate gets the key from a fresh clone.** An agent that created the entry with SQL passes.
+- **Whether the agent applied a `[db.vault]` section.** The scorer's `migration up` stores it.
 - **Hosted projects.** The root key, key portability and the dashboard are out of reach locally.
