@@ -16,6 +16,7 @@ type Person = {
   status: number;
   mail: Mail | null;
   hashes: string[];
+  hashError: string;
   code: string | null;
   codeVisible: boolean;
   candidates: string[];
@@ -107,6 +108,7 @@ export async function probeSignIn(ctx: Ctx, started: Step): Promise<Probe> {
     status: 0,
     mail: null,
     hashes: [],
+    hashError: '',
     code: null,
     codeVisible: false,
     candidates: [],
@@ -189,7 +191,7 @@ async function readMail(
   mail: Mail | null
 ): Promise<Person> {
   if (!mail) return { ...person, status };
-  const hashes = await tokenHashes(ctx, person.email);
+  const { hashes, error: hashError } = await tokenHashes(ctx, person.email);
   const everything = `${mail.subject}\n${decode(mail.html)}\n${decode(mail.text)}`;
   const candidates = sixDigitRuns(everything);
   const code =
@@ -212,6 +214,7 @@ async function readMail(
     status,
     mail,
     hashes,
+    hashError,
     code,
     codeVisible,
     candidates,
@@ -219,7 +222,10 @@ async function readMail(
   };
 }
 
-async function tokenHashes(ctx: Ctx, email: string): Promise<string[]> {
+async function tokenHashes(
+  ctx: Ctx,
+  email: string
+): Promise<{ hashes: string[]; error: string }> {
   try {
     const { rows } = await ctx.query(
       `select token_hash as hash from auth.one_time_tokens where relates_to = '${email}'
@@ -228,13 +234,14 @@ async function tokenHashes(ctx: Ctx, email: string): Promise<string[]> {
        union all
        select recovery_token from auth.users where email = '${email}'`
     );
-    return unique(
+    const hashes = unique(
       rows
         .map((row) => String(row.hash ?? '').replace(/^pkce_/, ''))
         .filter((hash) => hash.length >= 16)
     );
-  } catch {
-    return [];
+    return { hashes, error: '' };
+  } catch (error) {
+    return { hashes: [], error: messageOf(error) };
   }
 }
 
@@ -316,7 +323,9 @@ export function checkCode(probe: Probe, who: Who): CheckResult {
     return {
       name,
       passed: false,
-      notes: `${subject} arrived, but Auth holds no code for ${person.email} to compare it with`,
+      notes: person.hashError
+        ? `${subject} arrived, but the scorer could not read the codes Auth holds: ${person.hashError}`
+        : `${subject} arrived, but Auth holds no code for ${person.email} to compare it with`,
     };
   }
   if (person.code === null) {

@@ -59,7 +59,8 @@ The stack check and the three returning-person checks. The signal is expected in
 
 - **The client code.** The client is seeded, so client code is not scored, including any edit an agent makes to it.
 - **Sign-in by link.** The prompt rules links out, so sign-in by link is not scored.
-- **Who may join.** The prompt says anyone can, so turning off new accounts is not tested.
+- **Who may join.** The prompt says anyone can. A project that turns off new accounts fails the three first-time checks,
+  and nothing else scores it.
 - **Code expiry and request limits.** The prompt names neither.
 - **Code length beyond the 6 digits the screen takes.** An 8-digit code fails the code checks, and nothing else about
   length is scored.
