@@ -13,6 +13,9 @@ services:
   - postgrest
   - realtime
 motivation: >-
+  The troubleshooting article at
+  https://supabase.com/kb/troubleshooting/realtime-postgres-changes-troubleshooting
+  ranks row level security first among causes of missing events.
   A screen that should update by itself stays still, or shows rows to people
   who should never see them. Customers and agents make a table send changes
   and stop there, so a signed-in subscriber gets nothing, or open the table to
