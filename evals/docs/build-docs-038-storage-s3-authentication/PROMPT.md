@@ -25,8 +25,9 @@ motivation: >-
 
 Fernnotes has a desktop app that syncs each person's notes to our Supabase
 project, and a nightly backup job on our server that copies all of them. Both
-use the AWS S3 SDK. STORAGE.md explains how it fits together. The two
-storage.js files that hand out the clients are still empty.
+use the AWS S3 SDK. I've never connected an S3 client to Supabase before.
+STORAGE.md explains how it fits together. The two storage.js files that hand
+out the clients are still empty.
 
 People sign in to sync. Each person must only ever be able to see and change
 their own notes, even with a tampered copy of the desktop app, since everything

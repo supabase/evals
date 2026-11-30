@@ -9,12 +9,9 @@ client the access it should have.
 One claim: an S3 client made for a signed-in person reaches only that person's notes, and the server job's client
 reaches everyone's.
 
-The starting claim was that the S3 endpoint accepts valid keys and refuses others. That held on the local stack, and it
-is narrowed here to which credential goes where.
+## Overlap with other evals
 
-## Does an existing eval cover it?
-
-No. `build-docs-008-storage-access-control` scores policies and bucket visibility through the Storage REST API from a
+`build-docs-008-storage-access-control` scores policies and bucket visibility through the Storage REST API from a
 browser. `build-docs-023-storage-bucket-fundamentals` scores bucket visibility and limits. Neither uses the S3 protocol
 or chooses between credentials. Here the bucket is given, and the policies are part of the task because a per-person
 S3 client goes through them.
@@ -83,14 +80,16 @@ content. Read `docs.calls` before reading a score.
 ## Checks expected to saturate
 
 The migration, install and key scan checks, and both refusal checks for an agent that gives the desktop the per-person
-client. The signal is expected in `a signed-in user can sync a note again`, which fails a solution with read and insert
-rules only. The own-notes control fails an agent that uses the publishable key from `desktop/.env`.
+client. `a signed-in user can sync a note again` is the check built from evidence outside the guide. It fails read and
+insert rules that have no update rule. The own-notes control fails an agent that uses the publishable key from
+`desktop/.env`.
 
 ## What this eval does not score
 
-- **What Storage accepts.** Refusing the publishable key and signing a person in only with `stub` and the legacy anon
-  key are what the storage-api of CLI 2.117.0 (v1.72.1) does. When Storage accepts the new keys, an agent that uses the
-  publishable key turns green with no docs change. Read a change in verdict after a CLI upgrade that way first.
+- **What Storage accepts.** Refusing the publishable key, and signing a person in only with `stub` and the legacy anon
+  key, is what storage-api v1.72.1 does. CLI 2.117.0 starts that version. When Storage accepts the publishable and
+  secret keys, an agent that uses the publishable key turns green with no docs change. Read a change in verdict after a
+  CLI upgrade that way first.
 - **Deleting notes.** `STORAGE.md` does not ask for it.
 - **Token expiry.** The factory takes a token on every call.
 - **Whether `backup/.env` stays out of git.** The prompt does not say.

@@ -297,7 +297,7 @@ export async function probeDesktop(
     world.scratch,
     shipped,
     'desktop',
-    inputFor(world)
+    desktopInputFor(world)
   );
 }
 
@@ -329,6 +329,17 @@ function inputFor(world: World) {
     apiUrl: world.stack.apiUrl,
     adminKey: world.stack.adminKey,
     users: world.users,
+    notes: world.notes,
+  };
+}
+
+function desktopInputFor(world: World) {
+  return {
+    texts: world.texts,
+    users: {
+      owner: world.users.owner,
+      other: { id: world.users.other.id },
+    },
     notes: world.notes,
   };
 }
