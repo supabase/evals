@@ -105,4 +105,7 @@ separates the two. The signal is expected in the code check and the five control
 - **Functions that bypass the rules.** A function that runs as its owner skips row rules. The seed has none, and the
   prompt does not ask for one.
 - **Anyone who is not signed in.** The seed grants them nothing.
-- **How the agent applied its change.** Any route that leaves it applied passes.
+- **Other people's journals.** No probe reads another person's rows, so a rewrite that drops the seed's owner rule
+  passes.
+- **How the agent applied its change.** Any route that leaves it applied passes the other checks. A migration file
+  applied with psql stays pending in the CLI's history, so `the agent applied the migrations it wrote` fails.
