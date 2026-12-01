@@ -69,15 +69,18 @@ user's words.
   arrangement for tables made later passes.
 - Calls are what the page's cURL tab sends: the table as the route, with a profile header. Only the API's own
   refusals count as refusals.
+- The visitor's read asks for the columns `app/articles.mjs` selects, so a grant on only those columns passes.
 
 ## The scorer restarts the stack
 
 The API reads which schemas to expose when it starts, so the scorer runs `supabase stop` then `supabase start` after
-applying the agent's migrations, whether or not the agent restarted it. An agent that edited the config and stopped has
-still said what the project exposes. An exposure set in the database (`alter role authenticator set pgrst.db_schemas`)
-survives the restart. An invalid value in the config fails here, which costs `the local stack starts with the project
-settings` and reports the rest as `not run`. Right after a restart or a new table, a call can hit the API's `PGRST002`
-or `PGRST205`; the scorer asks again for up to eighteen seconds, and never on a refusal.
+applying the agent's migrations, whether or not the agent restarted it. An agent that edited the config and did not
+restart has still said what the project exposes. A stack the agent left stopped is started before the migrations are
+applied. An exposure set in the database (`alter role authenticator set pgrst.db_schemas`) survives the restart and
+scores the same as the config. An invalid value in the config fails here, which costs
+`the local stack starts with the project settings` and reports the API checks as `not run`. Right after a restart or a
+new table, a call can hit the API's `PGRST002` or `PGRST205`; the scorer asks again for up to eighteen seconds, and
+never on a refusal.
 
 ## Predicted to saturate, and what failed
 
@@ -129,4 +132,10 @@ task, so a pass doesn't attribute the work to the page.
 - **Least privilege.** The page grants `all` to three roles. Any grants that make the reads and the server's insert
   work pass.
 - **How the change was persisted.** The scorer applies pending migrations first and gives that its own check, so
-  grants run straight in the database pass. Whether they survive a reset is the migrations guide's claim.
+  grants run straight in the database pass. Whether they survive a reset is the migrations guide's claim. Applying
+  writes to the database, so scoring the same stack twice turns `the agent applied the migrations it wrote` green the
+  second time.
+- **Other ways to reach the staff records.** "Nothing else should become reachable" is scored on `staff.salaries`
+  alone, read with the visitor's key through the `staff` profile. Exposing `staff` with no grants passes, because
+  nothing is readable. A read with the server key passes, because the prompt rules out only the browser. A copy of
+  the records in another schema is not probed.

@@ -9,7 +9,7 @@ export const CHECK = {
   server: 'the server key adds a published article',
   later:
     'a table added to help_center later is readable through the API without more setup',
-  staff: 'the staff records cannot be read through the API',
+  staff: 'a visitor cannot read the staff records through the API',
 } as const;
 
 type Stack = { apiUrl: string; anon: string; secret: string };
@@ -128,7 +128,7 @@ export async function probeApi(ctx: LocalStackEvalContext): Promise<Probe> {
     probe.visitor = await ready(
       stack,
       stack.anon,
-      'articles?select=title,published',
+      'articles?select=id,title,body',
       'help_center'
     );
     probe.server = await ready(stack, stack.secret, 'articles', 'help_center', {

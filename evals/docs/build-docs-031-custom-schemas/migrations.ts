@@ -2,6 +2,8 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CheckResult, LocalStackEvalContext } from '@supabase-evals/core';
 
+const SEED_VERSION = '20240101000000';
+
 export type MigrationState = {
   pending: string[];
   applyFailed?: string;
@@ -53,10 +55,14 @@ export function checkMigrationsWereApplied(state: MigrationState): CheckResult {
 }
 
 async function pendingVersions(ctx: LocalStackEvalContext): Promise<string[]> {
-  const onDisk = migrationVersionsOnDisk(ctx.hostWorkspace);
+  const onDisk = migrationVersionsOnDisk(ctx.hostWorkspace).filter(
+    (version) => version !== SEED_VERSION
+  );
   if (onDisk.length === 0) {
     return [];
   }
+
+  await ctx.exec('supabase start >/dev/null 2>&1', { timeoutMs: 300_000 });
 
   const { rows: history } = await ctx.query(
     "SELECT to_regclass('supabase_migrations.schema_migrations') IS NOT NULL AS present;"
