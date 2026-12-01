@@ -4,6 +4,7 @@ import { ChevronRightIcon } from "lucide-react"
 
 import { EvalDetails } from "@/components/results/eval-details"
 import { ExperimentLabel } from "@/components/results/experiment-label"
+import { ScoreDonut } from "@/components/results/score-donut"
 import {
   activateOnKeyDown,
   clickableTableItemClassName,
@@ -170,8 +171,9 @@ export function SelectionSheet({
 
   return (
     <SheetContent className="max-w-4xl shadow-none">
-      <SheetHeader className="flex-row items-end justify-between gap-6">
-        <SheetTitle className="flex min-w-0 flex-col gap-1 pr-0 font-heading tracking-normal">
+      <SheetHeader className="flex-row items-center gap-4">
+        <ScoreDonut passed={passed} total={total} taskCount={groups.length} />
+        <SheetTitle className="flex min-w-0 flex-col gap-1 pr-8 font-heading tracking-normal">
           <span className="text-xl leading-none font-medium text-muted-foreground">
             {dimension.caption?.(selection.key) ?? dimension.label}
           </span>
@@ -179,16 +181,11 @@ export function SelectionSheet({
             {dimensionShortTitle(dimension, selection.key)}
           </span>
         </SheetTitle>
-        <SheetDescription className="flex shrink-0 flex-col items-end gap-3 pb-0.5 text-right">
-          <span>
-            {passed} of {total} runs pass
-            {passRate !== null ? (
-              <>
-                {" / "}
-                <span className={passRateClassName(passRate)}>{passRate}%</span>
-              </>
-            ) : null}
-          </span>
+        {/* The donut's figure and tooltip carry this for sighted readers; it
+            stays here as the dialog's description. */}
+        <SheetDescription className="sr-only">
+          {passed} of {total} runs pass
+          {passRate !== null ? `, ${passRate}%` : ""}
         </SheetDescription>
       </SheetHeader>
       <div className="min-h-0 flex-1 overflow-auto">
