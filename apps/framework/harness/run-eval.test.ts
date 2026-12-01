@@ -13,6 +13,16 @@ describe('assertLocalMatchesInterface', () => {
     ).toThrow('expected cli');
   });
 
+  it('allows local/ with interface: management-api', () => {
+    expect(() =>
+      assertLocalMatchesInterface(
+        'evals/docs/some-eval/PROMPT.md',
+        'management-api',
+        true
+      )
+    ).not.toThrow();
+  });
+
   it('allows local/ with interface: cli, and no local/ with any interface', () => {
     expect(() =>
       assertLocalMatchesInterface(

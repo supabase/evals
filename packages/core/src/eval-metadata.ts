@@ -90,8 +90,10 @@ export type ExperimentDisplayMetadata = z.infer<
 /**
  * Interface(s) the agent uses to act on Supabase — a benchmark dimension
  * (cross-team KPI), not the runtime switch. `mcp` = the platform-lite MCP/tool
- * surface; `cli` = the real Supabase CLI inside a local-stack Docker sandbox.
- * `rest` = direct HTTP access to the hosted API.
+ * surface; `cli` = the real Supabase CLI inside a local-stack Docker sandbox;
+ * `rest` = direct HTTP access to the hosted API; `management-api` = HTTP
+ * requests to the Management API (platform-lite) from inside a sandbox, at
+ * `$SUPABASE_API_URL`.
  * Required on every scenario, so each one is categorized on this dimension
  * rather than silently exported without a value.
  *
@@ -100,7 +102,12 @@ export type ExperimentDisplayMetadata = z.infer<
  * tools runtime. `interface: cli` additionally forces a sandbox for scenarios
  * that start from an empty workspace (no `local/`).
  */
-export const evalInterfaceSchema = z.enum(['mcp', 'cli', 'rest']);
+export const evalInterfaceSchema = z.enum([
+  'mcp',
+  'cli',
+  'rest',
+  'management-api',
+]);
 export const EVAL_INTERFACES = evalInterfaceSchema.options;
 export type EvalInterface = z.infer<typeof evalInterfaceSchema>;
 // Matches VERSION_RE in packages/sandbox/src/cli-channel.ts, so a resolved

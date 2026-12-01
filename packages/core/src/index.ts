@@ -35,9 +35,11 @@ import {
   loadFunctionSeeds,
   MCP_SERVER_VERSION,
   type ManagementApiClient,
+  type OrganizationSeed,
   type PgServerHandle,
   type PlatformHandle,
   type ProjectInstance,
+  type RequestLogEntry,
   type ServerHandle,
 } from '@supabase-evals/platform-lite';
 import type {
@@ -955,6 +957,7 @@ export type EvalSessionArgs = {
   projectSeedSql?: string;
   logsSeedJsonl?: string;
   functionsSeedDir?: string;
+  organizationSeedJson?: string;
   pgvector?: boolean;
   /**
    * Host to bind the platform-lite server to. Defaults to 127.0.0.1 (host-side,
@@ -1462,6 +1465,8 @@ export interface PlatformBackend {
   client: SupabaseClient;
   getClient: () => SupabaseClient;
   query: (sql: string) => Promise<{ rows: Record<string, unknown>[] }>;
+  /** Every request the HTTP gateway has served, oldest first. */
+  requestLog: () => RequestLogEntry[];
   invokeFunction: (
     input: EdgeFunctionsInvokeInput
   ) => Promise<EdgeFunctionsInvokeResult>;
@@ -1473,6 +1478,8 @@ export async function bootPlatformBackend(opts: {
   logsSeedJsonl?: string;
   functionsSeedDir?: string;
   pgvector?: boolean;
+  /** JSON file seeding the organization, its projects, members and invitations. */
+  organizationSeedJson?: string;
   /** Management API access token; defaults to the in-process eval token. */
   accessToken?: string;
   /** Fixed project ref; defaults to a generated one. */
@@ -1499,12 +1506,20 @@ export async function bootPlatformBackend(opts: {
     ? await loadFunctionSeeds(opts.functionsSeedDir)
     : undefined;
 
+  const organization =
+    opts.organizationSeedJson && existsSync(opts.organizationSeedJson)
+      ? (JSON.parse(
+          readFileSync(opts.organizationSeedJson, 'utf8')
+        ) as OrganizationSeed)
+      : undefined;
+
   const accessToken = opts.accessToken ?? ACCESS_TOKEN;
   const platform = await createPlatform({
     accessToken,
     projects: [
       { ref: opts.ref, sql, logs, functions, pgvector: opts.pgvector },
     ],
+    organization,
   });
 
   let server: ServerHandle | undefined;
@@ -1515,9 +1530,9 @@ export async function bootPlatformBackend(opts: {
       opts.hostname ? { hostname: opts.hostname } : undefined
     );
 
-    const refs = platform.refs();
-    if (refs.length === 0) throw new Error('platform backend: no projects');
-    const ref = refs[0];
+    // The seeded project comes first; an organization seed may add more.
+    const ref = opts.ref ?? platform.refs()[0];
+    if (!ref) throw new Error('platform backend: no projects');
     const instance = platform.getProject(ref);
     if (!instance) throw new Error(`platform backend: project missing: ${ref}`);
 
@@ -1546,6 +1561,7 @@ export async function bootPlatformBackend(opts: {
         const lastRowSet = [...results].reverse().find(hasNamedFields);
         return { rows: toRecordRows(lastRowSet?.rows) };
       },
+      requestLog: () => platform.requestLog(),
       invokeFunction: (input) => invokeEdgeFunction(instance, input),
       close: async () => {
         if (closed) return;

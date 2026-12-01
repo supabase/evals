@@ -318,6 +318,8 @@ export async function setupSupabaseSandbox(
  * directly. We write that same .temp/project-ref file so the linked ref
  * resolves exactly as it would after a real link, point the CLI at platform-lite
  * via a profile (api_url), and pass the token through $SUPABASE_ACCESS_TOKEN.
+ * $SUPABASE_API_URL carries the same base url for anything calling the
+ * Management API directly rather than through the CLI.
  * $SUPABASE_PROJECT_ID is kept as a redundant fallback for commands invoked
  * before a workspace project (config.toml) exists.
  *
@@ -377,6 +379,7 @@ async function linkSandboxToHostedPlatform(
   sandbox.extraEnv = {
     ...sandbox.extraEnv,
     SUPABASE_ACCESS_TOKEN: hosted.accessToken,
+    SUPABASE_API_URL: apiUrl,
     SUPABASE_PROFILE: `${sandbox.workdir}/${EVAL_PROFILE_PATH}`,
     SUPABASE_PROJECT_ID: hosted.ref,
     // The wire endpoint speaks plaintext (the SSL-negotiation shim answers "no

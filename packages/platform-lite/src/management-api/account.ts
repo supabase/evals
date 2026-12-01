@@ -1,32 +1,33 @@
 import { ProjectInstance } from '../project/ProjectInstance.js';
+import type { OrganizationStore } from '../organization-store.js';
 import type { ProjectStore } from '../project-store.js';
 import {
   createManagementApiRoutes,
   type ManagementApiRoutes,
 } from './routes.js';
 
-const DEFAULT_ORG = {
-  id: 'default-org',
-  slug: 'default-org',
-  name: 'Default Organization',
-  plan: 'free',
-  allowed_release_channels: ['ga'],
-  opt_in_tags: [],
-};
-
-export function createAccountRoutes(store: ProjectStore): ManagementApiRoutes {
+export function createAccountRoutes(
+  store: ProjectStore,
+  org: OrganizationStore
+): ManagementApiRoutes {
   const routes = createManagementApiRoutes();
+  const organization = {
+    id: org.organization.slug,
+    ...org.organization,
+    allowed_release_channels: ['ga'],
+    opt_in_tags: [],
+  };
 
   routes.get('/v1/organizations', (c) => {
-    return c.json([DEFAULT_ORG]);
+    return c.json([organization]);
   });
 
   routes.get('/v1/organizations/:slug', (c) => {
     const { slug } = c.req.param();
-    if (slug !== DEFAULT_ORG.slug) {
+    if (slug !== organization.slug) {
       return c.json({ message: 'Organization not found' }, 404);
     }
-    return c.json(DEFAULT_ORG);
+    return c.json(organization);
   });
 
   routes.get('/v1/projects', (c) => {
@@ -52,7 +53,7 @@ export function createAccountRoutes(store: ProjectStore): ManagementApiRoutes {
     }>();
     const ref = generateRef();
     const name = body.name ?? ref;
-    const orgSlug = body.organization_slug ?? DEFAULT_ORG.slug;
+    const orgSlug = body.organization_slug ?? organization.slug;
     const instance = new ProjectInstance(ref, name, orgSlug);
     await instance.init();
     store.set(ref, instance);

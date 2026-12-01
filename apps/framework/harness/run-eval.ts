@@ -28,7 +28,10 @@ import {
 } from '../lib/cli-args.js';
 import { validateCustomMetadata } from '../lib/custom-metadata.js';
 import { discoverExperimentFiles } from '../lib/experiment-files.js';
-import { bootPlatformBackend } from './platform-backend.js';
+import {
+  bootPlatformBackend,
+  type PlatformBackend,
+} from './platform-backend.js';
 import { viteBuild, vitestRun } from './project-runner.js';
 import { buildSystemPrompt } from './system-prompt.js';
 import {
@@ -128,15 +131,19 @@ function resolveEvalMode(
   return 'tools';
 }
 
-/** Throws if a scenario ships a `local/` workspace but isn't declared `interface: cli`. */
+// Interfaces the agent drives from a shell, so they need the sandbox a `local/`
+// workspace boots.
+const SANDBOX_INTERFACES: readonly EvalInterface[] = ['cli', 'management-api'];
+
+/** Throws if a scenario ships a `local/` workspace but declares an interface that has no shell. */
 export function assertLocalMatchesInterface(
   promptPath: string,
   interfaceKind: EvalInterface,
   hasLocal: boolean
 ): void {
-  if (hasLocal && interfaceKind !== 'cli') {
+  if (hasLocal && !SANDBOX_INTERFACES.includes(interfaceKind)) {
     throw new Error(
-      `${promptPath}: ships a local/ workspace but declares interface: ${interfaceKind}, expected cli`
+      `${promptPath}: ships a local/ workspace but declares interface: ${interfaceKind}, expected ${SANDBOX_INTERFACES.join(' or ')}`
     );
   }
 }
@@ -309,6 +316,10 @@ function resultPath(modelName: string, evalId: string, run: number) {
   return join(runDir(modelName, evalId, run), 'result.json');
 }
 
+function requestLogPath(modelName: string, evalId: string, run: number) {
+  return join(runDir(modelName, evalId, run), 'platform-lite-requests.json');
+}
+
 function sessionArchivePath(modelName: string, evalId: string, run: number) {
   return join(runDir(modelName, evalId, run), 'session-archive.tar.gz');
 }
@@ -328,6 +339,7 @@ function readSessionSeedArgs(ev: EvalManifest) {
   const projectSeedSql = join(ev.remoteDir, 'project.sql');
   const logsSeedJsonl = join(ev.remoteDir, 'logs.jsonl');
   const functionsSeedDir = join(ev.remoteDir, 'functions');
+  const organizationSeedJson = join(ev.remoteDir, 'organization.json');
 
   return {
     projectSeedSql: existsSync(projectSeedSql) ? projectSeedSql : undefined,
@@ -335,7 +347,34 @@ function readSessionSeedArgs(ev: EvalManifest) {
     functionsSeedDir: existsSync(functionsSeedDir)
       ? functionsSeedDir
       : undefined,
+    organizationSeedJson: existsSync(organizationSeedJson)
+      ? organizationSeedJson
+      : undefined,
     pgvector: ev.metadata.product.includes('vectors'),
+  };
+}
+
+/**
+ * Save the backend's request log on close, so a run that throws still leaves
+ * a record of every call the agent and scorer made.
+ */
+function withSavedRequestLog(
+  backend: PlatformBackend,
+  path: string
+): PlatformBackend {
+  return {
+    ...backend,
+    close: async () => {
+      try {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(
+          path,
+          `${JSON.stringify(backend.requestLog(), null, 2)}\n`
+        );
+      } finally {
+        await backend.close();
+      }
+    },
   };
 }
 
@@ -420,14 +459,17 @@ async function runOne(
     // that read remote state (e.g. migration history) have something to assert on.
     await using hostedBackend = ev.metadata.hostedProject
       ? disposable(
-          await bootPlatformBackend({
-            ...readSessionSeedArgs(ev),
-            ref: HOSTED_PROJECT_REF,
-            accessToken: HOSTED_ACCESS_TOKEN,
-            hostname: '0.0.0.0',
-            // So linked DB workflows (`db push`, `migration repair`) reach the project too.
-            pgWire: true,
-          })
+          withSavedRequestLog(
+            await bootPlatformBackend({
+              ...readSessionSeedArgs(ev),
+              ref: HOSTED_PROJECT_REF,
+              accessToken: HOSTED_ACCESS_TOKEN,
+              hostname: '0.0.0.0',
+              // So linked DB workflows (`db push`, `migration repair`) reach the project too.
+              pgWire: true,
+            }),
+            requestLogPath(expName, ev.id, runIndex)
+          )
         )
       : undefined;
     await using session = disposable(
