@@ -307,6 +307,8 @@ export interface ToolScoringContext {
 }
 
 export interface ToolEvalContext extends ToolScoringContext {
+  /** Run a command inside the agent's sandbox, when the run has one. */
+  exec?: AgentSandbox['exec'];
   hostWorkspace?: string;
   runViteBuild?: () => Promise<CommandResult>;
   runVitest?: () => Promise<VitestResult>;
@@ -354,10 +356,7 @@ export interface LocalStackScoringContext {
   /** Absolute workspace path inside the sandbox (also the bash tool's cwd). */
   workspace: string;
   /** Run a shell command in the workspace as the sandbox user. */
-  exec: (
-    command: string,
-    options?: { timeoutMs?: number }
-  ) => Promise<CommandResult>;
+  exec: AgentSandbox['exec'];
   /** Read a UTF-8 file; path relative to the workspace. */
   readFile: (path: string) => Promise<string>;
   /** Check a file exists (`test -f`); path relative to the workspace. */
