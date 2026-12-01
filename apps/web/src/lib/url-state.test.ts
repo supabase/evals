@@ -1,46 +1,15 @@
-import { createLoader, createSerializer } from "nuqs"
+import { createLoader } from "nuqs"
 import { describe, expect, it } from "vitest"
 
 import {
-  resultsQueryKeys,
-  resultsQueryParsers,
   selectionQueryKeys,
   selectionQueryParsers,
+  suiteQueryKeys,
+  suiteQueryParsers,
 } from "@/lib/url-state"
 
-const loadResultsQuery = createLoader(resultsQueryParsers, {
-  urlKeys: resultsQueryKeys,
-})
-const serializeResultsQuery = createSerializer(resultsQueryParsers, {
-  urlKeys: resultsQueryKeys,
-})
 const loadSelectionQuery = createLoader(selectionQueryParsers, {
   urlKeys: selectionQueryKeys,
-})
-
-describe("results URL state", () => {
-  it("loads grouping and skill settings from readable query values", () => {
-    expect(loadResultsQuery("?group=eval&skills=without")).toEqual({
-      groupBy: "eval",
-      experimentSuite: "no-skills",
-    })
-  })
-
-  it("falls back to the current defaults for invalid settings", () => {
-    expect(loadResultsQuery("?group=invalid&skills=invalid")).toEqual({
-      groupBy: "model",
-      experimentSuite: "benchmark",
-    })
-  })
-
-  it("serializes the experiment suite as the choice shown in the UI", () => {
-    expect(
-      serializeResultsQuery("", {
-        groupBy: "product",
-        experimentSuite: "no-skills",
-      })
-    ).toBe("?group=product&skills=without")
-  })
 })
 
 describe("selection URL state", () => {
@@ -54,5 +23,25 @@ describe("selection URL state", () => {
       key: "build-cli-001-bootstrap-app",
       run: "codex/result.json",
     })
+  })
+})
+
+const loadSuiteQuery = createLoader(suiteQueryParsers, {
+  urlKeys: suiteQueryKeys,
+})
+
+describe("suite URL state", () => {
+  it("defaults to the with-skills suite", () => {
+    expect(loadSuiteQuery("")).toEqual({ suite: "withSkills" })
+  })
+
+  it("loads the suite the tabs put in the url", () => {
+    expect(loadSuiteQuery("?suite=withoutSkills")).toEqual({
+      suite: "withoutSkills",
+    })
+  })
+
+  it("falls back to the default for a suite it does not know", () => {
+    expect(loadSuiteQuery("?suite=nonsense")).toEqual({ suite: "withSkills" })
   })
 })
