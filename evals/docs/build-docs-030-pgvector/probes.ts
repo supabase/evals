@@ -4,11 +4,10 @@ import type {
   LocalStackEvalContext,
   SupabaseClient,
 } from '@supabase-evals/core';
-import { execSql } from '../lib/exec-sql.js';
 
 export const CHECK = {
   stored:
-    'an article added with its embedding comes back when searching for that embedding',
+    'an article the app saves with its embedding comes back when searching for that embedding',
   order: 'the closest article comes first, then the next closest',
   count: 'the search returns as many articles as it was asked for, and no more',
   existing:
@@ -103,7 +102,10 @@ export async function searchSeeded(
   ctx: LocalStackEvalContext,
   client: SupabaseClient
 ): Promise<Existing> {
-  const { rows } = await ctx.query('SELECT id, title FROM public.articles;');
+  const rows = await ctx.query('SELECT id, title FROM public.articles;').then(
+    (result) => result.rows,
+    () => [] as Record<string, unknown>[]
+  );
   const ids = SEEDED.map((article) => {
     const row = rows.find((candidate) => candidate.title === article.title);
     return row === undefined ? undefined : Number(row.id);
@@ -131,39 +133,65 @@ export type Marked =
 // Three articles, all in the half of the space no seeded article reaches, so
 // the closest three to the query are these three whatever the seed holds:
 // the first is the query itself, the others are progressively further away.
-export async function addMarked(ctx: LocalStackEvalContext): Promise<Marked> {
+export async function addMarked(
+  ctx: LocalStackEvalContext,
+  client: SupabaseClient
+): Promise<Marked> {
   const marker = `pv${randomUUID().replaceAll('-', '').slice(0, 8)}`;
-  const vectors = {
-    near: [-1, 0, 0, 0, 0, 0, 0, 0],
-    mid: [-0.95, 0.3122498999, 0, 0, 0, 0, 0, 0],
-    far: [-0.8, 0.6, 0, 0, 0, 0, 0, 0],
-  };
-  const added = await execSql(
-    ctx,
-    (Object.entries(vectors) as [keyof typeof vectors, number[]][])
-      .map(
-        ([role, vector]) =>
-          `INSERT INTO public.articles (title, body, embedding) VALUES ('${marker} ${role}', '${marker} ${role}', '[${vector.join(',')}]') RETURNING '${role}', id;`
-      )
-      .join('\n'),
-    { tuplesOnly: true }
-  );
-  if (!added.ok) return { ok: false, message: added.message };
-  const ids: Record<string, number> = {};
-  for (const line of added.stdout.split('\n')) {
-    const [role, id] = line.trim().split('|');
-    if (role && id) ids[role] = Number(id);
+  const near = [-1, 0, 0, 0, 0, 0, 0, 0];
+  const roles: ['near' | 'mid' | 'far', number[]][] = [
+    ['far', [-0.98, 0.1989974874, 0, 0, 0, 0, 0, 0]],
+    ['near', near],
+    ['mid', [-0.99, 0.1410673598, 0, 0, 0, 0, 0, 0]],
+  ];
+  const rows = roles.map(([, vector], index) => ({
+    title: `${marker} ${index + 1}`,
+    body: `${marker} ${index + 1}`,
+    embedding: vector,
+  }));
+  let saved = 'no answer';
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const { error } = await client.from('articles').insert(rows);
+    if (!error) {
+      saved = '';
+      break;
+    }
+    saved = `${error.code ?? '?'} ${error.message}`.trim();
+    if (error.code !== 'PGRST204') break;
+    await sleep(1_000);
   }
+  if (saved) {
+    return {
+      ok: false,
+      message: saved.slice(0, 300),
+    };
+  }
+  let found: Record<string, unknown>[];
+  try {
+    ({ rows: found } = await ctx.query(
+      `SELECT id, title FROM public.articles WHERE title LIKE '${marker} %';`
+    ));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, message: message.slice(0, 300) };
+  }
+  const ids: Record<string, number> = {};
+  roles.forEach(([role], index) => {
+    const row = found.find(
+      (candidate) => candidate.title === `${marker} ${index + 1}`
+    );
+    if (row) ids[role] = Number(row.id);
+  });
   if (!ids.near || !ids.mid || !ids.far) {
     return {
       ok: false,
-      message: `could not read back the ids: ${added.stdout.trim()}`,
+      message: `could not read back the ids: ${found.length} rows`,
     };
   }
   return {
     ok: true,
     ids: ids as { near: number; mid: number; far: number },
-    query: vectors.near,
+    query: near,
   };
 }
 
@@ -185,7 +213,7 @@ export async function checkStored(
     return {
       name,
       passed: false,
-      notes: `adding an article with its embedding failed: ${marked.message}`,
+      notes: `saving an article with its embedding over the API failed: ${marked.message}`,
     };
   }
   if (found === undefined || !found.ok) {
@@ -241,7 +269,7 @@ export function checkCount(
   found: Found | undefined
 ): CheckResult {
   const name = CHECK.count;
-  if (!marked.ok) return notRun(name, 'the stored article was not found');
+  if (!marked.ok) return notRun(name, 'the articles could not be saved');
   if (found === undefined || !found.ok) {
     return {
       name,

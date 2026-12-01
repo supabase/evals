@@ -12,9 +12,9 @@ services:
   - postgrest
 motivation: >-
   The pgvector guide is where an agent learns to store embeddings and search
-  them by similarity. Its examples fix a size that belongs to one model, never
-  show a search an app can call, and leave out how the operator is reached from
-  a function with an empty search path. No user report was found, so this reads
+  them by similarity. This eval expects a column sized to the app's own numbers,
+  a search the app can call over the API, and an operator that a function with
+  an empty search path can reach. No user report was found, so this reads
   the page against how a local stack behaves. The prompt omits the page's
   vocabulary on purpose, so read README.md before editing it.
 ---

@@ -32,9 +32,12 @@ const scorer: LocalStackScorer = async (ctx) => {
     // article is near, and both searches run once so every check reads the
     // same answers.
     const existing = await searchSeeded(ctx, client);
-    const marked = await addMarked(ctx);
+    const marked = await addMarked(ctx, client);
+    const waited = existing.found.some(
+      (result) => !result.ok && result.message.startsWith('PGRST202')
+    );
     const closest = marked.ok
-      ? await search(client, marked.query, 20)
+      ? await search(client, marked.query, 20, waited ? 1 : 8)
       : undefined;
     const limited = marked.ok
       ? await search(client, marked.query, 2, closest?.ok ? 8 : 1)

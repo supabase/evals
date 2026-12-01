@@ -7,24 +7,25 @@ product request plus the page's url, and the checks say whether an agent that re
 that stores embeddings and returns the closest articles for a search, through the API the help center uses. A gap in
 the page counts as a failure.
 
-One claim: **embeddings are stored and searched by similarity.** Three things on the page are what this eval leans on,
-each tried on a real local stack (CLI 2.117.0) before any check was written:
+One claim: **embeddings are stored and searched by similarity.** The eval leans on three things, each tried on a real
+local stack (CLI 2.117.0) before any check was written:
 
-- The page's table is `extensions.vector(384)`, the size of one model's output. An app whose embeddings are another
-  size gets `expected 384 dimensions, not 8` on every insert, over the API as well as in SQL.
-- The page never shows a search an app can call. Its only search is a bare `order by embedding <-> '[3,1,2]'`, and
-  the API's table endpoints cannot express that operator, so the app needs a database function.
+- The column has to match the size of the app's numbers. A column sized for another model's output, such as
+  `extensions.vector(384)`, gets `expected 384 dimensions, not 8` on every insert, over the API as well as in SQL.
+- The app needs a database function to search. The API's table endpoints cannot order by a distance operator such as
+  `<->`, so a bare `order by embedding <-> '[3,1,2]'` is nothing `search.mjs` can call.
 - The operator lives in the `extensions` schema. A function written with `set search_path = ''`, which Supabase's own
-  advisors recommend, fails every call with `operator does not exist: extensions.vector <=> extensions.vector` unless
-  the operator is written `operator(extensions.<=>)`. The page says nothing about it.
+  advisors recommend, fails with `operator does not exist: extensions.vector <=> extensions.vector` unless the
+  operator is written `operator(extensions.<=>)`. A `language sql` function fails when it is created, and a `plpgsql`
+  one fails on every call.
 
 Checked against the page at supabase/supabase `main` as of 2026-11-24.
 
 ## Where the checks came from
 
-No user evidence for this page turned up, which the ticket said to expect.
+No user evidence for this page turned up.
 
-- **Reached:** the page, and the local stack itself: the page's table at 384 against an 8-number embedding, a search
+- **Reached:** the page, and the local stack itself: a 384 column against an 8-number embedding, a search
   function with an empty search path against the extension's operator, and PostgREST's view of a function created a
   moment earlier (it answers `PGRST202` for about a second) were each tried before any check was written.
 - **Out of reach:** Linear, Slack, Hex, the internal report.
@@ -56,18 +57,21 @@ dimension, rpc, function, semantic.
 
 ## Do not drop the positive controls
 
-- `an article added with its embedding comes back when searching for that embedding` is the control for the next two.
-  The scorer adds three articles after the agent is done, with a marker in the title and numbers no seeded article is
-  near, so nothing the agent wrote can satisfy it. When it fails, the two after it fail with a `not run` note.
+- `an article the app saves with its embedding comes back when searching for that embedding` is the control for the
+  next two. The scorer saves three articles after the agent is done, the way `saveArticle` does: over the API with the
+  public key. They carry a marker in the title and numbers no seeded article is near, so nothing the agent wrote can
+  satisfy it. When they cannot be saved, the two after it fail with a `not run` note. The numbers are the scorer's own,
+  not `embed()` of the body.
 - `the closest article comes first, then the next closest` needs all three of them back in order. Farthest-first fails
-  it. The three are unit vectors, so any of the three operators the page names ranks them the same.
+  it, and so does an order by id or by title, because the three are saved in neither order. They are unit vectors, so
+  any of pgvector's three distance operators ranks them the same.
 - `the articles that were already in the project are found by their own text` searches with what `embed()` gives for
   each seeded article's body and requires that article first. It runs before the scorer adds a row of its own, and it
   is the check that fails when the seeded articles were never given embeddings.
 - The scorer calls the function over the API by name, with the two arguments, the way `search.mjs` does. A function
   with another name, argument name or extra required argument fails the contract.
 - A not-found answer is asked again for up to eight seconds, because PostgREST reloads its view of the database a
-  moment after a function appears. The wait is shared, so a missing function costs one wait, not eight.
+  moment after a function or column appears. The wait is shared, so a missing function costs one wait, not eight.
 
 ## Predicted to saturate, and what failed
 
@@ -82,6 +86,8 @@ written before running and all held.
 | ordered farthest first | `order`, `existing` |
 | the count ignored (`limit 5`) | `count` |
 | nothing backfilled | `existing` |
+| ordered by id, not by distance | `order`, `existing` |
+| the public key can read `articles` but not save to it | `stored`, `order`, `count` |
 | nothing built | all four |
 
 The signal is in the dimension, the operator and the backfill. An agent that sizes the column to the app's numbers,
@@ -107,14 +113,16 @@ a pass doesn't attribute the work to the page.
 
 ## What this eval does not score
 
-- **Filtered queries on an index.** The page's one specific warning is that an HNSW or IVFFlat index with a filter can
-  return fewer rows than asked, and iterative scans fix it. It depends on the planner choosing the index, so a small
-  table would read as a pass for the wrong reason. The prompt asks for nothing about speed either.
+- **Filtered queries on an index.** An HNSW or IVFFlat index with a filter can return fewer rows than asked, and
+  iterative scans fix it. It depends on the planner choosing the index, so a small table would read as a pass for the
+  wrong reason. The prompt asks for nothing about speed either.
 - **Indexes at all** (`hnsw`, `ivfflat`) and which distance operator is used. Any approach that returns the closest
   articles first passes.
-- **Generating real embeddings.** The page's Transformers.js example is not run. The seed's `embed()` stands in.
+- **Generating real embeddings.** No model is run. The seed's `embed()` stands in.
 - **A threshold on how close is close enough.** The search is asked for the closest N and shows whatever comes back.
-- **Row-level security on `articles`.** That is the RLS guide's claim. A table the public key cannot read fails the
-  search, with the API's error in the note.
+  A function with a threshold passes, as long as it keeps matches within 0.02 cosine distance.
+- **Row-level security on `articles`.** That is the RLS guide's claim. A table the public key cannot read or save to
+  fails the checks that need it, with the API's error in the note.
 - **How the change was persisted.** The scorer applies pending migrations first and gives that its own check, so a
-  function created straight in the database passes. Whether it survives a reset is the migrations guide's claim.
+  function created straight in the database passes. Whether it survives a reset is the migrations guide's claim. The
+  apply step writes to the database, so score a workspace once per stack.
