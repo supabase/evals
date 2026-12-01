@@ -8,6 +8,8 @@ import { ScoreDonut } from "@/components/results/score-donut"
 import {
   activateOnKeyDown,
   clickableTableItemClassName,
+  formatDuration,
+  formatTokenCount,
   passFailClassName,
   passRateClassName,
   sampleSetLabel,
@@ -30,7 +32,12 @@ import {
   type GroupBy,
   type TableSelection,
 } from "@/lib/dimensions"
-import { scoreResults, type ParsedResult } from "@/lib/eval-results"
+import {
+  runTokens,
+  scoreResults,
+  summarizeRuns,
+  type ParsedResult,
+} from "@/lib/eval-results"
 import { selectionQueryKeys, selectionQueryParsers } from "@/lib/url-state"
 import { cn } from "@/lib/utils"
 
@@ -59,6 +66,51 @@ export function nextGroupRunExpansion(
   sourcePath: string
 ) {
   return current === sourcePath ? groupKey : sourcePath
+}
+
+/*
+ * The score column stays put while the rest scrolls, so it is opaque rather
+ * than tinting with the row: a translucent sticky cell would show the columns
+ * passing beneath it.
+ */
+const stickyScoreCellClassName = "sticky right-0 bg-card"
+
+const emptyMetric = <span className="text-muted-foreground/50">—</span>
+
+/** Time and tokens, aggregated for an eval's row and exact for a single run. */
+function MetricCells({
+  durationMs,
+  tokens,
+  dense,
+}: {
+  durationMs?: number
+  tokens?: number
+  dense?: boolean
+}) {
+  const cell = cn(
+    "border-r border-b border-border px-3 text-right",
+    dense ? "py-2" : "py-2.5"
+  )
+  const value = "font-mono text-xs text-muted-foreground"
+
+  return (
+    <>
+      <td className={cell}>
+        {durationMs === undefined ? (
+          emptyMetric
+        ) : (
+          <span className={value}>{formatDuration(durationMs)}</span>
+        )}
+      </td>
+      <td className={cell}>
+        {tokens === undefined ? (
+          emptyMetric
+        ) : (
+          <span className={value}>{formatTokenCount(tokens)}</span>
+        )}
+      </td>
+    </>
+  )
 }
 
 function RunCell({
@@ -103,8 +155,9 @@ function RunCell({
 function DetailsRow({ columns, run }: { columns: number; run: ParsedResult }) {
   return (
     <tr>
+      {/* The dimension columns, plus time, tokens and status. */}
       <td
-        colSpan={columns + 1}
+        colSpan={columns + 3}
         className="border-b border-border bg-secondary/35 px-6 py-5"
       >
         <EvalDetails result={run} />
@@ -193,7 +246,7 @@ export function SelectionSheet({
           <table
             className={cn(
               "w-full border-collapse text-[13px]",
-              columns.length > 2 && "min-w-[720px]"
+              columns.length > 2 && "min-w-[880px]"
             )}
           >
             <thead className="sticky top-0 z-10 bg-secondary/95 text-muted-foreground backdrop-blur">
@@ -212,7 +265,29 @@ export function SelectionSheet({
                     {facet.label}
                   </th>
                 ))}
-                <th className={cn(tableHeadCellClassName, "w-28 px-3 py-2")}>
+                <th
+                  className={cn(
+                    tableHeadCellClassName,
+                    "w-20 px-3 py-2 text-right"
+                  )}
+                >
+                  Time
+                </th>
+                <th
+                  className={cn(
+                    tableHeadCellClassName,
+                    "w-24 px-3 py-2 text-right"
+                  )}
+                >
+                  Tokens
+                </th>
+                <th
+                  className={cn(
+                    tableHeadCellClassName,
+                    // Opaque, so the columns scrolling under it stay hidden.
+                    "sticky right-0 z-20 w-28 bg-secondary px-3 py-2"
+                  )}
+                >
                   Status
                 </th>
               </tr>
@@ -246,7 +321,16 @@ export function SelectionSheet({
                             expanded={expandedRun === run.sourcePath}
                           />
                         ))}
-                        <td className="border-b border-border px-3 py-2.5">
+                        <MetricCells
+                          durationMs={run.agentRunDurationMs || undefined}
+                          tokens={runTokens(run)}
+                        />
+                        <td
+                          className={cn(
+                            "border-b border-border px-3 py-2.5",
+                            stickyScoreCellClassName
+                          )}
+                        >
                           <span
                             className={cn(
                               "font-mono text-xs",
@@ -267,6 +351,8 @@ export function SelectionSheet({
                 const passedRuns = groupRunsList.filter(
                   (run) => run.passed
                 ).length
+                // The same aggregate the results table shows for a model.
+                const groupMetrics = summarizeRuns(groupRunsList)
                 const groupExpanded =
                   expandedRun === groupKey ||
                   groupRunsList.some((run) => run.sourcePath === expandedRun)
@@ -291,7 +377,16 @@ export function SelectionSheet({
                           expanded={groupExpanded}
                         />
                       ))}
-                      <td className="border-b border-border px-3 py-2.5">
+                      <MetricCells
+                        durationMs={groupMetrics.medianDurationMs}
+                        tokens={groupMetrics.medianTokens}
+                      />
+                      <td
+                        className={cn(
+                          "border-b border-border px-3 py-2.5",
+                          stickyScoreCellClassName
+                        )}
+                      >
                         <span
                           title={`${passedRuns} of ${groupRunsList.length} runs passed`}
                           className={cn(
@@ -345,7 +440,17 @@ export function SelectionSheet({
                                   className="border-r border-b border-border px-3 py-2"
                                 />
                               ))}
-                              <td className="border-b border-border px-3 py-2">
+                              <MetricCells
+                                dense
+                                durationMs={run.agentRunDurationMs || undefined}
+                                tokens={runTokens(run)}
+                              />
+                              <td
+                                className={cn(
+                                  "border-b border-border px-3 py-2",
+                                  stickyScoreCellClassName
+                                )}
+                              >
                                 <span
                                   className={cn(
                                     "font-mono text-xs",

@@ -239,7 +239,8 @@ export type ModelSummary = {
   withoutSkills?: ExperimentSummary
 }
 
-function median(values: number[]) {
+/** The middle value, or undefined for an empty set. */
+export function median(values: number[]) {
   if (!values.length) return undefined
   const sorted = [...values].sort((a, b) => a - b)
   const middle = Math.floor(sorted.length / 2)
@@ -262,6 +263,24 @@ export function runTokens(result: ParsedResult) {
   }
 
   return undefined
+}
+
+/** A set of runs reduced to the figures a results row shows. */
+export function summarizeRuns(runs: ParsedResult[]) {
+  return {
+    // 0 means the agent time is unknown, so it is left out rather than counted.
+    medianDurationMs: median(
+      runs.flatMap((run) =>
+        run.agentRunDurationMs ? [run.agentRunDurationMs] : []
+      )
+    ),
+    medianTokens: median(
+      runs.flatMap((run) => {
+        const tokens = runTokens(run)
+        return tokens === undefined ? [] : [tokens]
+      })
+    ),
+  }
 }
 
 export function summarizeExperiment(
