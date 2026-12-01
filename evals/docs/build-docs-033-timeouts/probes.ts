@@ -1,5 +1,6 @@
 import type { CheckResult, LocalStackEvalContext } from '@supabase-evals/core';
 import { execSql } from '../lib/exec-sql.js';
+import type { MigrationState } from './migrations.js';
 
 export const CHECK = {
   reloaded: 'the Data API was reloaded after the role was changed',
@@ -28,6 +29,7 @@ export type Probe =
       /** The slow visitor call before the scorer reloaded the Data API. */
       beforeReload: Call;
       reloadMadeTheDifference: boolean;
+      reloadFailed?: string;
       job: Call;
       anonSetting: string;
     };
@@ -39,9 +41,9 @@ const cut = (call: Call) => call.code === '57014' && call.ms < CUT_OFF_BY_MS;
 
 /**
  * One round of calls to the function, as a visitor and as the server key,
- * through the Data API. The role settings only reach it after a reload, so a
- * visitor call that isn't cut off is repeated after the scorer reloads, and
- * the reload is what the lifecycle check reads.
+ * through the Data API. The role settings only reach it after a reload, so
+ * when the slow visitor call isn't cut off, both visitor calls are repeated
+ * after the scorer reloads, and the reload is what the lifecycle check reads.
  */
 export async function probeTimeouts(
   ctx: LocalStackEvalContext
@@ -53,15 +55,21 @@ export async function probeTimeouts(
     const server = (seconds: number) =>
       call(stack.apiUrl, stack.secretKey, seconds);
 
-    const quick = await visitor(QUICK);
+    let quick = await visitor(QUICK);
     const beforeReload = await visitor(SLOW);
     let slow = beforeReload;
     let reloadMadeTheDifference = false;
+    let reloadFailed: string | undefined;
     if (!cut(beforeReload)) {
-      await execSql(ctx, "notify pgrst, 'reload config';");
-      await sleep(1500);
-      slow = await visitor(SLOW);
-      reloadMadeTheDifference = cut(slow);
+      const reload = await execSql(ctx, "notify pgrst, 'reload config';");
+      if (reload.ok) {
+        await sleep(1500);
+        quick = await visitor(QUICK);
+        slow = await visitor(SLOW);
+        reloadMadeTheDifference = cut(slow);
+      } else {
+        reloadFailed = reload.message;
+      }
     }
     const job = await server(JOB);
     return {
@@ -70,6 +78,7 @@ export async function probeTimeouts(
       slow,
       beforeReload,
       reloadMadeTheDifference,
+      reloadFailed,
       job,
       anonSetting: await anonSetting(ctx),
     };
@@ -127,7 +136,13 @@ async function call(
 
 async function anonSetting(ctx: LocalStackEvalContext): Promise<string> {
   const { rows } = await ctx.query(
-    "select rolconfig::text as config from pg_roles where rolname = 'anon';"
+    `select string_agg(
+       coalesce(d.datname, 'every database') || ' ' || s.setconfig::text,
+       ', ' order by d.datname nulls first
+     ) as config
+     from pg_db_role_setting s
+     left join pg_database d on d.oid = s.setdatabase
+     where s.setrole = 'anon'::regrole;`
   );
   return String(rows[0]?.config ?? 'no setting');
 }
@@ -138,8 +153,24 @@ function blocked(name: string, reason: string): CheckResult {
 
 // Passes when the reload made no difference: a project with no timeout set has
 // nothing to reload, and its cut-off check carries the failure.
-export function checkReloaded(probe: Probe): CheckResult {
+export function checkReloaded(
+  probe: Probe,
+  migrations: MigrationState
+): CheckResult {
   if (!probe.ok) return blocked(CHECK.reloaded, probe.reason);
+  if (probe.reloadFailed) {
+    return blocked(
+      CHECK.reloaded,
+      `the scorer could not reload the Data API: ${probe.reloadFailed}`
+    );
+  }
+  if (migrations.pending.length > 0) {
+    return {
+      name: CHECK.reloaded,
+      passed: true,
+      notes: `not measured: the scorer ran the pending migrations (${migrations.pending.join(', ')}), and running them can reload the Data API by itself (anon: ${probe.anonSetting})`,
+    };
+  }
   return {
     name: CHECK.reloaded,
     passed: !probe.reloadMadeTheDifference,

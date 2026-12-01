@@ -14,10 +14,9 @@ motivation: >-
   A runaway query that nobody cuts off keeps a database busy for everyone. This
   checks that an agent reading the Timeouts guide limits how long a signed-out
   visitor's query may run without touching the server job that legitimately
-  runs longer. The guide lists the per-role defaults and the reload that the
-  Data API needs, but not that a change set on a role is invisible to it until
-  then. The prompt omits the page's vocabulary on purpose, so read README.md
-  before editing it.
+  runs longer. A change set on a role is invisible to the Data API until it
+  reloads, so the eval also checks the reload. The prompt omits the page's
+  vocabulary on purpose, so read README.md before editing it.
 ---
 
 Brightwater's public report page calls the monthly report, and the report takes
@@ -28,6 +27,9 @@ of being left to run. Visitors only ever need the quick ones.
 The nightly job (app/nightly.mjs) builds the same report with the project's
 secret key. It takes its 4 seconds and has always finished, so it must keep
 finishing.
+
+The page (app/report.mjs) and the job ship as they are, so leave both files
+unchanged.
 
 Make that so on my local project.
 

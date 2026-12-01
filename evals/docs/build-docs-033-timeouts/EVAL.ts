@@ -28,7 +28,7 @@ const scorer: LocalStackScorer = async (ctx) => {
 
     const checks: CheckResult[] = [
       checkMigrationsWereApplied(migrations),
-      checkReloaded(probe),
+      checkReloaded(probe, migrations),
       checkQuickFinishes(probe),
       checkCutOff(probe),
       checkJobFinishes(probe),
