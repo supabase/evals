@@ -125,8 +125,6 @@ CLI evals must set `preinstallCli`. Use `preinstallCli: false` when the agent sh
 With `preinstallCli: true`, set `startLocalStack: true` to start the stack before the agent runs or `startLocalStack: false` to leave it stopped.
 Starting the stack requires `local/supabase/config.toml`.
 
-Starter files and any prestarted stack are harness setup. Score the changes the agent makes to that starting state.
-
 ### Local-stack evals
 
 The Supabase CLI is the agent's tool; the **local stack** (the Docker services `supabase start` runs on a developer machine) is the environment it acts on — distinct from the remote/hosted platform that platform-lite mocks. Experiments declare the environment like MCP servers and skills: add `localStack: localStackRuntime()` (from [`@supabase-evals/sandbox`](packages/sandbox/src/local-stack-runtime.ts)); experiments without it skip these evals. Skills compose with the CLI tools as usual, and tool surfaces merge, so an experiment can in principle expose MCP and CLI together.
