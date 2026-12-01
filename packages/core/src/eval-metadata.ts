@@ -167,6 +167,10 @@ export const evalMetadataSchema = z
       path: ['preinstallCli'],
     }
   )
+  .refine((data) => !data.preinstallCli || data.interface === 'cli', {
+    message: 'preinstallCli: true requires interface: cli',
+    path: ['preinstallCli'],
+  })
   .refine((data) => !data.preinstallCli || data.startLocalStack !== undefined, {
     message: 'Set startLocalStack to true or false when preinstallCli is true.',
     path: ['startLocalStack'],

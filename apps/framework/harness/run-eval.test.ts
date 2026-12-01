@@ -1,19 +1,5 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { resolveEvalMode } from './run-eval.js';
-
-describe('resolveEvalMode', () => {
-  it('selects the CLI runtime for CLI evals or preinstalled CLI', () => {
-    expect(resolveEvalMode('cli')).toBe('local-stack');
-    expect(resolveEvalMode('mcp', true)).toBe('local-stack');
-    expect(resolveEvalMode('rest', true)).toBe('local-stack');
-  });
-
-  it('uses the remote runtime otherwise', () => {
-    expect(resolveEvalMode('mcp')).toBe('tools');
-    expect(resolveEvalMode('rest', false)).toBe('tools');
-  });
-});
 
 describe('smoke selection', () => {
   it('plans eligible experiments in every suite and honors filters', () => {

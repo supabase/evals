@@ -117,7 +117,7 @@ Allowed metadata values are defined in `packages/core/src/eval-metadata.ts`.
 There are two runtime paths:
 
 - **Tools evals** use the experiment's remote runtime. Sandboxed agents run in a workspace, while in-process agents use tools without a filesystem.
-- **Local-stack evals** use the CLI-capable sandbox. Evals with `interface: cli` or `preinstallCli: true` use this path.
+- **Local-stack evals** use the CLI-capable sandbox when `interface: cli`.
 
 In either path, `local/` supplies starter files for the sandbox workspace. An eval with starter files requires a sandboxed agent.
 

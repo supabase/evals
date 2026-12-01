@@ -42,7 +42,6 @@ import {
 import type {
   AgentUsage,
   ExperimentConfig,
-  EvalInterface,
   EvalManifest,
   JudgeCall,
   EvalMode,
@@ -111,13 +110,6 @@ async function loadExperiments() {
   return out;
 }
 
-export function resolveEvalMode(
-  interfaceKind: EvalInterface,
-  preinstallCli?: boolean
-): EvalMode {
-  return interfaceKind === 'cli' || preinstallCli ? 'local-stack' : 'tools';
-}
-
 function discoverEvals(): EvalManifest[] {
   const root = join(ROOT, 'evals');
   if (!existsSync(root)) return [];
@@ -140,7 +132,8 @@ function discoverEvals(): EvalManifest[] {
         relPath
       ).metadata;
       const hasLocal = existsSync(localDir) && statSync(localDir).isDirectory();
-      const mode = resolveEvalMode(metadata.interface, metadata.preinstallCli);
+      const mode: EvalMode =
+        metadata.interface === 'cli' ? 'local-stack' : 'tools';
       if (
         metadata.startLocalStack &&
         !existsSync(join(localDir, 'supabase/config.toml'))
@@ -639,6 +632,16 @@ async function runConcurrent<T>(
   await Promise.all(workers);
 }
 
+function skipEvalReason(ev: EvalManifest, config: ExperimentConfig) {
+  if (ev.mode === 'tools' && ev.localDir && !config.agent.runsInSandbox) {
+    return 'starter files require a sandboxed agent';
+  }
+  if (ev.mode === 'local-stack' && !config.localStack) {
+    return 'no local stack runtime. Add localStack: localStackRuntime() from @supabase-evals/sandbox';
+  }
+  if (config.skipEval?.(ev)) return 'skipEval';
+}
+
 async function main() {
   if (rawArgs.filter((a) => a !== '--')[0] === 'list') {
     const experiments = await loadExperiments();
@@ -647,7 +650,7 @@ async function main() {
         ? experiments.filter((e) => SUITE_FILTERS.includes(e.suite))
         : experiments;
     if (EVAL_FILTERS.length > 0) {
-      // Drop experiments that would skipEval every requested eval, so callers
+      // Drop experiments that would skip every requested eval, so callers
       // building an experiment x eval matrix (e.g. the eval-refresh workflow)
       // don't plan a pair that will produce no results — and no artifact —
       // to upload.
@@ -655,16 +658,7 @@ async function main() {
         EVAL_FILTERS.includes(ev.id)
       );
       filtered = filtered.filter(({ config, suite }) =>
-        evals.some(
-          (ev) =>
-            ev.suite === suite &&
-            !(
-              ev.mode === 'tools' &&
-              ev.localDir &&
-              !config.agent.runsInSandbox
-            ) &&
-            !config.skipEval?.(ev)
-        )
+        evals.some((ev) => ev.suite === suite && !skipEvalReason(ev, config))
       );
     }
     console.log(JSON.stringify(filtered.map((e) => `${e.suite}/${e.name}`)));
@@ -750,20 +744,9 @@ async function main() {
     const smokeStages = new Set<string>();
     for (const ev of suiteFiltered) {
       if (ev.suite !== suite) continue;
-      if (ev.mode === 'tools' && ev.localDir && !config.agent.runsInSandbox) {
-        console.log(
-          `SKIP ${experimentPath} x ${ev.id} (starter files require a sandboxed agent)`
-        );
-        continue;
-      }
-      if (ev.mode === 'local-stack' && !config.localStack) {
-        console.log(
-          `SKIP ${experimentPath} x ${ev.id} (no local stack runtime — add \`localStack: localStackRuntime()\` from "@supabase-evals/sandbox" to experiments/<team>/${experimentPath}.experiment.ts)`
-        );
-        continue;
-      }
-      if (config.skipEval?.(ev)) {
-        console.log(`SKIP ${experimentPath} x ${ev.id} (skipEval)`);
+      const reason = skipEvalReason(ev, config);
+      if (reason) {
+        console.log(`SKIP ${experimentPath} x ${ev.id} (${reason})`);
         continue;
       }
       const smokeKey = `${ev.suite}/${ev.stage}`;

@@ -127,6 +127,20 @@ describe('local setup', () => {
     });
   });
 
+  it.each(['mcp', 'rest'])(
+    'rejects CLI preinstallation for %s evals',
+    (kind) => {
+      expect(() =>
+        evalFrontmatterSchema.parse({
+          ...base,
+          interface: kind,
+          preinstallCli: true,
+          startLocalStack: false,
+        })
+      ).toThrow('preinstallCli: true requires interface: cli');
+    }
+  );
+
   it('requires a stack choice when the harness installs the CLI', () => {
     expect(() =>
       evalFrontmatterSchema.parse({ ...base, preinstallCli: true })
