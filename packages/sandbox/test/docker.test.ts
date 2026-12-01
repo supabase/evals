@@ -51,6 +51,9 @@ describe.runIf(process.env.SANDBOX_DOCKER_TESTS)(
         try {
           const handle = await createBareSandbox({ localDir: seed });
           try {
+            const starter = await handle.sandbox.exec('cat app.txt');
+            expect(starter.ok).toBe(true);
+            expect(starter.stdout).toBe('starter');
             const result = await handle.sandbox.exec(
               "printf 'updated' > app.txt"
             );
