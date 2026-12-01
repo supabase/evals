@@ -6,12 +6,11 @@ import {
 } from '@supabase-evals/core';
 import { restartStack } from '../lib/local-stack.js';
 import {
-  applyBucketSettings,
   checkAcceptedUnderTheLimit,
   checkRefused,
   checkSettingsApplied,
   checkStackStarts,
-  probeUploads,
+  probeAndApply,
   REPORTS,
   TICKETS,
 } from './probes.js';
@@ -21,12 +20,11 @@ const GUIDE_PATH = 'guides/storage/uploads/file-limits';
 const scorer: LocalStackScorer = async (ctx) => {
   try {
     // Restart first so Storage runs on the project's settings, whether or not
-    // the agent restarted it. Seeding follows, so a limit written to
-    // config.toml and never applied costs one check. One round of uploads then
-    // feeds the checks after it.
+    // the agent restarted it. The uploads then measure the project as the
+    // agent left it, and only a place that took the big file gets the settings
+    // the agent wrote and never applied.
     const started = await restartStack(ctx);
-    const applied = await applyBucketSettings(ctx, started);
-    const probe = await probeUploads(ctx, started);
+    const { probe, applied } = await probeAndApply(ctx, started);
 
     const checks: CheckResult[] = [
       checkStackStarts(started),

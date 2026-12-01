@@ -14,10 +14,9 @@ motivation: >-
   A cap on how big an upload can be is set once and then relied on to keep
   storage costs down. This checks that an agent reading the File Limits guide
   leaves a project where a file over the cap is refused in every place the app
-  saves files, including one that was set up with a higher cap of its own. The
-  guide describes the project-wide cap through the Dashboard only and says a
-  per-place cap can't exceed it, which a local stack does not do. The prompt
-  omits the page's vocabulary on purpose, so read README.md before editing it.
+  saves files, including one that was set up with a higher cap of its own. On a
+  local stack a project-wide cap does not lower a place's own higher cap. The
+  prompt omits the page's vocabulary on purpose, so read README.md before editing it.
 ---
 
 Tidewell's support tool saves two kinds of files, and app/uploads.ts has the two

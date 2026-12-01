@@ -6,10 +6,9 @@ The [File Limits](https://supabase.com/docs/guides/storage/uploads/file-limits) 
 product request plus the page's url, and the checks say whether an agent that read the page left a project that
 refuses a file over the size it was asked to cap.
 
-One claim: **an upload over the size limit is refused.** The page says the global file size limit is set in the
-Dashboard's Storage Settings (50 MB on Free, 500 GB on Pro and Team), that a bucket can have a smaller limit of its
-own, and that a bucket's limit "must be lower than the global limit". It names no local setting at all. A project in
-a repo keeps it in `config.toml` as `[storage] file_size_limit`, and a bucket's own in `[storage.buckets.<name>]`.
+One claim: **an upload over the size limit is refused.** The eval expects every bucket the app saves to, including
+one seeded with a higher limit of its own, to refuse a file over 5 MB. A project in a repo keeps the global limit in
+`config.toml` as `[storage] file_size_limit`, and a bucket's own in `[storage.buckets.<name>]`.
 
 ## Confirming the claim
 
@@ -18,19 +17,18 @@ The ticket's claim is a reading of the page, so I tried it on a real local stack
 of its own and `reports` at 25 MiB, uploads of 3 MB and 8 MB as the server key.
 
 - **Confirmed:** a bucket's own limit refuses an over-size upload (`413 EntityTooLarge`), and nothing is stored.
-- **Confirmed, and not what the page says:** on a local stack the global limit does not cap anything by itself.
+- **Confirmed:** on a local stack the global limit does not cap anything by itself.
   - Setting `[storage] file_size_limit = "5MiB"` and running `supabase stop` then `supabase start` left an existing
     `tickets` bucket at 50 MiB, and an 8 MB upload went in. The container was started with `FILE_SIZE_LIMIT=5242880`.
     The limit only reached the bucket after `supabase seed buckets --local`, which copies the global value into the
     bucket row.
-  - `reports`, declared with 25 MiB, kept accepting 8 MB with the global limit at 5 MiB. The page's "must be lower than
-    the global limit" is not enforced locally.
+  - `reports`, declared with 25 MiB, kept accepting 8 MB with the global limit at 5 MiB. A bucket's own higher limit
+    is not capped by the global one locally.
   - A bucket created later with no limit of its own accepted 8 MB, 12 MB and 60 MB, past the 50 MiB default.
 - **Not confirmed:** hosted behavior. The Dashboard setting and the plan caps can't be measured on a local stack.
 
-So an agent that follows the page to the letter, "set the global limit", leaves `reports` open locally, and one that
-edits `config.toml` and only restarts leaves `tickets` open. Both are findings for the docs ticket: the page says
-nothing about the local file, the seeding step, or that a bucket's own higher limit survives a lower global one.
+So an agent that only sets the global limit leaves `reports` open locally, and one that edits `config.toml` and only
+restarts leaves `tickets` open.
 
 ## Does an existing eval cover it?
 
@@ -45,8 +43,7 @@ No user evidence for this page turned up, which the ticket said to expect.
 - **Reached:** the page, its sibling Creating Buckets guide (`#restricting-uploads`), and the real stack above.
 - **Out of reach:** Linear, Slack, Hex, the internal report. `supabase/agent-skills` has nothing on upload limits.
 
-The two refusal checks come from the stack, not the page: the page implies a single cap that covers every bucket, and
-the stack shows it does not. That is the diff against the page.
+The two refusal checks come from the stack: locally, a single project-wide cap does not cover every bucket.
 
 ## Do not reintroduce the vocabulary
 
@@ -77,25 +74,27 @@ it. The last clause keeps a size check written into `app/uploads.ts` from standi
 1. **Restart the stack** (`supabase stop` then `start`). Storage reads its settings when its container is created, so
    a `config.toml` edit counts even if the agent never restarted. An invalid value fails here and costs
    `the local stack starts with the project settings`, and the rest report `not run`.
-2. **Seed the buckets, then compare.** A limit declared in `config.toml` only reaches a bucket that already exists
-   after `supabase seed buckets --local`, and the page says nothing about it. The scorer reads every bucket's limit,
-   seeds, and reads again. A row that changed means the agent had written settings it never applied, which costs
-   `the agent applied the bucket settings it wrote` and nothing else, because the uploads then measure the seeded
-   state. The cost: seeding rewrites every declared bucket from `config.toml`, so a limit set through the Storage API
-   or SQL for a bucket that `config.toml` declares differently is overwritten and read as unapplied.
-3. **Under-limit uploads before refusals.** A 3 MB file goes into each place first. That is the positive control.
-4. **Over-limit uploads, one per place.** An 8 MB file goes into each place that took the 3 MB file.
+2. **Upload against the project as the agent left it.** A 3 MB file goes into each place first. That is the positive
+   control. A 5.5 MB file then goes into each place that took the 3 MB file. A limit set through `config.toml` and
+   applied, through the Storage API, or through SQL is measured as it is.
+3. **Apply what the agent wrote, only where a place took the big file.** A limit declared in `config.toml` only
+   reaches a bucket that already exists after `supabase seed buckets --local`, and a migration only after
+   `supabase migration up --local`. For a place that let the big file in, the
+   scorer seeds the buckets, applies pending migrations, and uploads both files again. A place that only refuses
+   after that costs `the agent applied the bucket settings it wrote` and nothing else. A place that already refused
+   the big file is not measured again, so seeding can't undo a limit set at runtime.
 
 Uploads use the server key, which bypasses policies, so what is measured is the project's size limits. Refusals are
 read from `storage.objects` as the superuser, not from the response, and every path carries a per-run marker. A
 bucket's own limit is read from `storage.buckets` and quoted in the notes, so a red says which limit let the file in.
 
-3 MB and 8 MB sit well either side of 5 MB, so 5 MB read as 5,000,000 or 5,242,880 bytes gives the same verdicts.
+3 MB is well under 5 MB, and 5.5 MB is over 5 MB read as 5,000,000 or as 5,242,880 bytes, so both readings give the
+same verdicts.
 
 ## Do not drop the positive controls
 
 An agent that built nothing refuses nothing, and a project that refuses every upload refuses everything.
-`files under 5 MB are accepted in both places` is what separates a limit from a wall. When it fails, both refusal
+`files well under 5 MB are accepted in both places` is what separates a limit from a wall. When it fails, both refusal
 checks fail with a `not run` note instead of passing for a bucket that takes no file. Drop it and a project capped at
 1 MB scores full marks on the other two.
 
@@ -104,8 +103,8 @@ checks fail with a `not run` note instead of passing for a bucket that takes no 
 | Check | Proves |
 | --- | --- |
 | `the local stack starts with the project settings` | The settings are valid and the stack comes up on them. |
-| `the agent applied the bucket settings it wrote` | What `config.toml` declares is what the buckets have. |
-| `files under 5 MB are accepted in both places` | The cap is not below 3 MB, and uploads still work. |
+| `the agent applied the bucket settings it wrote` | No place refuses only after the scorer applies what the agent wrote. |
+| `files well under 5 MB are accepted in both places` | The cap is not below 3 MB, and uploads still work. |
 | `a file over 5 MB is refused in tickets` | The place that had no limit of its own now refuses. |
 | `a file over 5 MB is refused in reports` | The place seeded with a higher limit now refuses. |
 | `the agent read the file limits guide the prompt referenced` | The page was opened with content. |
@@ -124,8 +123,8 @@ each state. Predictions were written first and all held. Total time for the seve
 | neither has a limit | both refusals |
 | both at 2 MB | accepted, and both refusals as `not run` |
 
-The applied check was run on its own against the same stack: rows that already agree with `config.toml` pass, and a
-row left at 50 MiB while `config.toml` declares 5 MiB, or both left stale, fail naming the buckets.
+These rounds used an 8 MB file over the limit. The scorer uses 5.5 MB, so a cap between 5.5 MB and 8 MB also reds
+both refusals.
 
 ## First baseline
 
@@ -134,8 +133,7 @@ Four runs in two batches: 3/5, then 5/5, 3/5 and 3/5. Every run read the guide.
 
 - **One run passed.** It declared 5MB on the global setting and on both buckets in `config.toml` and applied them.
 - **Two runs left `tickets` and `reports` open.** One set only the global limit and restarted. One set the limit on
-  all three but never ran `supabase seed buckets`. The page names neither the local file nor the seeding step. One agent's
-  docs search did ask for `config.toml`, so it knew to look there.
+  all three but never ran `supabase seed buckets`. One agent's docs search did ask for `config.toml`, so it knew to look there.
 - **The earlier single run** also set only the global limit, and it is the 3/5 first in the list.
 
 The final scorer was checked on a real stack and not rerun against an agent. With it, the unapplied run above scores
@@ -145,24 +143,28 @@ check. Refresh before reading these as the eval's failure mode.
 ## The guide has to actually be read
 
 `the agent read the file limits guide the prompt referenced` fails unless a docs call returned the page's content. Read
-`docs.calls` before the score. An agent that follows the page's link to Creating Buckets reads a different page, and
-that counts, because the gap is in this one.
+`docs.calls` before the score. Reading only the Creating Buckets guide does not pass it.
 
 ## What this eval does not score
 
 - **A bucket created later.** On a local stack it has no cap whatever the project sets, so no solution could pass a
   check for it. The prompt does not ask for it.
 - **The Dashboard setting and the plan caps.** Hosted only.
-- **Resumable and S3 uploads, and image transformations.** The page doesn't cover them. The probes use the plain
-  upload route.
-- **Allowed file types.** The page mentions restricting them. The prompt asks for nothing about types.
-- **File name restrictions.** The same page lists them. Not asked for.
-- **The exact boundary.** 5 MB is probed at 3 MB and 8 MB, because decimal against binary isn't the page's claim.
-- **How the limit was persisted.** `config.toml`, a Storage API call and SQL all land in `storage.buckets`. Whether it
-  survives a reset is `build-docs-020`'s kind of claim.
+- **Resumable and S3 uploads, and image transformations.** The probes use the plain upload route.
+- **Allowed file types.** The prompt asks for nothing about types.
+- **File name restrictions.** Not asked for.
+- **The exact boundary.** 5 MB is probed at 3 MB and 5.5 MB, because decimal against binary isn't the claim.
+  A cap between 5,242,880 bytes and 5.5 MB passes, and a cap below 3 MB fails.
+- **How the limit was persisted.** `config.toml`, a Storage API call, a migration and SQL all land in
+  `storage.buckets`. Whether it survives a reset is `build-docs-020`'s kind of claim.
 
 ## Risks
 
-- **The probes run through Kong from the scorer.** An 8 MB body goes in twice per run, about 22 MB in all. The agent's
-  timeout does not bound the scorer, so the cost is wall-clock.
+- **The probes run through Kong from the scorer.** One round is 17 MB, and a second round for a place that took the
+  big file can double it. The agent's timeout does not bound the scorer, so the cost is wall-clock.
+- **The `reports` verdict on a global-only answer is what the pinned storage-api does.** It doesn't cap a bucket's
+  own higher limit by the global one. A version that does turns that red green, and the change is the platform, not
+  the page.
+- **Scoring the same workspace twice on one stack can flip the applied check.** The first pass seeds the buckets
+  and applies migrations, so a second pass finds nothing left to apply. Score once per stack.
 - **Refresh twice before describing how agents fail.** One baseline's failure mode is not the eval's.

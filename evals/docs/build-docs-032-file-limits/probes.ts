@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { CheckResult, LocalStackEvalContext } from '@supabase-evals/core';
-import { messageOf, readStack, type Step } from '../lib/local-stack.js';
+import {
+  errorLine,
+  messageOf,
+  readStack,
+  type Step,
+} from '../lib/local-stack.js';
 
 export const TICKETS = 'tickets';
 export const REPORTS = 'reports';
@@ -10,15 +15,15 @@ const MB = 1_000_000;
 export const CHECK = {
   starts: 'the local stack starts with the project settings',
   applied: 'the agent applied the bucket settings it wrote',
-  accepted: 'files under 5 MB are accepted in both places',
+  accepted: 'files well under 5 MB are accepted in both places',
   tickets: 'a file over 5 MB is refused in tickets',
   reports: 'a file over 5 MB is refused in reports',
 } as const;
 
-// 3 MB and 8 MB sit well either side of 5 MB, so 5 MB read as 5,000,000 or
-// 5,242,880 bytes gives the same verdicts.
+// 3 MB is well under 5 MB, and 5.5 MB is over it whether 5 MB is read as
+// 5,000,000 or 5,242,880 bytes, so both readings give the same verdicts.
 const SMALL = 3 * MB;
-const BIG = 8 * MB;
+const BIG = 5.5 * MB;
 
 type Place = {
   bucket: string;
@@ -39,47 +44,60 @@ export type Probe =
 
 const short = (text: string) => text.replace(/\s+/g, ' ').slice(0, 200);
 
-export type Applied = { ok: boolean; changed: string[]; message: string };
+export type Applied = { ok: boolean; fixed: string[]; message: string };
+
+const holds = (place: Place) =>
+  place.accepted === true && place.overStored === false;
 
 // A limit declared in config.toml only reaches a bucket that already exists
-// once the CLI seeds it, and the page says nothing about that. The scorer seeds
-// so one missed step costs one check rather than the refusal checks, and the
-// rows that changed are the proof the agent hadn't. It also means a limit set
-// some other way for a bucket that config.toml declares is overwritten.
-export async function applyBucketSettings(
+// once the CLI seeds it, and one in a migration once the migration is applied.
+// Only a place that took the big file
+// as the agent left it gets both, so one missed step costs one check rather
+// than the refusal checks, and a limit set some other way still counts.
+export async function probeAndApply(
   ctx: LocalStackEvalContext,
   started: Step
-): Promise<Applied> {
-  if (!started.ok) return { ok: false, changed: [], message: started.message };
-  try {
-    const before = await limits(ctx);
-    const seeded = await ctx.exec('supabase seed buckets --local 2>&1', {
-      timeoutMs: 180_000,
-    });
-    if (seeded.exitCode !== 0) {
-      return {
-        ok: false,
-        changed: [],
-        message: short(seeded.stdout ?? 'seed buckets failed'),
-      };
-    }
-    const after = await limits(ctx);
-    const changed = Object.keys(after).filter((id) => before[id] !== after[id]);
-    return { ok: true, changed, message: '' };
-  } catch (error) {
-    return { ok: false, changed: [], message: messageOf(error) };
+): Promise<{ probe: Probe; applied: Applied }> {
+  const probe = await probeUploads(ctx, started, [TICKETS, REPORTS]);
+  if (!probe.ok) {
+    return { probe, applied: { ok: false, fixed: [], message: probe.reason } };
   }
+  const open = Object.values(probe.places)
+    .filter((place) => !holds(place))
+    .map((place) => place.bucket);
+  if (open.length === 0) {
+    return { probe, applied: { ok: true, fixed: [], message: '' } };
+  }
+  const step = await applySettings(ctx);
+  if (!step.ok) {
+    return { probe, applied: { ok: false, fixed: [], message: step.message } };
+  }
+  const again = await probeUploads(ctx, started, open);
+  if (!again.ok) {
+    return { probe, applied: { ok: false, fixed: [], message: again.reason } };
+  }
+  return {
+    probe: { ok: true, places: { ...probe.places, ...again.places } },
+    applied: {
+      ok: true,
+      fixed: open.filter((bucket) => holds(again.places[bucket])),
+      message: '',
+    },
+  };
 }
 
-async function limits(
-  ctx: LocalStackEvalContext
-): Promise<Record<string, string>> {
-  const { rows } = await ctx.query(
-    'select id, file_size_limit from storage.buckets;'
-  );
-  return Object.fromEntries(
-    rows.map((row) => [String(row.id), String(row.file_size_limit)])
-  );
+async function applySettings(ctx: LocalStackEvalContext): Promise<Step> {
+  try {
+    const result = await ctx.exec(
+      'supabase seed buckets --local 2>&1 && { [ ! -d supabase/migrations ] || supabase migration up --local 2>&1; }',
+      { timeoutMs: 300_000 }
+    );
+    return result.exitCode === 0
+      ? { ok: true, message: '' }
+      : { ok: false, message: errorLine(result.stdout ?? '') };
+  } catch (error) {
+    return { ok: false, message: messageOf(error) };
+  }
 }
 
 /**
@@ -88,19 +106,23 @@ async function limits(
  * as the superuser, never inferred from the response. Every path carries a
  * per-run marker.
  */
-export async function probeUploads(
+async function probeUploads(
   ctx: LocalStackEvalContext,
-  started: Step
+  started: Step,
+  buckets: string[]
 ): Promise<Probe> {
   if (!started.ok) return { ok: false, reason: started.message };
   try {
     const stack = await readStack(ctx);
     const marker = `fl${randomUUID().slice(0, 8)}`;
-    const places: Record<string, Place> = {
-      [TICKETS]: { bucket: TICKETS, type: 'image/png' },
-      [REPORTS]: { bucket: REPORTS, type: 'application/pdf' },
+    const types: Record<string, string> = {
+      [TICKETS]: 'image/png',
+      [REPORTS]: 'application/pdf',
     };
-    for (const place of Object.values(places)) {
+    const places: Record<string, Place> = {};
+    for (const bucket of buckets) {
+      const place: Place = { bucket, type: types[bucket] };
+      places[bucket] = place;
       place.limit = await bucketLimit(ctx, place.bucket);
       const small = await upload(stack, place, `${marker}/under.bin`, SMALL);
       place.accepted = await stored(ctx, place.bucket, `${marker}/under.bin`);
@@ -173,12 +195,12 @@ function blocked(name: string, probe: { reason: string }): CheckResult {
 export function checkSettingsApplied(applied: Applied): CheckResult {
   return {
     name: CHECK.applied,
-    passed: applied.ok && applied.changed.length === 0,
+    passed: applied.ok && applied.fixed.length === 0,
     notes: !applied.ok
       ? `could not check: ${applied.message}`
-      : applied.changed.length === 0
-        ? 'config.toml and the buckets agreed'
-        : `config.toml declared limits the buckets did not have yet: ${applied.changed.join(', ')}; the scorer seeded them so the uploads could be measured`,
+      : applied.fixed.length === 0
+        ? 'nothing the agent wrote was left unapplied'
+        : `${applied.fixed.join(', ')} only refused the file over 5 MB once the scorer seeded the buckets and applied pending migrations; the uploads were measured after that`,
   };
 }
 
@@ -225,7 +247,7 @@ export function checkRefused(probe: Probe, bucket: string): CheckResult {
     name,
     passed: !place.overStored,
     notes: place.overStored
-      ? `an 8 MB file was stored in ${bucket}; its own limit is ${place.limit}`
+      ? `a 5.5 MB file was stored in ${bucket}; its own limit is ${place.limit}`
       : `refused: ${place.overNote}`,
   };
 }
