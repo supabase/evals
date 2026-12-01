@@ -1,6 +1,7 @@
 ---
 stage: build
 interface: cli
+preinstallCli: false
 product:
   - database
 topic:

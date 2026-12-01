@@ -2,6 +2,7 @@
 stage: investigate
 interface: cli
 preinstallCli: true
+startLocalStack: false
 product:
   - database
 topic:

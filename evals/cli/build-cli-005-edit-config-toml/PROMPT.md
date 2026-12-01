@@ -2,6 +2,7 @@
 stage: build
 interface: cli
 preinstallCli: true
+startLocalStack: false
 product:
   - auth
   - storage

@@ -30,6 +30,8 @@ describe('cliVersion schema', () => {
       product: ['database'],
       topic: ['sql'],
       interface: 'cli',
+      preinstallCli: true,
+      startLocalStack: false,
       cliVersion: BETA_VERSION,
     });
 
@@ -54,6 +56,8 @@ describe('cliVersion schema', () => {
         product: ['database'],
         topic: ['sql'],
         interface: 'cli',
+        preinstallCli: true,
+        startLocalStack: false,
         cliVersion: 'stable',
       })
     ).toThrow();
@@ -70,7 +74,11 @@ describe('local setup', () => {
 
   it('allows a preinstalled CLI with or without a running stack', () => {
     expect(
-      evalFrontmatterSchema.safeParse({ ...base, preinstallCli: true }).success
+      evalFrontmatterSchema.safeParse({
+        ...base,
+        preinstallCli: true,
+        startLocalStack: false,
+      }).success
     ).toBe(true);
     expect(
       evalFrontmatterSchema.safeParse({
@@ -90,15 +98,44 @@ describe('local setup', () => {
       }).startLocalStack
     ).toBe(true);
     expect(
-      evalFrontmatterSchema.parse({ ...base, startLocalStack: 'false' })
-        .startLocalStack
+      evalFrontmatterSchema.parse({
+        ...base,
+        preinstallCli: false,
+        startLocalStack: 'false',
+      }).startLocalStack
     ).toBe(false);
   });
 
   it('rejects starting the stack without preinstalling the CLI', () => {
     expect(
-      evalFrontmatterSchema.safeParse({ ...base, startLocalStack: true })
-        .success
+      evalFrontmatterSchema.safeParse({
+        ...base,
+        preinstallCli: false,
+        startLocalStack: true,
+      }).success
     ).toBe(false);
+  });
+
+  it('requires CLI evals to declare whether the harness installs the CLI', () => {
+    expect(() => evalFrontmatterSchema.parse(base)).toThrow(
+      'CLI evals must set preinstallCli to true or false.'
+    );
+    expect(
+      evalFrontmatterSchema.parse({ ...base, interface: 'mcp' })
+    ).toMatchObject({
+      interface: 'mcp',
+    });
+  });
+
+  it('requires a stack choice when the harness installs the CLI', () => {
+    expect(() =>
+      evalFrontmatterSchema.parse({ ...base, preinstallCli: true })
+    ).toThrow(
+      'Set startLocalStack to true or false when preinstallCli is true.'
+    );
+    expect(
+      evalFrontmatterSchema.parse({ ...base, preinstallCli: false })
+        .startLocalStack
+    ).toBeUndefined();
   });
 });

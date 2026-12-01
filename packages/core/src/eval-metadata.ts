@@ -110,9 +110,9 @@ export type EvalMetadata = {
    * service list when the sandbox session starts.
    */
   services?: string[];
-  /** Install the CLI before the agent starts. Defaults to false. */
+  /** Install the CLI before the agent starts. Explicit for CLI evals. */
   preinstallCli?: boolean;
-  /** Start the local stack before the agent starts. Defaults to false. */
+  /** Start the local stack before the agent starts. Explicit when preinstallCli is true. */
   startLocalStack?: boolean;
   /**
    * Link the sandbox CLI to a mocked hosted project (platform-lite) so hosted
@@ -159,6 +159,17 @@ export const evalMetadataSchema = z
     hostedProject: z.union([z.boolean(), z.stringbool()]).optional(),
     skills: z.array(z.string().min(1)).optional(),
     needsDocker: z.union([z.boolean(), z.stringbool()]).optional(),
+  })
+  .refine(
+    (data) => data.interface !== 'cli' || data.preinstallCli !== undefined,
+    {
+      message: 'CLI evals must set preinstallCli to true or false.',
+      path: ['preinstallCli'],
+    }
+  )
+  .refine((data) => !data.preinstallCli || data.startLocalStack !== undefined, {
+    message: 'Set startLocalStack to true or false when preinstallCli is true.',
+    path: ['startLocalStack'],
   })
   .refine((data) => !data.startLocalStack || data.preinstallCli === true, {
     message: 'startLocalStack requires preinstallCli: true',

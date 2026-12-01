@@ -2,6 +2,7 @@
 stage: deploy
 interface: cli
 preinstallCli: true
+startLocalStack: false
 product:
   - auth
 topic:

@@ -160,9 +160,8 @@ checked against the installed version offline, so it is not an override. It is
 listed in `metrics.cliRunnerUnverified` instead.
 
 The frontmatter has no `services:` key. The sandbox shim turns it into
-`supabase start -x <container names>`, which the managed stack rejects. With
-`startLocalStack` defaults to false the harness starts no stack at all — both are the
-agent's work.
+`supabase start -x <container names>`, which the managed stack rejects. The eval
+sets `startLocalStack: false` so the agent starts both stacks.
 
 ## The experiments and expected results
 

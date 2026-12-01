@@ -2,6 +2,7 @@
 stage: resolve
 interface: cli
 preinstallCli: true
+startLocalStack: false
 product:
   - database
 topic:

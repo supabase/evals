@@ -100,11 +100,11 @@ describe('skipUnlessDockerless', () => {
     ).toBe(true);
   });
 
-  it('runs an eval whose startLocalStack is unset (defaults to false)', () => {
+  it('runs a Dockerless eval when the agent installs the CLI', () => {
     expect(
       skipUnlessDockerless({
         id: 'e',
-        metadata: { ...baseMetadata, needsDocker: false },
+        metadata: { ...baseMetadata, needsDocker: false, preinstallCli: false },
       })
     ).toBe(false);
   });

@@ -2,6 +2,7 @@
 stage: build
 interface: cli
 preinstallCli: true
+startLocalStack: false
 cliVersion: 2.109.1
 product:
   - edge-functions

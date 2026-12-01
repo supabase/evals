@@ -121,7 +121,9 @@ There are two runtime paths:
 
 In either path, `local/` supplies starter files for the sandbox workspace. An eval with starter files requires a sandboxed agent.
 
-`preinstallCli` and `startLocalStack` default to false. Starting the stack requires `preinstallCli: true` and `local/supabase/config.toml`.
+CLI evals must set `preinstallCli`. Use `preinstallCli: false` when the agent should install the CLI.
+With `preinstallCli: true`, set `startLocalStack: true` to start the stack before the agent runs or `startLocalStack: false` to leave it stopped.
+Starting the stack requires `local/supabase/config.toml`.
 
 ### Local-stack evals
 
