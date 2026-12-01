@@ -105,12 +105,12 @@ Never give a line from memory or from a diff offset.
 
 Unless `--no-flakiness` is set, check whether the PR exposes something `flakiness.md` does not record.
 
-1. Grep the file for the failure mode first. Do not propose a duplicate. If an entry exists but this PR adds a second case, propose an addition to that entry.
-2. For each new candidate, draft an entry in the file's own shape: a bold name, what went wrong, the PR number as the citation, and `**Fix.**`.
+1. Grep the file for the failure mode and for its fix. If an entry covers either, propose adding the PR number to that entry and nothing more.
+2. Only for a failure mode no entry names, draft a new entry in the file's shape: a bold name, one sentence on what goes wrong, the PR number, and `**Fix.**` in one sentence. Never restate a fix another entry already gives under a different name.
 3. Put it under the matching section: false green, false red, nondeterminism, crashes, environment, metadata, reading a result, or process.
 4. An entry needs a run or a review behind it. A candidate from reading alone is marked `unconfirmed` and gets a run to confirm before it is added.
 
-Return candidates as text. The file says an eval is not finished until what went wrong on it is recorded, so list the candidates even when the PR already touched `flakiness.md`.
+Return candidates as text. List them even when the PR already touched `flakiness.md`.
 
 ## 6. Output
 

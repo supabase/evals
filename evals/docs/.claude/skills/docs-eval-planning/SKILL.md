@@ -175,11 +175,14 @@ transcript-anchored check cannot be exercised by a solution, because no agent ra
 
 ## Phase 6: feed the catalog
 
-The plan's last step is to append whatever broke to [references/flakiness.md](references/flakiness.md)
+The plan's last step is to record whatever broke in [references/flakiness.md](references/flakiness.md)
 once the baseline lands, with the PR number.
 
-This is a plan step rather than advice, because the file is only worth having if it grows. Ask
-reviewers to write findings into it directly rather than leaving them in a review thread, where the
+Grep the file for the failure mode and its fix first. Most findings belong in an existing entry as one
+more citation. Write a new entry only when no entry names the failure mode or its fix, in the file's
+shape: a bold name, one sentence on what goes wrong, the citations, and `**Fix.**` in one sentence.
+
+Ask reviewers to record findings the same way rather than leaving them in a review thread, where the
 next author does not look.
 
 ## Content shape against end-to-end proof
