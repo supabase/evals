@@ -125,6 +125,8 @@ CLI evals must set `preinstallCli`. Use `preinstallCli: false` when the agent sh
 With `preinstallCli: true`, set `startLocalStack: true` to start the stack before the agent runs or `startLocalStack: false` to leave it stopped.
 Starting the stack requires `local/supabase/config.toml`.
 
+Starter files and any prestarted stack are harness setup. Score the changes the agent makes to that starting state.
+
 ### Local-stack evals
 
 The Supabase CLI is the agent's tool; the **local stack** (the Docker services `supabase start` runs on a developer machine) is the environment it acts on — distinct from the remote/hosted platform that platform-lite mocks. Experiments declare the environment like MCP servers and skills: add `localStack: localStackRuntime()` (from [`@supabase-evals/sandbox`](packages/sandbox/src/local-stack-runtime.ts)); experiments without it skip these evals. Skills compose with the CLI tools as usual, and tool surfaces merge, so an experiment can in principle expose MCP and CLI together.
@@ -142,8 +144,6 @@ An experiment can instead pass `localStackRuntime({ cliVersion: 'stable' })`, `'
 An experiment can pass `localStackRuntime({ docker: 'no-daemon' })` or `'absent'` to stage a sandbox where the Docker daemon is unreachable or the `docker` binary is missing entirely, instead of the default `'available'`. `needsDocker` defaults to `true`; set it `false` in an eval's frontmatter when the scenario can run, and is meaningful, without a Docker daemon (e.g. starting the stack is the agent's own job) — that's what lets a Docker-less experiment pick the eval up.
 
 An experiment can pass `localStackRuntime({ env: { SUPABASE_EXPERIMENTAL_STACK: '1' } })` to turn on feature-flagged CLI behaviour for every eval it runs. The eval itself stays flag-agnostic, so once the feature graduates you drop the entry and the eval's history carries on. Names the harness manages itself (`PATH`, `HOME`, `DOCKER_HOST`, hosted-link credentials and so on) are rejected.
-
-Scorers check what the agent produced. When `startLocalStack: true`, score changes to the provisioned stack and workspace.
 
 Test the sandbox plumbing without an agent run (Docker required, not part of `pnpm test`):
 
