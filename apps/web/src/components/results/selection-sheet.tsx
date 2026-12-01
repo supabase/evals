@@ -202,7 +202,10 @@ export function SelectionSheet({
   const dimension = DIMENSIONS[selection.dimension]
   const runs = dimension.filter(selection.key, sourceResults)
   const pinned = new Set<GroupBy>([dimension.id, ...(dimension.implies ?? [])])
-  const columns = DIMENSION_ORDER.filter((facet) => !pinned.has(facet.id))
+  // Journey is held back for now; it repeats what the eval id already says.
+  const columns = DIMENSION_ORDER.filter(
+    (facet) => !pinned.has(facet.id) && facet.id !== "stage"
+  )
   const orderedRuns = orderRuns(runs, columns, sourceResults)
   const groups = groupRuns(orderedRuns)
   const { passed, total } = scoreResults(runs)
@@ -246,7 +249,7 @@ export function SelectionSheet({
           <table
             className={cn(
               "w-full border-collapse text-[13px]",
-              columns.length > 2 && "min-w-[880px]"
+              columns.length > 1 && "min-w-[860px]"
             )}
           >
             <thead className="sticky top-0 z-10 bg-secondary/95 text-muted-foreground backdrop-blur">
@@ -268,18 +271,18 @@ export function SelectionSheet({
                 <th
                   className={cn(
                     tableHeadCellClassName,
-                    "w-20 px-3 py-2 text-right"
+                    "px-3 py-2 text-right whitespace-nowrap"
                   )}
                 >
-                  Time
+                  Avg time / run
                 </th>
                 <th
                   className={cn(
                     tableHeadCellClassName,
-                    "w-24 px-3 py-2 text-right"
+                    "px-3 py-2 text-right whitespace-nowrap"
                   )}
                 >
-                  Tokens
+                  Avg tokens / run
                 </th>
                 <th
                   className={cn(

@@ -40,9 +40,11 @@ export function ScoreDonut({
         <span
           role="img"
           aria-label={`${passRate}% pass rate, ${runLabel}, ${taskLabel}`}
-          tabIndex={0}
+          // Deliberately not focusable: the sheet puts focus on its first
+          // focusable child as it opens, which popped this tooltip every time.
+          // The label above carries the same figures.
           className={cn(
-            "relative inline-grid shrink-0 cursor-default place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "relative inline-grid shrink-0 cursor-default place-items-center rounded-full",
             passRateClassName(passRate)
           )}
           style={{ width: SIZE, height: SIZE }}

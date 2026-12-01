@@ -60,13 +60,14 @@ type Metric = {
 const METRICS: Metric[] = [
   {
     id: "duration",
-    label: "Time",
-    tooltip: "Median agent time per run",
+    label: "Avg time / run",
+    tooltip: "Median agent time per run, across every eval this model ran",
   },
   {
     id: "tokens",
-    label: "Tokens",
-    tooltip: "Median input and output tokens per run",
+    label: "Avg tokens / run",
+    tooltip:
+      "Median input and output tokens per run, across every eval this model ran",
   },
   {
     id: "score",
@@ -252,7 +253,12 @@ export function ResultsTable({
         */}
         <TabsContent
           value={suite}
-          className="mt-0 overflow-hidden rounded-lg border bg-card text-card-foreground shadow-xs sm:col-span-2"
+          className={cn(
+            "mt-0 overflow-hidden rounded-lg border bg-card text-card-foreground shadow-xs sm:col-span-2",
+            // The first tab sits flush with this corner, so the card squares
+            // off there and the two read as one shape.
+            "group-has-[[role=tab]:first-child[data-state=active]]/suite-tabs:rounded-tl-none"
+          )}
         >
           <div className="overflow-x-auto">
             {rows.length ? (
