@@ -12,7 +12,7 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
   **Fix.** Whitelist what the project was given and fail the rest, or probe behavior instead.
 - **A check reads one place and claims all of them.** It read `sites[0]`, one of five email templates, one
   marked column, the one refreshed column, tables without materialized views and argument defaults, or the
-  routes it knew instead of the app's own send path. #257, #528, #555, #558, #562, #563
+  routes it knew instead of the app's own `postMessage`. #257, #528, #555, #558, #562, #563
   **Fix.** Range over every place, column, and route the claim names, or name the check after what it reads.
 - **A presence check passes code with no effect.** Dead code, a hardcoded seeded name, and a `select 1;`
   migration beside a psql fix all passed. #212, #257, #523
@@ -22,9 +22,9 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 - **A passing suite is not proof it can fail.** An allowed-reads-only suite stayed green with an open policy. #454
   **Fix.** Add a `using (true)` policy, require the suite to fail, then drop it.
 - **A refusal probe passes on a refusal it did not measure.** A not-null violation, a content rule, or the
-  agent's own client refused the request instead of access control. #264, #556, #560
-  **Fix.** Send a row only access control can refuse, through a plain client, and treat any code but `42501` as
-  could-not-measure.
+  agent's own client refused the request instead of access control. #264, #556, #560, #563
+  **Fix.** Send a row only access control can refuse, through a plain client, beside an allowed user's working
+  call as the control, and treat any code but `42501` as could-not-measure.
 - **A public bucket serves files no policy admits.** Download probes and S3 refusal probes passed while the
   public url served the file. #292, #560
   **Fix.** Pair the download with a listing, and fetch the public url with no headers.
@@ -101,9 +101,10 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 
 ## Crashes and contamination
 
-- **A throw collapses the result.** An uncaught insert cut 35 checks to one, and `new URL` threw on a refused
-  url. #168, #475
-  **Fix.** Return errors as checks, and parse agent urls with `URL.canParse` first.
+- **A throw collapses the result.** An uncaught insert cut 35 checks to one, `new URL` threw on a refused url,
+  and one identity's stack overflow killed the shared probe process. #168, #475, #563
+  **Fix.** Return errors as checks, parse agent urls with `URL.canParse` first, and run each identity's probe in
+  its own process.
 - **The scorer's own writes change what a later check reads.** Probe rows failed the agent's suite, and a
   listing saw the prober's planted key. #168, #454, #560
   **Fix.** Snapshot first, run the agent's suite before any scorer write, and run reads before writes.
