@@ -259,7 +259,7 @@ describe('PROMPT.md', () => {
       'migrations',
       'observability',
     ]);
-    expect(scalar(frontmatter, 'startLocalStack')).toBeUndefined();
+    expect(scalar(frontmatter, 'startLocalStack')).toBe('false');
     expect(frontmatter).toMatch(/^preinstallCli: true$/m);
     expect(scalar(frontmatter, 'needsDocker')).toBe('false');
     expect(
