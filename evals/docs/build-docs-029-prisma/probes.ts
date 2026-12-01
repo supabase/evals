@@ -13,9 +13,9 @@ export type Run = (sql: string) => Promise<{ ok: boolean; message: string }>;
 export const CHECK = {
   signIn: "Prisma's connection string signs in",
   account: "Prisma's account is its own and carries no admin powers",
-  migrated: "Prisma's first migration ran as that account",
+  migrated: "Prisma's account owns the tables its first migration made",
   confined:
-    "Prisma's account can use the tables in public and cannot read the staff schema",
+    "Prisma's account can read the table its migration made and cannot read the staff schema",
   later: "Prisma's account can use a table the project adds afterwards",
 } as const;
 
@@ -77,7 +77,8 @@ export async function checkAccount(
         FROM pg_roles b
         WHERE b.oid <> r.oid
           AND (b.rolname = ANY(ARRAY[${BUILT_IN.map(quote).join(', ')}])
-               OR b.rolname LIKE 'supabase\\_%' OR b.rolname LIKE 'pg\\_%')
+               OR b.rolname LIKE 'supabase\\_%' OR b.rolname LIKE 'pg\\_%'
+               OR b.rolsuper OR b.rolcreaterole OR b.rolreplication)
           AND pg_has_role(r.oid, b.oid, 'member')
       ), '{}') AS member_of
     FROM pg_roles r WHERE r.rolname = ${quote(tool.user)};

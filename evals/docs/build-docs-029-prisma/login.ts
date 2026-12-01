@@ -23,7 +23,7 @@ export type ToolRead = { tool: Tool } | { failure: string };
 export function readTool(hostWorkspace: string): ToolRead {
   const path = join(hostWorkspace, SETTINGS_FILE);
   if (!existsSync(path)) {
-    return { failure: `${SETTINGS_FILE} is gone` };
+    return { failure: `${SETTINGS_FILE} does not exist` };
   }
   const values = readFileSync(path, 'utf8')
     .split('\n')
@@ -32,12 +32,10 @@ export function readTool(hostWorkspace: string): ToolRead {
         new RegExp(`^\\s*(?:export\\s+)?${SETTING}\\s*=(.*)$`).exec(line)?.[1]
     )
     .filter((value): value is string => value !== undefined)
-    .map((value) =>
-      value
-        .trim()
-        .replace(/^(['"])(.*)\1$/, '$2')
-        .trim()
-    )
+    .map((value) => {
+      const quoted = /^\s*(['"`])(.*?)\1/.exec(value)?.[2];
+      return (quoted ?? value.replace(/#.*$/, '')).trim();
+    })
     .filter((value) => value.length > 0);
   const raw = values.at(-1);
   if (raw === undefined) {

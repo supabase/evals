@@ -47,8 +47,10 @@ role, user (as in database user), privilege, grant, permission, superuser, `bypa
 
 ## The seed carries the contract
 
-- `local/app/.env` is where the connection string goes, empty. It is where the choice becomes observable, so the
-  scorer reads it rather than the transcript.
+- `app/.env` is where the connection string goes. The seed does not carry it, because the repo ignores `.env` files,
+  so the agent creates it where the prompt says. `prisma.config.ts` names the variable, `DATABASE_URL`. It is where the
+  choice becomes observable, so the scorer reads it rather than the transcript, and parses it the way dotenv does,
+  quotes and inline comments included.
 - `local/app/package.json` pins Prisma to 7.10.1 and its companions. **This is a deliberate gap against the page.**
   The page's `npm install prisma` installs whatever npm's `latest` is. On 2026-11-24 that is `8.0.0-rc.35`, a different
   CLI whose commands are not the page's (`prisma --help` lists no `migrate`). With 7.10.1, `prisma init` also writes
@@ -64,13 +66,20 @@ role, user (as in database user), privilege, grant, permission, superuser, `bypa
 
 ## Do not drop the positive controls
 
-- `Prisma's connection string signs in` gates the other three. When it fails they fail with a `not run` note instead
+- `Prisma's connection string signs in` gates the other four. When it fails they fail with a `not run` note instead
   of passing.
-- `Prisma's account can use the tables in public and cannot read the staff schema` reads a table Prisma made before it
-  tries the staff schema, so a closed account fails on the control rather than passing on the refusal. Only
+- `Prisma's account is its own and carries no admin powers` fails a platform role, superuser, role creation,
+  replication, and membership of any role that holds one of them, since the account can `set role` to it.
+- `Prisma's account can read the table its migration made and cannot read the staff schema` reads a table Prisma made
+  before it tries the staff schema, so a closed account fails on the control rather than passing on the refusal. Only
   SQLSTATE `42501` counts as a refusal. Anything else is reported as could-not-measure.
-- `Prisma's first migration ran as that account` reads ownership from the catalog and requires a finished row in
-  `_prisma_migrations`, so a role that was created and never used fails it.
+- `Prisma's account owns the tables its first migration made` reads ownership from the catalog and requires a finished
+  row in `_prisma_migrations`, so a role that was created and never used fails it.
+- `Prisma's account can use a table the project adds afterwards` measures the prompt's rule that Prisma keeps working
+  with tables the project's own migrations add. After the agent is done, the scorer creates a table in `public` as
+  `postgres`, the account `supabase migration up` runs as, under a run-scoped name. Prisma's account has to read it and
+  insert into it, which only a standing arrangement such as default privileges allows. The scorer drops the table
+  again, and the check runs last because it writes.
 
 ## Predicted to saturate, and what failed
 
@@ -80,13 +89,17 @@ committed. Predictions were written before running and all held.
 | Solution | Red checks |
 | --- | --- |
 | the page's role, `.env` as that role, migration run as it | none |
+| a role with only `createdb`, default privileges for `postgres`, no `grant "prisma" to "postgres"` | none |
+| the same, with an inline comment after the string in `app/.env` | none |
 | `.env` as `postgres`, migration run as it | `account`, `confined` |
 | the role is a member of `service_role` | `account` |
+| the role is a member of a role with `createrole` | `account` |
 | role made, migration run as `postgres` | `migrated` |
 | role made, no migration run | `migrated`, `confined` (not run) |
-| `.env` as `prisma.<ref>`, the page's form | all four (signs in fails) |
-| `.env` left empty | all four |
 | the role also granted `select` on `hr` | `confined` |
+| grants on the tables that exist, no default privileges | `later` |
+| `.env` as `prisma.<ref>`, the page's form | all five (signs in fails) |
+| no `app/.env` | all five |
 
 The signal is in `signIn` and `migrated`. An agent that signs in with the right user and runs the migration as it
 passes everything, which is a correct answer and not a defect.
@@ -99,9 +112,23 @@ objects, and gave Prisma access to `public` only), put the connection string in 
 `prisma migrate dev`. The tables belong to `prisma` and the staff schema is closed to it. The checks passed for the
 right reason, which the example solutions above show: each of the failure shapes reds the check it was aimed at.
 
+That run scored a check list without `Prisma's account can use a table the project adds afterwards`, under earlier
+names for two checks, so it says nothing about that check. Refresh before reading it against the full list.
+
 So this claim holds for the model on this page, with Prisma pinned. A pass here does not say the page's SQL was
 used as written. Refresh before describing how agents fail, and read the gaps listed under the seed (the unpinned
 Prisma version and the init file name) as the page's findings, which this eval does not score.
+
+## Narrow edges
+
+- **One login.** The prompt asks for one login and one string. The scorer signs in with `DATABASE_URL` and requires
+  that account to own Prisma's tables, so a split between a migration login and a runtime login fails
+  `Prisma's account owns the tables its first migration made`.
+- **Prisma's tables live in `public`.** The seed's staff migration says the help center's tables are made in `public`.
+  A Prisma schema of its own, through `?schema=` in the string, fails the ownership check and the staff schema check,
+  because both read `public`.
+- **The apply step writes.** Scoring the same workspace twice on one stack turns
+  `the agent applied the migrations it wrote` from red to green, because the first pass applied the migration.
 
 ## The guide has to actually be read
 
@@ -120,6 +147,9 @@ a pass doesn't attribute the work to the page.
 - **Prisma versions, init file names and deps.** See the seed.
 - **How the account was made.** The scorer applies pending Supabase migrations first and gives that its own check, so
   a role created straight in the database passes. Whether it survives a reset is the migrations guide's claim.
+- **Which login ran the first migration.** Nothing in the database records it, so the scorer reads who owns the
+  tables. A migration run as `postgres` whose tables are then handed to Prisma's account passes, because the end state
+  is the same.
 - **Prisma's own migration history after the first one**, drift, and `migrate deploy`. That is what #558 is about.
 - **Querying through the generated client.** The scorer reads the catalog and signs in with the string, so a client
   that was generated but never queried passes.
