@@ -136,7 +136,14 @@ export type EvalMetadata = {
    * which evals they can run.
    */
   needsDocker?: boolean;
+  /** Suite-owned fields, validated by `evals/<suite>/custom-metadata.ts` when present. */
+  customMetadata?: Record<string, unknown>;
 };
+
+/** Shape a suite's `custom-metadata.ts` must export as `customMetadataSchema`. */
+export type CustomMetadataSchema = z.ZodType<
+  Record<string, unknown> | undefined
+>;
 
 export type ParsedEvalMarkdown = {
   metadata: EvalMetadata;
@@ -159,6 +166,7 @@ export const evalMetadataSchema = z
     hostedProject: z.union([z.boolean(), z.stringbool()]).optional(),
     skills: z.array(z.string().min(1)).optional(),
     needsDocker: z.union([z.boolean(), z.stringbool()]).optional(),
+    customMetadata: z.record(z.string(), z.unknown()).optional(),
   })
   .refine(
     (data) => data.interface !== 'cli' || data.preinstallCli !== undefined,
@@ -257,6 +265,7 @@ export const evalFrontmatterSchema = z.preprocess((raw) => {
       ? toIdentifierList(data.skills)
       : undefined,
     needsDocker: data.needsDocker,
+    customMetadata: data.customMetadata,
   };
 }, evalMetadataSchema);
 
@@ -426,6 +435,7 @@ const evalResultShape = {
   suite: evalSuiteSchema.optional(),
   interface: evalInterfaceSchema,
   cliVersion: cliVersionSchema.optional(),
+  customMetadata: z.record(z.string(), z.unknown()).optional(),
   passed: z.boolean().optional(),
   checks: z.array(checkResultSchema).optional(),
   judgeCalls: z.array(judgeCallSchema).optional(),

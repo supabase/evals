@@ -11,8 +11,9 @@ counts as a failure.
 
 ## Rules
 
-- `references/flakiness.md` records what has gone wrong on an eval before. Add to it whenever a run or a review
-  finds something it does not list, with the PR number as the citation.
+- `references/flakiness.md` records what has gone wrong on an eval before. When a run or a review finds a defect,
+  grep the file first and add the PR number to the entry that covers it. Write a new entry only for a failure
+  mode or fix no entry names, in the file's shape.
 - The prompt is a product request in the user's words and never uses the guide's vocabulary.
 - Every rule in a prompt has a check, or the README names it as out of scope.
 - `motivation:` in `PROMPT.md` cites evidence for the eval and stays short.
