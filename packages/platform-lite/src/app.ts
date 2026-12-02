@@ -1,10 +1,14 @@
 import { Hono } from 'hono';
 import { createProjectStore, type ProjectStore } from './project-store.js';
+import { createOrganizationStore } from './organization-store.js';
 import { ProjectInstance } from './project/ProjectInstance.js';
 import { loadSeedDir } from './seed.js';
+import { createEvalsRoutes } from './evals-routes.js';
+import { createRequestLog, type RequestLogEntry } from './request-log.js';
 import { createAccountRoutes } from './management-api/account.js';
 import { createDatabaseRoutes } from './management-api/database.js';
 import { createFunctionsRoutes } from './management-api/functions.js';
+import { createMembersRoutes } from './management-api/members.js';
 import { createSecretsRoutes } from './management-api/secrets.js';
 import { createDebuggingRoutes } from './management-api/debugging.js';
 import { createDevelopmentRoutes } from './management-api/development.js';
@@ -23,10 +27,17 @@ export interface ServerHandle extends AsyncDisposable {
 
 export type { PgServerHandle };
 
+export type PgListenOptions = ListenOptions & {
+  /** The project a connection reaches when it names no tenant, as with a bare `postgres` user. */
+  defaultRef?: string;
+};
+
 export interface PlatformHandle extends AsyncDisposable {
   readonly app: Hono;
   getProject(ref: string): ProjectInstance | undefined;
   refs(): string[];
+  /** Every request the HTTP gateway has served, oldest first. */
+  requestLog(): RequestLogEntry[];
   /** Start the HTTP gateway (Management API / data-API routes). */
   listen(options?: ListenOptions): Promise<ServerHandle>;
   /**
@@ -35,7 +46,7 @@ export interface PlatformHandle extends AsyncDisposable {
    * tenant (`user = postgres.<ref>`). Returned handle must be closed by the
    * caller, like `listen()`.
    */
-  listenPg(options?: ListenOptions): Promise<PgServerHandle>;
+  listenPg(options?: PgListenOptions): Promise<PgServerHandle>;
   dispose(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -44,31 +55,43 @@ async function build(options: AppOptions): Promise<{
   app: Hono;
   store: ProjectStore;
   feedback: FeedbackProject;
+  requestLog: () => RequestLogEntry[];
 }> {
   const { accessToken, projects = [], seedDir } = options;
 
   const store = createProjectStore();
   // Kept out of the store so agents don't see it as one of their projects.
   const feedback = createFeedbackProject();
+  const org = createOrganizationStore(options.organization, () => [
+    ...store.keys(),
+  ]);
+  const orgSlug = org.organization.slug;
 
   const seeds = [...projects];
   if (seedDir) {
     const dirSeeds = await loadSeedDir(seedDir);
     seeds.push(...dirSeeds);
   }
+  for (const ref of org.seededProjects.keys()) {
+    if (!seeds.some((seed) => seed.ref === ref)) seeds.push({ ref });
+  }
+  org.assertSeedProjects(seeds.flatMap((seed) => seed.ref ?? []));
 
   for (const seed of seeds) {
     const ref = seed.ref ?? generateRef();
-    const name = seed.name ?? ref;
-    const instance = new ProjectInstance(ref, name, 'default-org');
+    const name = seed.name ?? org.seededProjects.get(ref) ?? ref;
+    const instance = new ProjectInstance(ref, name, orgSlug);
     await instance.init(seed.sql, seed.logs, seed.functions, seed.pgvector);
     store.set(ref, instance);
   }
 
   const app = new Hono();
+  const requestLog = createRequestLog();
+  app.use('*', requestLog.middleware);
 
   const routeBundles = [
-    createAccountRoutes(store),
+    createAccountRoutes(store, org),
+    createMembersRoutes(store, org),
     createDatabaseRoutes(store),
     createFunctionsRoutes(store),
     createSecretsRoutes(store),
@@ -96,14 +119,15 @@ async function build(options: AppOptions): Promise<{
   for (const routes of routeBundles) {
     app.route('/', routes.app);
   }
+  app.route('/', createEvalsRoutes(store, org));
 
-  return { app, store, feedback };
+  return { app, store, feedback, requestLog: requestLog.entries };
 }
 
 export async function createPlatform(
   options: AppOptions = {}
 ): Promise<PlatformHandle> {
-  const { app, store, feedback } = await build(options);
+  const { app, store, feedback, requestLog } = await build(options);
 
   // Track open pg-wire listeners so dispose() tears them down too. They must be
   // closed before the projects, since each holds a backend bridged to a
@@ -120,6 +144,7 @@ export async function createPlatform(
     app,
     getProject: (ref) => store.get(ref),
     refs: () => [...store.keys()],
+    requestLog,
     listen: async (options) => {
       const { port, hostname, close } = await listen(app, options);
       const urlHost = hostname === '0.0.0.0' ? 'localhost' : hostname;
@@ -137,7 +162,11 @@ export async function createPlatform(
       const handle = await startPgWireServer(
         (ref) => store.get(ref),
         () => [...store.keys()],
-        { host: options?.hostname, port: options?.port }
+        {
+          host: options?.hostname,
+          port: options?.port,
+          defaultRef: options?.defaultRef,
+        }
       );
       pgServers.add(handle);
       // De-register on explicit close so dispose() doesn't double-close it.

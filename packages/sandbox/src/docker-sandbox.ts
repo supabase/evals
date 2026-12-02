@@ -166,7 +166,8 @@ export class DockerSandbox {
   /**
    * Env vars injected into every `runShell` (non-root) command — both the
    * agent's bash tool and scorer `exec`. Used to link the CLI to a mocked
-   * hosted project (SUPABASE_ACCESS_TOKEN / SUPABASE_PROFILE / SUPABASE_PROJECT_ID).
+   * hosted project (SUPABASE_ACCESS_TOKEN / SUPABASE_API_URL / SUPABASE_PROFILE /
+   * SUPABASE_PROJECT_ID).
    */
   extraEnv: Record<string, string> = {};
 

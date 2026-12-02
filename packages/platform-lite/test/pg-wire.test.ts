@@ -53,6 +53,52 @@ describe('platform pg-wire surface', () => {
     }
   });
 
+  it('routes a connection with no tenant to the default project', async () => {
+    const platform = await createPlatform({
+      projects: [
+        {
+          ref: 'projectonexxxxxxxxxxx',
+          sql: 'create table t (id int); insert into t values (1),(2),(3);',
+        },
+        {
+          ref: 'projecttwoxxxxxxxxxxx',
+          sql: 'create table t (id int); insert into t values (9);',
+        },
+      ],
+    });
+    const withDefault = await platform.listenPg({
+      hostname: '127.0.0.1',
+      defaultRef: 'projecttwoxxxxxxxxxxx',
+    });
+    const withoutDefault = await platform.listenPg({ hostname: '127.0.0.1' });
+    try {
+      const bare = await wireRoundTrip(
+        withDefault.port,
+        '',
+        'select id from t;',
+        'postgres'
+      );
+      expect(bare.rowCount).toBe(1);
+
+      // A named tenant still wins over the default.
+      const named = await wireRoundTrip(
+        withDefault.port,
+        'projectonexxxxxxxxxxx',
+        'select id from t;'
+      );
+      expect(named.rowCount).toBe(3);
+
+      // With two projects and no default, a bare connection is ambiguous.
+      await expect(
+        wireRoundTrip(withoutDefault.port, '', 'select 1;', 'postgres')
+      ).rejects.toThrow('server returned ErrorResponse');
+    } finally {
+      await withDefault.close();
+      await withoutDefault.close();
+      await platform.dispose();
+    }
+  });
+
   it('serves concurrent connections to one project from a shared backend', async () => {
     const ref = 'concurrentprojxxxxxx';
     const platform = await createPlatform({
@@ -145,7 +191,8 @@ describe('platform pg-wire surface', () => {
 function wireRoundTrip(
   port: number,
   ref: string,
-  sql: string
+  sql: string,
+  user = `postgres.${ref}`
 ): Promise<{ sslResponse: string; rowCount: number }> {
   return new Promise((resolve, reject) => {
     const sock: Socket = connect({ host: '127.0.0.1', port });
@@ -170,7 +217,7 @@ function wireRoundTrip(
       if (!sslResponse) {
         sslResponse = String.fromCharCode(data[0]);
         offset = 1;
-        sock.write(startupMessage(`postgres.${ref}`));
+        sock.write(startupMessage(user));
       }
       while (offset + 5 <= data.length) {
         const tag = String.fromCharCode(data[offset]);

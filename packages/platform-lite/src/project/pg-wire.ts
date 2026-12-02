@@ -66,7 +66,7 @@ const PROTOCOL_VERSION_3 = 196608;
 export async function startPgWireServer(
   resolve: ResolveProject,
   listRefs: () => string[],
-  opts: { host?: string; port?: number } = {}
+  opts: { host?: string; port?: number; defaultRef?: string } = {}
 ): Promise<PgServerHandle> {
   const host = opts.host ?? '127.0.0.1';
   // One loopback protocol server per project, created on first use. Keyed by the
@@ -145,7 +145,14 @@ export async function startPgWireServer(
   };
 
   const proxy = createServer((client) =>
-    handleClient(client, resolve, listRefs, backendPortFor, session)
+    handleClient(
+      client,
+      resolve,
+      listRefs,
+      opts.defaultRef,
+      backendPortFor,
+      session
+    )
   );
   await listen(proxy, host, opts.port ?? 0);
   const port = (proxy.address() as AddressInfo).port;
@@ -187,6 +194,7 @@ function handleClient(
   client: Socket,
   resolve: ResolveProject,
   listRefs: () => string[],
+  defaultRef: string | undefined,
   backendPortFor: (project: ProjectInstance) => Promise<number>,
   session: WireSession
 ): void {
@@ -220,7 +228,7 @@ function handleClient(
 
       handedOff = true;
       client.removeListener('data', onData);
-      const ref = resolveRef(buf.subarray(0, length), listRefs());
+      const ref = resolveRef(buf.subarray(0, length), listRefs(), defaultRef);
       const project = ref ? resolve(ref) : undefined;
       if (!project) {
         client.end(fatalError(`platform-lite: unknown project "${ref ?? ''}"`));
@@ -284,10 +292,14 @@ async function proxyToBackend(
 /**
  * Derive the target project ref from a v3 StartupMessage. Follows the Supavisor
  * tenant convention (`user = postgres.<ref>`); also accepts the ref in
- * `database` or a bare `user`, and falls back to the sole project when there's
- * exactly one (so a plain `postgres:postgres@host/postgres` works single-tenant).
+ * `database` or a bare `user`. A plain `postgres:postgres@host/postgres` goes to
+ * `defaultRef`, or to the sole project when there's exactly one.
  */
-function resolveRef(startup: Buffer, refs: string[]): string | undefined {
+function resolveRef(
+  startup: Buffer,
+  refs: string[],
+  defaultRef: string | undefined
+): string | undefined {
   const params: Record<string, string> = {};
   let i = 8; // skip int32 length + int32 protocol version
   while (i < startup.length) {
@@ -309,6 +321,7 @@ function resolveRef(startup: Buffer, refs: string[]): string | undefined {
   if (user.includes('.')) return user.slice(user.indexOf('.') + 1);
   if (database && database !== 'postgres') return database;
   if (user && user !== 'postgres') return user;
+  if (defaultRef) return defaultRef;
   if (refs.length === 1) return refs[0];
   return undefined;
 }

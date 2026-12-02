@@ -28,7 +28,10 @@ import {
 } from '../lib/cli-args.js';
 import { validateCustomMetadata } from '../lib/custom-metadata.js';
 import { discoverExperimentFiles } from '../lib/experiment-files.js';
-import { bootPlatformBackend } from './platform-backend.js';
+import {
+  bootPlatformBackend,
+  type PlatformBackend,
+} from './platform-backend.js';
 import { viteBuild, vitestRun } from './project-runner.js';
 import { buildSystemPrompt } from './system-prompt.js';
 import {
@@ -45,6 +48,7 @@ import type {
   ExperimentConfig,
   EvalInterface,
   EvalManifest,
+  EvalMetadata,
   JudgeCall,
   EvalMode,
   EvalSuite,
@@ -112,31 +116,46 @@ async function loadExperiments() {
   return out;
 }
 
+// Interfaces the agent drives from a shell, so they always run in the sandbox.
+const SANDBOX_INTERFACES: readonly EvalInterface[] = ['cli', 'management-api'];
+
 /**
  * Resolve the run mode. The sandbox (local-stack) is needed when the agent
- * uses the Supabase CLI (`interface: cli`) — including bootstrap scenarios that
- * start from an empty workspace — or when the eval ships a `local/` workspace
- * of starting files. Everything else runs against the in-memory tools runtime.
+ * works from a shell (`SANDBOX_INTERFACES`) — including bootstrap scenarios
+ * that start from an empty workspace — or when the eval ships a `local/`
+ * workspace of starting files. Everything else runs against the in-memory
+ * tools runtime.
  *
  * `interface` is otherwise a benchmark dimension (KPI), not a runtime switch.
  */
-function resolveEvalMode(
+export function resolveEvalMode(
   interfaceKind: EvalInterface,
   hasLocal: boolean
 ): EvalMode {
-  if (interfaceKind === 'cli' || hasLocal) return 'local-stack';
+  if (SANDBOX_INTERFACES.includes(interfaceKind) || hasLocal) {
+    return 'local-stack';
+  }
   return 'tools';
 }
 
-/** Throws if a scenario ships a `local/` workspace but isn't declared `interface: cli`. */
-export function assertLocalMatchesInterface(
+/**
+ * Throws if a scenario ships a `local/` workspace but declares an interface
+ * that has no shell, or calls the Management API without a hosted project to
+ * serve it.
+ */
+export function assertEvalRuntime(
   promptPath: string,
-  interfaceKind: EvalInterface,
+  metadata: Pick<EvalMetadata, 'interface' | 'hostedProject'>,
   hasLocal: boolean
 ): void {
-  if (hasLocal && interfaceKind !== 'cli') {
+  if (hasLocal && !SANDBOX_INTERFACES.includes(metadata.interface)) {
     throw new Error(
-      `${promptPath}: ships a local/ workspace but declares interface: ${interfaceKind}, expected cli`
+      `${promptPath}: ships a local/ workspace but declares interface: ${metadata.interface}, expected ${SANDBOX_INTERFACES.join(' or ')}`
+    );
+  }
+  if (metadata.interface === 'management-api' && !metadata.hostedProject) {
+    throw new Error(
+      `${promptPath}: declares interface: management-api but not hostedProject: true, so $SUPABASE_API_URL has no API to reach`
     );
   }
 }
@@ -168,7 +187,7 @@ async function discoverEvals(): Promise<EvalManifest[]> {
         relPath
       );
       const hasLocal = existsSync(localDir) && statSync(localDir).isDirectory();
-      assertLocalMatchesInterface(relPath, metadata.interface, hasLocal);
+      assertEvalRuntime(relPath, metadata, hasLocal);
       const mode = resolveEvalMode(metadata.interface, hasLocal);
       out.push({
         id,
@@ -309,6 +328,10 @@ function resultPath(modelName: string, evalId: string, run: number) {
   return join(runDir(modelName, evalId, run), 'result.json');
 }
 
+function requestLogPath(modelName: string, evalId: string, run: number) {
+  return join(runDir(modelName, evalId, run), 'platform-lite-requests.json');
+}
+
 function sessionArchivePath(modelName: string, evalId: string, run: number) {
   return join(runDir(modelName, evalId, run), 'session-archive.tar.gz');
 }
@@ -328,6 +351,7 @@ function readSessionSeedArgs(ev: EvalManifest) {
   const projectSeedSql = join(ev.remoteDir, 'project.sql');
   const logsSeedJsonl = join(ev.remoteDir, 'logs.jsonl');
   const functionsSeedDir = join(ev.remoteDir, 'functions');
+  const organizationSeedJson = join(ev.remoteDir, 'organization.json');
 
   return {
     projectSeedSql: existsSync(projectSeedSql) ? projectSeedSql : undefined,
@@ -335,7 +359,34 @@ function readSessionSeedArgs(ev: EvalManifest) {
     functionsSeedDir: existsSync(functionsSeedDir)
       ? functionsSeedDir
       : undefined,
+    organizationSeedJson: existsSync(organizationSeedJson)
+      ? organizationSeedJson
+      : undefined,
     pgvector: ev.metadata.product.includes('vectors'),
+  };
+}
+
+/**
+ * Save the backend's request log on close, so a run that throws still leaves
+ * a record of every call the agent and scorer made.
+ */
+function withSavedRequestLog(
+  backend: PlatformBackend,
+  path: string
+): PlatformBackend {
+  return {
+    ...backend,
+    close: async () => {
+      try {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(
+          path,
+          `${JSON.stringify(backend.requestLog(), null, 2)}\n`
+        );
+      } finally {
+        await backend.close();
+      }
+    },
   };
 }
 
@@ -412,7 +463,7 @@ async function runOne(
     // One fresh local-stack session per scored run.
     if (!exp.localStack) {
       throw new Error(
-        `eval ${ev.id} has interface: cli but experiment "${expName}" does not configure a local stack runtime. ` +
+        `eval ${ev.id} has interface: ${ev.metadata.interface} but experiment "${expName}" does not configure a local stack runtime. ` +
           `Add \`localStack: localStackRuntime()\` (from "@supabase-evals/sandbox") to experiments/<team>/${expName}.experiment.ts.`
       );
     }
@@ -420,14 +471,17 @@ async function runOne(
     // that read remote state (e.g. migration history) have something to assert on.
     await using hostedBackend = ev.metadata.hostedProject
       ? disposable(
-          await bootPlatformBackend({
-            ...readSessionSeedArgs(ev),
-            ref: HOSTED_PROJECT_REF,
-            accessToken: HOSTED_ACCESS_TOKEN,
-            hostname: '0.0.0.0',
-            // So linked DB workflows (`db push`, `migration repair`) reach the project too.
-            pgWire: true,
-          })
+          withSavedRequestLog(
+            await bootPlatformBackend({
+              ...readSessionSeedArgs(ev),
+              ref: HOSTED_PROJECT_REF,
+              accessToken: HOSTED_ACCESS_TOKEN,
+              hostname: '0.0.0.0',
+              // So linked DB workflows (`db push`, `migration repair`) reach the project too.
+              pgWire: true,
+            }),
+            requestLogPath(expName, ev.id, runIndex)
+          )
         )
       : undefined;
     await using session = disposable(

@@ -90,7 +90,7 @@ Every eval contains:
 
 1. `PROMPT.md` - frontmatter metadata plus the task description the agent sees.
 2. `EVAL.ts` - a default-exported scorer.
-3. Optional `remote/` - the hosted project's starting state, seeded into platform-lite: `project.sql` (database), `logs.jsonl` (observability logs), `functions/` (already-deployed edge functions).
+3. Optional `remote/` - the hosted project's starting state, seeded into platform-lite: `project.sql` (database), `logs.jsonl` (observability logs), `functions/` (already-deployed edge functions), `organization.json` (the organization's plan, projects, members, and pending invitations).
 4. Optional `local/` - the agent's starting files, copied into the sandbox workspace the agent works in (absent means an empty workspace, or no sandbox at all for tools evals).
 
 The two directories mirror Supabase's two environments: `remote/` describes what the customer's hosted project already looks like, `local/` describes what the developer's working directory already looks like.
@@ -116,10 +116,10 @@ Allowed metadata values are defined in `packages/core/src/eval-metadata.ts`.
 
 There are two runtimes, chosen automatically per eval:
 
-- **Tools evals** run the agent against the experiment's MCP/tool surface (no `local/` directory, no `interface: cli`), then score the resulting project state or report.
-- **Local-stack evals** run the agent inside a Docker sandbox — a `bash` tool plus file tools with the real Supabase CLI installed — so it can run `supabase init/start/db/test` against a real local stack. An eval uses this runtime when it ships a `local/` workspace **or** declares `interface: cli` (the latter covers bootstrap scenarios that start from an empty workspace).
+- **Tools evals** run the agent against the experiment's MCP/tool surface (no `local/` directory, and neither `interface: cli` nor `interface: management-api`), then score the resulting project state or report.
+- **Local-stack evals** run the agent inside a Docker sandbox — a `bash` tool plus file tools with the real Supabase CLI installed — so it can run `supabase init/start/db/test` against a real local stack. An eval uses this runtime when it ships a `local/` workspace **or** declares `interface: cli` or `interface: management-api` (the latter two cover scenarios that start from an empty workspace).
 
-`interface` (`mcp` | `cli` | `rest`) is otherwise a benchmark dimension (a cross-team KPI label), not the runtime switch — the `local/` directory and `interface: cli` are what decide whether a sandbox boots.
+`interface` (`mcp` | `cli` | `rest` | `management-api`) is otherwise a benchmark dimension (a cross-team KPI label), not the runtime switch — the `local/` directory and the `cli` and `management-api` interfaces are what decide whether a sandbox boots. `management-api` marks an eval where the agent sends HTTP requests to the Management API from inside a sandbox, so it also needs `hostedProject: true`; the sandbox exports the API's base URL as `$SUPABASE_API_URL`.
 
 ### Local-stack evals
 

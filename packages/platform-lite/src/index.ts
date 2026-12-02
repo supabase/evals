@@ -10,6 +10,13 @@ export type {
   EdgeFunctionSeed,
 } from './types.js';
 export type { ListenOptions } from './listen.js';
+export type { RequestLogEntry } from './request-log.js';
+export type {
+  OrganizationSeed,
+  OrganizationPlan,
+  OrgState,
+  RoleName,
+} from './organization-store.js';
 export type { ProjectInstance } from './project/ProjectInstance.js';
 export { createManagementApiClient } from './management-api/client.js';
 export type { ManagementApiClient } from './management-api/client.js';

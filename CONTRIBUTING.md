@@ -15,7 +15,7 @@ Then add a folder under `evals/<suite>/` containing:
 
 1. `PROMPT.md` with frontmatter metadata and the task the agent sees.
 2. `EVAL.ts` with the scorer.
-3. Optional `remote/` data when the scenario needs to seed hosted project state, such as database, logs, or functions.
+3. Optional `remote/` data when the scenario needs to seed hosted project state, such as database, logs, functions, or the organization's members and invitations.
 4. Optional `local/` files when the scenario needs to seed a local filesystem, such as a local `supabase/` project.
 
 If your scenario contains anything not self-explanatory, consider adding a `README.md` to the folder with a brief explanation of how it's set up and what it's testing.

@@ -1,3 +1,5 @@
+import type { OrganizationSeed } from './organization-store.js';
+
 export type LogRow = {
   id?: string;
   ts: Date;
@@ -27,4 +29,9 @@ export type AppOptions = {
   seedDir?: string;
   projects?: ProjectSeed[];
   accessToken?: string;
+  /**
+   * The organization every project belongs to. Projects it lists that no
+   * project seed supplies are created empty.
+   */
+  organization?: OrganizationSeed;
 };

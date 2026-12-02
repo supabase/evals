@@ -64,6 +64,7 @@ describe('localStackRuntime env', () => {
     'DOCKER_HOST',
     'NPM_CONFIG_PREFIX',
     'SUPABASE_ACCESS_TOKEN',
+    'SUPABASE_API_URL',
     'PGSSLMODE',
     'NODE_EXTRA_CA_CERTS',
   ])('rejects the harness-managed name %s', (name) => {

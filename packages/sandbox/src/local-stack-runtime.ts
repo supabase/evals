@@ -47,7 +47,8 @@ const STACK_CONFIG_RETRY_MS = 2_000;
  * The Supabase local-stack environment: a sandboxed developer machine where
  * the agent's tool — the real Supabase CLI — can run the local Docker stack.
  * Declared per experiment (like MCP servers and skills); consumed by evals
- * with `interface: cli`. Each session is a fresh sandbox.
+ * that need a sandbox (`interface: cli` or `management-api`, or a `local/`
+ * workspace). Each session is a fresh sandbox.
  *
  * This deliberately does not touch the remote/hosted platform (mocked by
  * platform-lite). Hosted CLI workflows (`supabase link`, `functions deploy`,
@@ -145,6 +146,7 @@ const HARNESS_MANAGED_ENV_NAMES = new Set([
   'DOCKER_HOST',
   'NPM_CONFIG_PREFIX',
   'SUPABASE_ACCESS_TOKEN',
+  'SUPABASE_API_URL',
   'SUPABASE_PROFILE',
   'SUPABASE_PROJECT_ID',
   'SUPABASE_DB_PASSWORD',

@@ -97,7 +97,8 @@ async function loadSupportedRoutes() {
   for (const file of files) {
     const absolutePath = join(managementApiDir, file);
     const source = await readFile(absolutePath, 'utf8');
-    const routePattern = /\broutes\.(get|post)\(\s*(['"`])([^'"`]+)\2/g;
+    const routePattern =
+      /\broutes\.(get|post|patch|delete)\(\s*(['"`])([^'"`]+)\2/g;
     let match;
 
     while ((match = routePattern.exec(source))) {
