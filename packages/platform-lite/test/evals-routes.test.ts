@@ -1,30 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { createPlatform } from '../src/app.js';
-import type { OrganizationSeed } from '../src/organization-store.js';
-import { request } from './helpers.js';
+import {
+  MARCO,
+  organizationSeed,
+  PRODUCTION,
+  request,
+  STAGING,
+} from './helpers.js';
 
-const ORGANIZATION: OrganizationSeed = {
-  organization: { slug: 'acme-labs', name: 'Acme Labs', plan: 'team' },
-  projects: [
-    { ref: 'evalshostedprojectxy', name: 'production' },
-    { ref: 'acmestagingprojectxx', name: 'staging' },
-  ],
-  members: [
-    {
-      user_id: '0199a3c0-0000-7000-8000-000000000001',
-      username: 'dana',
-      email: 'dana@acme.test',
-      roles: [{ name: 'owner', scope: 'organization', projects: [] }],
-    },
-    {
-      user_id: '0199a3c0-0000-7000-8000-000000000004',
-      username: 'marco',
-      email: 'marco@acme.test',
-      roles: [{ name: 'developer', scope: 'organization', projects: [] }],
-    },
-  ],
-  invitations: [],
-};
+const ORGANIZATION = organizationSeed();
 
 function platform() {
   return createPlatform({
@@ -46,12 +30,13 @@ describe('GET /_evals/org-state', () => {
     await request(
       p.app,
       'PATCH',
-      '/v2/organizations/acme-labs/members/0199a3c0-0000-7000-8000-000000000004/roles',
+      `/v2/organizations/acme-labs/members/${MARCO}/roles`,
       {
         data: {
+          type: 'organization_member_role',
           attributes: {
             role: 'developer',
-            projects: [{ ref: 'evalshostedprojectxy' }],
+            projects: [{ ref: PRODUCTION }],
           },
         },
       }
@@ -63,10 +48,11 @@ describe('GET /_evals/org-state', () => {
       {
         data: [
           {
+            type: 'organization_invitation',
             attributes: {
               email: 'priya@contractor.test',
               role: 'developer',
-              projects: [{ ref: 'acmestagingprojectxx' }],
+              projects: [{ ref: STAGING }],
             },
           },
         ],
@@ -83,14 +69,14 @@ describe('GET /_evals/org-state', () => {
       {
         name: 'developer',
         scope: 'project',
-        projects: ['evalshostedprojectxy'],
+        projects: [PRODUCTION],
       },
     ]);
     expect(data.invitations).toEqual([
       {
         email: 'priya@contractor.test',
         role: 'developer',
-        projects: ['acmestagingprojectxx'],
+        projects: [STAGING],
       },
     ]);
   });

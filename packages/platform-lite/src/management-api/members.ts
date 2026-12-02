@@ -16,14 +16,14 @@ import {
 
 const DEFAULT_PAGE_SIZE = 20;
 
-// Upstream's v2 error codes and the message each carries. A 409 from a plain
-// Nest exception has no code of its own, so it falls back to `bad_request`.
+// Upstream's v2 error codes and the message each carries.
 const V2_ERRORS: Record<number, { code: string; message: string }> = {
   400: { code: 'bad_request', message: 'Bad Request' },
   402: { code: 'payment_required', message: 'Payment Required' },
   403: { code: 'forbidden', message: 'Forbidden' },
   404: { code: 'not_found', message: 'Not Found' },
-  409: { code: 'bad_request', message: 'Bad Request' },
+  409: { code: 'conflict', message: 'Conflict' },
+  500: { code: 'internal_server_error', message: 'Internal Server Error' },
 };
 
 const projectRefsSchema = z
@@ -33,7 +33,7 @@ const projectRefsSchema = z
 
 const assignRoleSchema = z.object({
   data: z.object({
-    type: z.literal('organization_member_role').optional(),
+    type: z.literal('organization_member_role'),
     attributes: z.object({
       role: roleNameSchema,
       projects: projectRefsSchema,
@@ -47,7 +47,7 @@ const createInvitationsSchema = z.object({
   data: z
     .array(
       z.object({
-        type: z.literal('organization_invitation').optional(),
+        type: z.literal('organization_invitation'),
         attributes: z.object({
           email: emailSchema,
           role: roleNameSchema,
@@ -64,7 +64,7 @@ const deleteInvitationsSchema = z.object({
   data: z
     .array(
       z.object({
-        type: z.literal('organization_invitation').optional(),
+        type: z.literal('organization_invitation'),
         attributes: z.object({ email: emailSchema }),
       })
     )
@@ -72,14 +72,16 @@ const deleteInvitationsSchema = z.object({
     .max(100, 'Must have at most 100 items'),
 });
 
+const pageSizeSchema = z.coerce
+  .number()
+  .int()
+  .min(1, 'page[size] must be greater or equal 1')
+  .max(100, 'page[size] must be less or equal 100')
+  .optional();
+
 const listMembersQuerySchema = z
   .object({
-    'page[size]': z.coerce
-      .number()
-      .int()
-      .min(1, 'page[size] must be greater or equal 1')
-      .max(100, 'page[size] must be less or equal 100')
-      .optional(),
+    'page[size]': pageSizeSchema,
     'page[after]': z.guid().optional(),
     'page[before]': z.guid().optional(),
     'filter[username]': z.string().optional(),
@@ -92,12 +94,42 @@ const listMembersQuerySchema = z
     'page[before] and page[after] cannot be specified at the same time'
   );
 
+const invitationIdSchema = z
+  .string()
+  .regex(/^\d{1,15}$/, 'cursor must be an invitation id');
+
+const listInvitationsQuerySchema = z
+  .object({
+    'page[size]': pageSizeSchema,
+    'page[after]': invitationIdSchema.optional(),
+    'page[before]': invitationIdSchema.optional(),
+    'filter[email]': z
+      .email('filter[email] must be a valid email')
+      .toLowerCase()
+      .trim()
+      .optional(),
+  })
+  .refine(
+    (query) => !(query['page[after]'] && query['page[before]']),
+    'page[before] and page[after] cannot be specified at the same time'
+  );
+
+// Upstream's INVITATION_TOKEN_TTL_MS.
+const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
+
+// Upstream checks the plan and permissions in guards, which run before
+// request validation.
 export function createMembersRoutes(
   store: ProjectStore,
   org: OrganizationStore
 ): ManagementApiRoutes {
   const routes = createManagementApiRoutes();
   const { slug: orgSlug, plan } = org.organization;
+
+  routes.app.use('/v2/organizations/:slug/*', async (c, next) => {
+    if (c.req.param('slug') !== orgSlug) return orgNotFound(c);
+    await next();
+  });
 
   const projectsOf = (refs: string[]) =>
     refs.map((ref) => ({ ref, name: store.get(ref)?.name ?? ref }));
@@ -119,8 +151,6 @@ export function createMembersRoutes(
   });
 
   routes.get('/v2/organizations/:slug/members', (c) => {
-    const slug = c.req.param('slug');
-    if (slug !== orgSlug) return orgNotFound(c);
     const query = listMembersQuerySchema.safeParse(c.req.query());
     if (!query.success) return validationFailed(c, query.error);
 
@@ -155,23 +185,18 @@ export function createMembersRoutes(
       },
     }));
 
-    const filters = [
-      ...(username !== undefined ? [`filter[username]=${username}`] : []),
-      ...(email !== undefined ? [`filter[primary_email]=${email}`] : []),
-    ];
     return c.json({
       links: paginationLinks(
-        `/v2/organizations/${slug}/members`,
+        `/v2/organizations/${orgSlug}/members`,
         { size, after, before },
         data,
-        filters
+        { 'filter[username]': username, 'filter[primary_email]': email }
       ),
       data,
     });
   });
 
   routes.get('/v2/organizations/:slug/roles', (c) => {
-    if (c.req.param('slug') !== orgSlug) return orgNotFound(c);
     return c.json({
       data: planRoles(plan).map((name) => ({
         type: 'organization_role',
@@ -181,15 +206,14 @@ export function createMembersRoutes(
   });
 
   routes.patch('/v2/organizations/:slug/members/:user_id/roles', async (c) => {
-    if (c.req.param('slug') !== orgSlug) return orgNotFound(c);
-    const userId = z.guid().safeParse(c.req.param('user_id'));
-    if (!userId.success) return validationFailed(c, userId.error);
-    const body = assignRoleSchema.safeParse(await readJson(c));
-    if (!body.success) return validationFailed(c, body.error);
     if (!planAllowsMemberApi(plan)) return planGate(c);
     if (!org.actorIsOwner()) {
       return missingPermissions(c, 'organization_admin_write');
     }
+    const userId = z.guid().safeParse(c.req.param('user_id'));
+    if (!userId.success) return validationFailed(c, userId.error);
+    const body = assignRoleSchema.safeParse(await readJson(c));
+    if (!body.success) return validationFailed(c, body.error);
 
     const { role, projects } = body.data.data.attributes;
     return orgAction(c, () => {
@@ -211,14 +235,56 @@ export function createMembersRoutes(
     });
   });
 
+  routes.get('/v2/organizations/:slug/members/invitations', (c) => {
+    if (!planAllowsMemberApi(plan)) return planGate(c);
+    const query = listInvitationsQuerySchema.safeParse(c.req.query());
+    if (!query.success) return validationFailed(c, query.error);
+
+    const size = query.data['page[size]'] ?? DEFAULT_PAGE_SIZE;
+    const after = query.data['page[after]'];
+    const before = query.data['page[before]'];
+    const email = query.data['filter[email]'];
+
+    const matching = org
+      .invitations()
+      .filter((invite) => email === undefined || invite.email === email);
+    const page = before
+      ? matching.filter((i) => i.id < Number(before)).slice(-size)
+      : matching.filter((i) => !after || i.id > Number(after)).slice(0, size);
+
+    const data = page.map((invite) => ({
+      type: 'organization_invitation',
+      id: String(invite.id),
+      attributes: {
+        email: invite.email,
+        role: invite.role,
+        projects: projectsOf(invite.projects),
+        require_sso: false,
+        invited_at: invite.invited_at,
+        expires_at: new Date(
+          Date.parse(invite.invited_at) + INVITATION_TTL_MS
+        ).toISOString(),
+      },
+    }));
+
+    return c.json({
+      links: paginationLinks(
+        `/v2/organizations/${orgSlug}/members/invitations`,
+        { size, after, before },
+        data,
+        { 'filter[email]': email }
+      ),
+      data,
+    });
+  });
+
   routes.post('/v2/organizations/:slug/members/invitations', async (c) => {
-    if (c.req.param('slug') !== orgSlug) return orgNotFound(c);
-    const body = createInvitationsSchema.safeParse(await readJson(c));
-    if (!body.success) return validationFailed(c, body.error);
     if (!planAllowsMemberApi(plan)) return planGate(c);
     if (!org.actorCanManageMembers()) {
       return missingPermissions(c, 'organization_members_write');
     }
+    const body = createInvitationsSchema.safeParse(await readJson(c));
+    if (!body.success) return validationFailed(c, body.error);
 
     return orgAction(c, () => {
       const emails = org.createInvitations(
@@ -232,13 +298,12 @@ export function createMembersRoutes(
   });
 
   routes.delete('/v2/organizations/:slug/members/invitations', async (c) => {
-    if (c.req.param('slug') !== orgSlug) return orgNotFound(c);
-    const body = deleteInvitationsSchema.safeParse(await readJson(c));
-    if (!body.success) return validationFailed(c, body.error);
     if (!planAllowsMemberApi(plan)) return planGate(c);
     if (!org.actorCanManageMembers()) {
       return missingPermissions(c, 'organization_members_write');
     }
+    const body = deleteInvitationsSchema.safeParse(await readJson(c));
+    if (!body.success) return validationFailed(c, body.error);
 
     return orgAction(c, () => {
       const emails = org.deleteInvitations(
@@ -251,7 +316,6 @@ export function createMembersRoutes(
   // Registered after the invitations route, which shares its shape. Not
   // plan-gated upstream.
   routes.delete('/v2/organizations/:slug/members/:user_id', (c) => {
-    if (c.req.param('slug') !== orgSlug) return orgNotFound(c);
     if (!org.actorIsOwner()) {
       return missingPermissions(c, 'organization_admin_write');
     }
@@ -355,12 +419,15 @@ function paginationLinks(
   url: string,
   query: { size: number; after?: string; before?: string },
   results: { id: string }[],
-  filters: string[]
+  filters: Record<string, string | undefined>
 ) {
+  const filterParams = Object.entries(filters).flatMap(([key, value]) =>
+    value === undefined ? [] : [`${key}=${encodeFilterValue(value)}`]
+  );
   const pageParams = (cursor?: string, direction?: 'after' | 'before') => {
-    const parts = [`page[size]=${query.size}`, ...filters];
+    const parts = [`page[size]=${query.size}`];
     if (cursor && direction) parts.push(`page[${direction}]=${cursor}`);
-    return `${url}?${parts.join('&')}`;
+    return `${url}?${[...parts, ...filterParams].join('&')}`;
   };
 
   if (results.length === 0) {
@@ -390,4 +457,14 @@ function paginationLinks(
         ? null
         : pageParams(results.at(-1)!.id, 'after'),
   };
+}
+
+// Upstream's qs encoder, which leaves `(`, `)` and `,` legible for filter operators.
+function encodeFilterValue(value: string): string {
+  return encodeURIComponent(value)
+    .replace(
+      /[!'*]/g,
+      (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+    )
+    .replaceAll('%2C', ',');
 }

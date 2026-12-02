@@ -72,6 +72,7 @@ export type Member = {
 };
 
 export type Invitation = {
+  id: number;
   email: string;
   role: RoleName;
   projects: string[];
@@ -82,13 +83,13 @@ export type OrgState = {
   organization: Organization;
   projects: { ref: string; name: string }[];
   members: Member[];
-  invitations: Omit<Invitation, 'invited_at'>[];
+  invitations: Omit<Invitation, 'id' | 'invited_at'>[];
 };
 
 /** A refusal the routes turn into an HTTP error. */
 export class OrganizationError extends Error {
   constructor(
-    readonly status: 400 | 403 | 404 | 409,
+    readonly status: 400 | 403 | 404 | 409 | 500,
     message: string,
     readonly code?: string
   ) {
@@ -118,17 +119,16 @@ const DB_ROLE_NAMES: Record<RoleName, string> = {
 
 const ALL_ROLES = roleNameSchema.options;
 const FREE_AND_PRO_ROLES: RoleName[] = ['owner', 'administrator', 'developer'];
+const TEAM_PLANS: readonly OrganizationPlan[] = ['team', 'enterprise'];
 
 /** `security.member_roles`: the roles an organization's plan allows. */
 export function planRoles(plan: OrganizationPlan): RoleName[] {
-  return plan === 'team' || plan === 'enterprise'
-    ? [...ALL_ROLES]
-    : FREE_AND_PRO_ROLES;
+  return TEAM_PLANS.includes(plan) ? [...ALL_ROLES] : FREE_AND_PRO_ROLES;
 }
 
 /** `api.members.invitations` and `api.members.roles`. */
 export function planAllowsMemberApi(plan: OrganizationPlan): boolean {
-  return plan === 'team' || plan === 'enterprise';
+  return TEAM_PLANS.includes(plan);
 }
 
 const DEFAULT_ORGANIZATION: Organization = {
@@ -156,6 +156,7 @@ export function createOrganizationStore(
   );
   const members = new Map<string, StoredMember>();
   const invitations: Invitation[] = [];
+  let nextInvitationId = 1;
 
   for (const member of parsed?.members ?? []) {
     members.set(member.user_id, fromAssignments(member));
@@ -163,6 +164,7 @@ export function createOrganizationStore(
   const now = new Date().toISOString();
   for (const invite of parsed?.invitations ?? []) {
     invitations.push({
+      id: nextInvitationId++,
       email: invite.email.trim().toLowerCase(),
       role: invite.role,
       projects: invite.projects,
@@ -193,6 +195,15 @@ export function createOrganizationStore(
     return (
       member.orgRole === 'owner' ||
       member.projectRoles.some((role) => role.name === 'owner')
+    );
+  }
+
+  // Upstream's `at_least_one_owner` trigger counts only the org-wide Owner
+  // role; a project-scoped Owner gets a generated role name.
+  function isLastOrgOwner(member: StoredMember): boolean {
+    return (
+      member.orgRole === 'owner' &&
+      [...members.values()].filter((m) => m.orgRole === 'owner').length === 1
     );
   }
 
@@ -248,6 +259,26 @@ export function createOrganizationStore(
       return invitations.map((invite) => ({ ...invite }));
     },
 
+    /** Throws if a seeded role or invitation names a project outside `refs`. */
+    assertSeedProjects(refs: string[]): void {
+      const named = [
+        ...[...members.values()].flatMap((member) =>
+          member.projectRoles.flatMap((role) =>
+            role.projects.map((ref) => ({ email: member.email, ref }))
+          )
+        ),
+        ...invitations.flatMap((invite) =>
+          invite.projects.map((ref) => ({ email: invite.email, ref }))
+        ),
+      ];
+      const unknown = named.find(({ ref }) => !refs.includes(ref));
+      if (unknown) {
+        throw new Error(
+          `organization seed: ${unknown.email} names project ${unknown.ref}, which is not one of the platform's projects`
+        );
+      }
+    },
+
     /**
      * `PATCH /v2/organizations/{slug}/members/{user_id}/roles`. Returns the
      * role assignment that holds the change.
@@ -275,7 +306,11 @@ export function createOrganizationStore(
       }
 
       if (!projects) {
-        // Upstream's assign_role deletes every role the member holds first.
+        // Upstream's assign_role deletes every role the member holds first, so
+        // the owner trigger fires even when the role is unchanged.
+        if (isLastOrgOwner(member)) {
+          throw new OrganizationError(500, 'Failed to update member');
+        }
         member.orgRole = role;
         member.projectRoles = [];
         return { name: role, scope: 'organization', projects: [] };
@@ -286,6 +321,9 @@ export function createOrganizationStore(
         throw new OrganizationError(403, 'Forbidden resource');
       }
       assertProjectsInOrganization(projects);
+      if (isLastOrgOwner(member)) {
+        throw new OrganizationError(400, 'Failed to assign default role');
+      }
 
       const others = member.projectRoles
         .filter((existing) => existing.name !== role)
@@ -320,15 +358,14 @@ export function createOrganizationStore(
           'not_found'
         );
       }
+      if (isLastOrgOwner(member)) {
+        throw new OrganizationError(
+          400,
+          'Cannot remove the last owner of the organization',
+          'bad_request'
+        );
+      }
       if (holdsOwner(member)) {
-        const owners = [...members.values()].filter(holdsOwner).length;
-        if (owners <= 1) {
-          throw new OrganizationError(
-            400,
-            'Cannot remove the last owner of the organization',
-            'bad_request'
-          );
-        }
         if (!actorIsOwner()) {
           throw new OrganizationError(
             403,
@@ -412,6 +449,7 @@ export function createOrganizationStore(
       const invitedAt = new Date().toISOString();
       for (const item of byEmail.values()) {
         invitations.push({
+          id: nextInvitationId++,
           email: item.email,
           role: item.role,
           projects: item.projects ? [...item.projects] : [],

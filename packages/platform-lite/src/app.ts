@@ -75,6 +75,7 @@ async function build(options: AppOptions): Promise<{
   for (const ref of org.seededProjects.keys()) {
     if (!seeds.some((seed) => seed.ref === ref)) seeds.push({ ref });
   }
+  org.assertSeedProjects(seeds.flatMap((seed) => seed.ref ?? []));
 
   for (const seed of seeds) {
     const ref = seed.ref ?? generateRef();

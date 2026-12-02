@@ -12,8 +12,6 @@ export function createEvalsRoutes(
 ): Hono {
   const app = new Hono();
 
-  // Upstream has no way to list pending invitations, so a scorer reads the
-  // whole organization here.
   app.get('/_evals/org-state', (c) => {
     const state: OrgState = {
       organization: { ...org.organization },
