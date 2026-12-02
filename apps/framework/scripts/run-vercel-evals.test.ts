@@ -31,7 +31,9 @@ import {
   resolveChannelPins,
   runBounded,
   runPairOnce,
+  stopLiveSandboxes,
   tagValue,
+  trackSandbox,
   expandJobs,
   type EvalPair,
   sparkWarpMdm,
@@ -124,13 +126,26 @@ describe('agentEnvironment', () => {
 
     const env = agentEnvironment();
     const lines = env.split('\n');
-    for (const name of BROKERED_NAMES) {
-      expect(lines).toContain(`${name}=${BROKERED_KEY_PLACEHOLDER}`);
+    for (const { name, placeholder } of BROKERED_KEYS) {
+      expect(lines).toContain(
+        `${name}=${placeholder ?? BROKERED_KEY_PLACEHOLDER}`
+      );
       expect(env).not.toContain(`${name}-value`);
     }
     for (const name of FORWARDED_ENV_NAMES) {
       expect(lines).toContain(`${name}=${name}-value`);
     }
+  });
+
+  it('writes a token-shaped placeholder for the staging access token', () => {
+    process.env.SUPABASE_EVALS_STAGING_ACCESS_TOKEN = 'real-staging-token';
+
+    const env = agentEnvironment();
+
+    expect(env).toBe(
+      `SUPABASE_EVALS_STAGING_ACCESS_TOKEN=sbp_${'0'.repeat(40)}`
+    );
+    expect(env).not.toContain('real-staging-token');
   });
 
   it('omits the CLI channel pins when unset', () => {
@@ -225,6 +240,34 @@ describe('brokeredNetworkPolicy', () => {
         ],
       },
     });
+  });
+});
+
+describe('brokeredNetworkPolicy staging token', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('injects the staging token on api.supabase.green', () => {
+    vi.stubEnv('SUPABASE_EVALS_STAGING_ACCESS_TOKEN', 'sbp_real');
+
+    const policy = brokeredNetworkPolicy();
+
+    expect(policy).toMatchObject({ allow: expect.any(Object) });
+    expect(
+      (policy as { allow: Record<string, unknown> }).allow['api.supabase.green']
+    ).toEqual([
+      {
+        transform: [
+          {
+            headers: {
+              host: 'api.supabase.green',
+              authorization: 'Bearer sbp_real',
+            },
+          },
+        ],
+      },
+    ]);
   });
 });
 
@@ -681,6 +724,35 @@ describe('Vercel eval controller', () => {
         '[experiment-1 x eval-1 run 1]'
       )
     ).resolves.toBeUndefined();
+  });
+
+  it('stops and deletes every tracked sandbox on shutdown', async () => {
+    const make = (name: string) => ({
+      name,
+      stop: vi.fn(async () => ({ status: 'stopped' as const, memory: 1 })),
+      delete: vi.fn(async () => undefined),
+    });
+    const [a, b] = [make('sandbox-a'), make('sandbox-b')];
+    trackSandbox(a);
+    trackSandbox(b);
+
+    await stopLiveSandboxes();
+    expect(a.stop).toHaveBeenCalledTimes(1);
+    expect(b.delete).toHaveBeenCalledTimes(1);
+
+    await stopLiveSandboxes();
+    expect(a.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops waiting on a hung sandbox after the timeout', async () => {
+    const hung = {
+      name: 'sandbox-hung',
+      stop: () => new Promise<never>(() => undefined),
+      delete: async () => undefined,
+    };
+    trackSandbox(hung);
+
+    await expect(stopLiveSandboxes(10)).resolves.toBeUndefined();
   });
 
   it('retries sandbox creation only on 429s and 5xx API responses', () => {

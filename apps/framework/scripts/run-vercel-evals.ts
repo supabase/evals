@@ -38,6 +38,8 @@ export const BROKERED_KEYS: {
   name: string;
   domain: string;
   headers: (key: string) => Record<string, string>;
+  /** Stand-in written to the sandbox `.env`; defaults to `BROKERED_KEY_PLACEHOLDER`. */
+  placeholder?: string;
 }[] = [
   {
     name: 'ANTHROPIC_API_KEY',
@@ -59,16 +61,23 @@ export const BROKERED_KEYS: {
     domain: 'ai-gateway.vercel.sh',
     headers: (key) => ({ authorization: `Bearer ${key}` }),
   },
+  {
+    name: 'SUPABASE_EVALS_STAGING_ACCESS_TOKEN',
+    domain: 'api.supabase.green',
+    headers: (key) => ({ authorization: `Bearer ${key}` }),
+    // The Supabase CLI rejects tokens that don't match ^sbp_[a-f0-9]{40}$.
+    placeholder: `sbp_${'0'.repeat(40)}`,
+  },
 ];
 export const BROKERED_KEY_PLACEHOLDER = 'injected-by-sandbox-firewall';
-/**
- * Pins the CLI channel version resolved for this run across sandbox jobs.
- * Provider keys belong in `BROKERED_KEYS` so the sandbox never sees them.
- */
+/** Non-secret values forwarded into the sandbox; keys belong in `BROKERED_KEYS`. */
 export const FORWARDED_ENV_NAMES = [
   'SUPABASE_CLI_STABLE_VERSION',
   'SUPABASE_CLI_BETA_VERSION',
   'SUPABASE_CLI_NEXT_VERSION',
+  'SUPABASE_EVALS_STAGING_ORG_ID',
+  'SUPABASE_EVALS_STAGING_REGION',
+  'GITHUB_RUN_ID',
 ];
 const CLI_CHANNEL_ENV: Record<CliChannel, string> = {
   stable: 'SUPABASE_CLI_STABLE_VERSION',
@@ -404,6 +413,7 @@ export async function runPairOnce(
         run_index: String(run),
       },
     });
+    trackSandbox(sandbox);
     console.log(
       `${label} attempt ${options.attempt}: ${SANDBOX_DASHBOARD_URL}/${sandbox.name}`
     );
@@ -666,6 +676,7 @@ fi`,
         }
       }
       const sandboxUsage = await cleanupSandbox(sandbox, label);
+      liveSandboxes.delete(sandbox);
       if (pendingResult) finalizeResult(pendingResult, sandboxUsage);
     }
   }
@@ -958,6 +969,49 @@ export async function cleanupSandbox(
   return usage;
 }
 
+const SHUTDOWN_STOP_TIMEOUT_MS = 30_000;
+
+const liveSandboxes = new Set<CleanupSandbox>();
+
+/** Registers a sandbox so a shutdown signal can stop it. */
+export function trackSandbox(sandbox: CleanupSandbox): void {
+  liveSandboxes.add(sandbox);
+}
+
+/** Stops and deletes every tracked sandbox, giving up after the timeout. */
+export async function stopLiveSandboxes(
+  timeoutMs = SHUTDOWN_STOP_TIMEOUT_MS
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs);
+  });
+  try {
+    await Promise.race([
+      Promise.allSettled(
+        [...liveSandboxes].map(async (sandbox) => {
+          await cleanupSandbox(sandbox, '[shutdown]');
+          liveSandboxes.delete(sandbox);
+        })
+      ),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function installShutdownHandlers(): void {
+  for (const [signal, code] of [
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+  ] as const) {
+    process.once(signal, () => {
+      void stopLiveSandboxes().finally(() => process.exit(code));
+    });
+  }
+}
+
 /** Parses and validates the pair list supplied by GitHub Actions. */
 export function parsePairs(value: string): EvalPair[] {
   const json: unknown = JSON.parse(value);
@@ -1013,8 +1067,10 @@ export function brokeredNetworkPolicy(): NetworkPolicy {
 /** Builds the sandbox `.env` from key placeholders and CLI channel pins. An explicit pin wins over process.env. */
 export function agentEnvironment(pins: Record<string, string> = {}): string {
   const lines: string[] = [];
-  for (const { name } of BROKERED_KEYS) {
-    if (process.env[name]) lines.push(`${name}=${BROKERED_KEY_PLACEHOLDER}`);
+  for (const { name, placeholder } of BROKERED_KEYS) {
+    if (process.env[name]) {
+      lines.push(`${name}=${placeholder ?? BROKERED_KEY_PLACEHOLDER}`);
+    }
   }
   for (const name of FORWARDED_ENV_NAMES) {
     const value = pins[name] ?? process.env[name];
@@ -1121,6 +1177,7 @@ async function main(): Promise<void> {
   );
   for (const pair of options.pairs) console.log(`PLAN ${pairLabel(pair)}`);
   if (rawArgs.includes('--dry-run')) return;
+  installShutdownHandlers();
   await runPairs(options);
 }
 

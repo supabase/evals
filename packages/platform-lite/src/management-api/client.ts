@@ -5,12 +5,14 @@ export type ManagementApiClient = Client<paths>;
 
 export function createManagementApiClient(
   baseUrl: string,
-  accessToken: string
+  accessToken: string,
+  fetch?: typeof globalThis.fetch
 ): ManagementApiClient {
   return createClient<paths>({
     baseUrl,
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
+    ...(fetch ? { fetch } : {}),
   });
 }

@@ -17,7 +17,10 @@ export {
   setupSupabaseSandbox,
   teardownSupabaseProject,
 } from './supabase.js';
-export type { SetupSupabaseSandboxOptions } from './supabase.js';
+export type {
+  SandboxHostedLink,
+  SetupSupabaseSandboxOptions,
+} from './supabase.js';
 export {
   buildDockerDaemonShimScript,
   buildLocalStackScoringContext,

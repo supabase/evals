@@ -143,7 +143,8 @@ The CLI team owns `evals/cli/` and its results. CLI evals run on `codex-gpt-6-lu
 Which evals each arm picks up:
 
 - **pinned, stable, beta, next** run every `interface: cli` eval that isn't `hostedProject: true`. The `<model>-cli-{stable,next}` matrix arms pick up the same evals as `stable` and `next`.
-- **nodaemon, absent** additionally only run evals that also set `needsDocker: false` and `projectRunning: false` — the harness cannot pre-start a stack, or link a hosted project, without Docker.
+- **nodaemon, absent** additionally only run evals that also set `needsDocker: false` and `projectRunning: false` — the harness cannot pre-start a stack, or link a platform-lite project, without Docker.
+- **`hostedProject: staging`** creates a fresh project in the Supabase staging org, seeds `remote/project.sql`, links the sandbox CLI to it with a real `supabase link`, and deletes it afterwards; it needs `SUPABASE_EVALS_STAGING_ACCESS_TOKEN` and `SUPABASE_EVALS_STAGING_ORG_ID` (optionally `SUPABASE_EVALS_STAGING_REGION`, default `us-east-1`) and is skipped when either is unset. Leaked projects are reclaimed by `pnpm sweep:staging` (per run id, plus an hourly `staging-sweep` workflow for anything older than two hours); local runs use a per-host, per-user `evals-local-<hash>-` prefix (`--run-id local` targets it), and old projects without the `evals-` prefix are only reported as unmanaged, never deleted. `hostedProject: true` stays the platform-lite mock and is skipped on CLI arms.
 
 Common workflows:
 

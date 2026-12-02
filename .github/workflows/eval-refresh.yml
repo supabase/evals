@@ -165,6 +165,8 @@ jobs:
         id: discover
         env:
           GH_TOKEN: ${{ github.token }}
+          SUPABASE_EVALS_STAGING_ACCESS_TOKEN: ${{ secrets.SUPABASE_EVALS_STAGING_ACCESS_TOKEN }}
+          SUPABASE_EVALS_STAGING_ORG_ID: ${{ vars.SUPABASE_EVALS_STAGING_ORG_ID }}
         shell: bash
         run: |
           set -euo pipefail
@@ -280,6 +282,8 @@ jobs:
       SUPABASE_CLI_STABLE_VERSION: ${{ needs.prepare.outputs.cli_stable_version }}
       SUPABASE_CLI_BETA_VERSION: ${{ needs.prepare.outputs.cli_beta_version }}
       SUPABASE_CLI_NEXT_VERSION: ${{ needs.prepare.outputs.cli_next_version }}
+      SUPABASE_EVALS_STAGING_ACCESS_TOKEN: ${{ secrets.SUPABASE_EVALS_STAGING_ACCESS_TOKEN }}
+      SUPABASE_EVALS_STAGING_ORG_ID: ${{ vars.SUPABASE_EVALS_STAGING_ORG_ID }}
     steps:
       - name: Checkout
         uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
@@ -313,6 +317,10 @@ jobs:
             echo "SUPABASE_CLI_NEXT_VERSION=${SUPABASE_CLI_NEXT_VERSION}"
           } > .env
 
+      - name: Sweep stale staging projects
+        continue-on-error: true
+        run: pnpm sweep:staging --older-than-minutes 180
+
       - name: Run evals
         env:
           EVAL_PAIRS: ${{ needs.prepare.outputs.pairs }}
@@ -327,6 +335,11 @@ jobs:
             --runs "${{ needs.prepare.outputs.runs }}" \
             --timeout-sec "${{ needs.prepare.outputs.timeout_sec }}" \
             --concurrency "${{ needs.prepare.outputs.sandbox_concurrency }}"
+
+      - name: Sweep this run's staging projects
+        if: always()
+        continue-on-error: true
+        run: pnpm sweep:staging --run-id ${{ github.run_id }}
 
       - name: Upload raw results
         if: always()

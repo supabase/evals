@@ -102,6 +102,29 @@ export {
   docsCallSchema,
   docsPageSourceSchema,
 } from './eval-metadata.js';
+export {
+  DEFAULT_STAGING_REGION,
+  STAGING_API_URL,
+  STAGING_PROJECT_HOST,
+  STAGING_PROJECT_PREFIX,
+  bootStagingBackend,
+  deleteStagingProject,
+  isStagingConfigured,
+  listStaleStagingProjects,
+  liveStagingProjectRefs,
+  resetStagingRegistryForTests,
+  selectStagingProjects,
+  selectUnmanagedStagingProjects,
+  stagingRunPrefix,
+  sweepStagingProjects,
+} from './staging-backend.js';
+export type {
+  BootStagingBackendOptions,
+  StagingBackend,
+  StagingProjectSummary,
+  StagingSelection,
+  SweepStagingOptions,
+} from './staging-backend.js';
 export { parseEvalMarkdown } from './eval-markdown.js';
 export { buildSkillResult } from './skill-results.js';
 export {
@@ -388,29 +411,25 @@ export interface LocalStackScoringContext {
    * For scorers to report, never to gate pass/fail.
    */
   environmentMarker: () => Promise<LocalStackEnvironmentMarker | undefined>;
-  /**
-   * The mocked hosted project's ref, when the eval links to platform-lite
-   * (`hostedProject: true`). Undefined for purely-local evals.
-   */
+  /** The hosted project's ref (platform-lite mock or a real staging project); undefined for purely-local evals. */
   hostedRef?: string;
   /**
-   * Management API client for the mocked hosted platform (platform-lite) the
-   * agent's CLI is linked to. Use this — not the CLI under test — to read
-   * hosted state like Edge Function secrets and deployments.
+   * Management API client for the hosted project (platform-lite mock or a real
+   * staging project) the agent's CLI is linked to. Use this — not the CLI
+   * under test — to read hosted state like Edge Function secrets and
+   * deployments.
    */
   hostedMgmt?: ManagementApiClient;
   /**
-   * Run SQL directly against the hosted project's database, when the eval links
-   * to platform-lite. Runs host-side in-process against the same PGlite the
-   * wire endpoint serves — the hosted counterpart to `query` (local stack), and
-   * ground truth without a Management API round-trip. Prefer this for hosted DB
-   * assertions; it is not the CLI under test.
+   * Run SQL directly against the hosted project's database (platform-lite mock
+   * or a real staging project) — the hosted counterpart to `query` (local
+   * stack), and ground truth without going through the CLI under test.
    */
   hostedQuery?: (sql: string) => Promise<{ rows: Record<string, unknown>[] }>;
   /**
-   * Invoke a function the agent deployed to the mocked hosted platform, with
-   * its hosted secrets injected into the runtime env. Use to verify the
-   * deployed function reads its secrets at runtime.
+   * Invoke a function the agent deployed to the hosted project (platform-lite
+   * mock or a real staging project). Use to verify the deployed function reads
+   * its secrets at runtime.
    */
   invokeHostedFunction?: (
     input: EdgeFunctionsInvokeInput
@@ -538,10 +557,8 @@ export type LocalStackSessionArgs = {
    */
   projectRunning?: boolean;
   /**
-   * When set, link the sandbox CLI to a mocked hosted project (platform-lite)
-   * so hosted workflows (`supabase functions deploy`, `secrets set`) reach it.
-   * The runtime seeds a CLI profile + access token + project ref into the
-   * sandbox and exposes the hosted handle to the scorer.
+   * When set, link the sandbox CLI to the hosted project (platform-lite mock or
+   * a real staging project) and expose its handle to the scorer.
    */
   hosted?: HostedLink;
   /**
@@ -567,24 +584,30 @@ export type LocalStackSessionArgs = {
   skipCliInstall?: boolean;
 };
 
-/** A mocked hosted project (platform-lite) the sandbox CLI is linked to. */
-export type HostedLink = {
-  /** Port the platform-lite server is bound to (reached via host.docker.internal). */
-  port: number;
-  /** Postgres-wire port for DB CLI workflows (`db push`/`migration repair`), when
-   * the platform backend exposed one. Reached via host.docker.internal. */
-  pgPort?: number;
+/** A hosted project (platform-lite mock or a real staging project) the sandbox CLI is linked to. */
+export type HostedLink = HostedLinkBase &
+  (
+    | {
+        kind: 'platform-lite';
+        /** Port the platform-lite server is bound to (reached via host.docker.internal). */
+        port: number;
+        /** Postgres-wire port for DB CLI workflows (`db push`/`migration repair`), when
+         * the platform backend exposed one. Reached via host.docker.internal. */
+        pgPort?: number;
+      }
+    | { kind: 'staging'; dbPassword: string }
+  );
+
+type HostedLinkBase = {
   /** Project ref — must satisfy the CLI's `^[a-z]{20}$` format. */
   ref: string;
   /** Access token — must satisfy the CLI's `^sbp_[a-f0-9]{40}$` format. */
   accessToken: string;
-  /** Management API client (host-side, in-process) for scorer assertions. */
+  /** Management API client (host-side) for scorer assertions. */
   mgmt: ManagementApiClient;
-  /** Run SQL directly against the hosted project's database (host-side, in-process
-   * — same PGlite the wire endpoint serves). Ground truth for scorer assertions,
-   * without the Management API round-trip. */
+  /** Run SQL directly against the hosted project's database (host-side) for scorer assertions. */
   query: (sql: string) => Promise<{ rows: Record<string, unknown>[] }>;
-  /** Invoke a deployed function in-process, with hosted secrets injected. */
+  /** Invoke a deployed function from the host. */
   invokeFunction: (
     input: EdgeFunctionsInvokeInput
   ) => Promise<EdgeFunctionsInvokeResult>;

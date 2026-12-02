@@ -97,3 +97,32 @@ describe('customMetadata frontmatter', () => {
     expect(parsed.customMetadata).toEqual({ area: 'local-stacks' });
   });
 });
+
+describe('hostedProject frontmatter', () => {
+  const base = {
+    stage: 'build',
+    product: ['database'],
+    topic: ['sql'],
+    interface: 'cli',
+  };
+  const parse = (hostedProject: unknown) =>
+    evalFrontmatterSchema.parse({ ...base, hostedProject }).hostedProject;
+
+  it('accepts the staging literal', () => {
+    expect(parse('staging')).toBe('staging');
+  });
+
+  it('still accepts booleans and boolean strings', () => {
+    expect(parse(true)).toBe(true);
+    expect(parse(false)).toBe(false);
+    expect(parse('yes')).toBe(true);
+    expect(parse('false')).toBe(false);
+  });
+
+  it('rejects other strings', () => {
+    expect(
+      evalFrontmatterSchema.safeParse({ ...base, hostedProject: 'production' })
+        .success
+    ).toBe(false);
+  });
+});

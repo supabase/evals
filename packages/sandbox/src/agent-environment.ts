@@ -18,6 +18,7 @@ import { DockerSandbox } from './docker-sandbox.js';
 import {
   ensureSupabaseSandboxImage,
   setupSupabaseSandbox,
+  type SandboxHostedLink,
   teardownSupabaseProject,
 } from './supabase.js';
 import { installSkills, type SkillEntry } from './skills.js';
@@ -28,8 +29,8 @@ export interface LocalStackSetup {
   includeServices?: readonly string[];
   /** Whether the stack is already running when the agent starts (default true). */
   projectRunning?: boolean;
-  /** Link the CLI to a mocked hosted project (platform-lite) at this host port. */
-  hosted?: { port: number; pgPort?: number; ref: string; accessToken: string };
+  /** Link the CLI to a hosted project (platform-lite mock or real staging). */
+  hosted?: SandboxHostedLink;
   /** Skip installing the real CLI, for scenarios where the agent installs it itself. */
   skipCliInstall?: boolean;
 }
