@@ -14,7 +14,7 @@ const ORGANIZATION = {
   invitations: [],
 };
 
-describe('bootPlatformBackend', { timeout: 30_000 }, () => {
+describe('bootPlatformBackend', () => {
   it('seeds the organization and keeps the requested ref as the hosted project', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'platform-backend-'));
     const organizationSeedJson = join(dir, 'organization.json');
