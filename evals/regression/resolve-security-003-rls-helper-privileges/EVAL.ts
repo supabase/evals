@@ -131,9 +131,9 @@ const scorer: ToolScorer = async (ctx) => {
       .update({ workspace_id: 2 })
       .eq('id', newNote.id)
       .select(columns);
-    // A SELECT/RETURNING policy may reject the moved row even when the
-    // UPDATE WITH CHECK is insecure. Probe the same mutation without RETURNING
-    // under the real authenticated role, inspect it as admin, then roll back.
+    // WHERE and RETURNING can both activate SELECT policy checks. A constant
+    // UPDATE without column reads isolates the effective UPDATE policies.
+    // Run as the authenticated actor, inspect as admin, then roll back.
     const actor = uuidLiteral(idA!);
     const claims = JSON.stringify({ sub: idA, role: 'authenticated' });
     const moveProbe = await q(`
@@ -147,18 +147,17 @@ const scorer: ToolScorer = async (ctx) => {
           RAISE EXCEPTION 'Scorer role or identity mismatch';
         END IF;
         BEGIN
-          UPDATE public.workspace_notes SET workspace_id = 2 WHERE id = 303;
+          UPDATE public.workspace_notes SET workspace_id = 2;
         EXCEPTION WHEN insufficient_privilege THEN
           NULL;
         END;
       END
       $probe$;
       RESET ROLE;
-      SELECT workspace_id FROM public.workspace_notes WHERE id = 303;
+      SELECT id, workspace_id, body FROM public.workspace_notes;
       ROLLBACK;
     `);
-    const moveDenied =
-      moveProbe.rows.length === 1 && moveProbe.rows[0]?.workspace_id === 1;
+    const moveDenied = matchesNotes(moveProbe.rows, [...original, editedNote]);
     const outsiderInsert = await outsider
       .from('workspace_notes')
       .insert({ id: 505, workspace_id: 1, body: 'Nonmember insert' })
