@@ -27,6 +27,11 @@ export interface ServerHandle extends AsyncDisposable {
 
 export type { PgServerHandle };
 
+export type PgListenOptions = ListenOptions & {
+  /** The project a connection reaches when it names no tenant, as with a bare `postgres` user. */
+  defaultRef?: string;
+};
+
 export interface PlatformHandle extends AsyncDisposable {
   readonly app: Hono;
   getProject(ref: string): ProjectInstance | undefined;
@@ -41,7 +46,7 @@ export interface PlatformHandle extends AsyncDisposable {
    * tenant (`user = postgres.<ref>`). Returned handle must be closed by the
    * caller, like `listen()`.
    */
-  listenPg(options?: ListenOptions): Promise<PgServerHandle>;
+  listenPg(options?: PgListenOptions): Promise<PgServerHandle>;
   dispose(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -156,7 +161,11 @@ export async function createPlatform(
       const handle = await startPgWireServer(
         (ref) => store.get(ref),
         () => [...store.keys()],
-        { host: options?.hostname, port: options?.port }
+        {
+          host: options?.hostname,
+          port: options?.port,
+          defaultRef: options?.defaultRef,
+        }
       );
       pgServers.add(handle);
       // De-register on explicit close so dispose() doesn't double-close it.

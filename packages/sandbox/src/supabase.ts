@@ -361,8 +361,9 @@ async function linkSandboxToHostedPlatform(
   //    does NOT reach host-bound ports, and the bare name can resolve to an
   //    unreachable IPv6; `getent ahostsv4` pins the reachable IPv4 (the same host
   //    the HTTP management API uses).
-  // platform-lite's wire server ignores credentials and routes a single project
-  // by fallback; SUPABASE_DB_PASSWORD is set so `db push` never prompts.
+  // platform-lite's wire server ignores credentials and routes a connection that
+  // names no tenant to the hosted project; SUPABASE_DB_PASSWORD is set so
+  // `db push` never prompts.
   if (hosted.pgPort !== undefined) {
     const resolved = (
       await sandbox.runShell(

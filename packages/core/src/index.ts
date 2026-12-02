@@ -1540,9 +1540,11 @@ export async function bootPlatformBackend(opts: {
     // bound to the same host as the HTTP server so the sandbox reaches both the
     // same way (host.docker.internal). Closed alongside the HTTP server.
     pgServer = opts.pgWire
-      ? await platform.listenPg(
-          opts.hostname ? { hostname: opts.hostname } : undefined
-        )
+      ? await platform.listenPg({
+          ...(opts.hostname && { hostname: opts.hostname }),
+          // The sandbox's pooler URL names no tenant.
+          defaultRef: ref,
+        })
       : undefined;
     const pgPort = pgServer?.port;
 
