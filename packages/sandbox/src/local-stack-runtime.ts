@@ -2,6 +2,7 @@ import { posix } from 'node:path';
 import { jsonSchema, tool, type ToolSet } from 'ai';
 import { createClient } from '@supabase/supabase-js';
 import {
+  STAGING_API_URL,
   supabaseMcpServer,
   type AgentHarnessId,
   type AgentSandbox,
@@ -24,7 +25,9 @@ import {
   ensureEdgeRuntime,
   ensureSupabaseSandboxImage,
   installSupabaseCli,
+  linkSandboxToStagingProject,
   SUPABASE_CLI_VERSION,
+  type SandboxHostedLink,
   teardownSupabaseProject,
 } from './supabase.js';
 import { buildSkillsPrompt, installSkills } from './skills.js';
@@ -49,10 +52,9 @@ const STACK_CONFIG_RETRY_MS = 2_000;
  * Declared per experiment (like MCP servers and skills); consumed by evals
  * with `interface: cli`. Each session is a fresh sandbox.
  *
- * This deliberately does not touch the remote/hosted platform (mocked by
- * platform-lite). Hosted CLI workflows (`supabase link`, `functions deploy`,
- * `secrets set`) would pair this environment with platform-lite via a CLI
- * profile — out of scope for now.
+ * Hosted CLI workflows (`supabase link`, `functions deploy`, `secrets set`)
+ * pair this environment with a hosted project: the platform-lite mock
+ * (`hostedProject: true`) or a real staging project (`hostedProject: staging`).
  */
 export interface LocalStackRuntimeOptions {
   /**
@@ -64,9 +66,9 @@ export interface LocalStackRuntimeOptions {
   cliVersion?: CliChannel | (string & {});
   /**
    * Supabase MCP feature groups to expose to the agent when the eval links to
-   * a hosted project (`hostedProject: true`). The MCP server runs host-side and
-   * is pointed at the mocked hosted platform (platform-lite), so its tools act
-   * on the same project the agent's CLI is linked to. Restrict this list to
+   * a hosted project (`hostedProject`). The MCP server runs host-side and is
+   * pointed at the hosted platform (platform-lite mock or staging), so its
+   * tools act on the same project the agent's CLI is linked to. Restrict this list to
    * limit the tools available. Defaults to the groups platform-lite implements
    * (`storage`/`branching` are omitted — platform-lite has no such endpoints).
    * For evals with no hosted project, the agent still gets a docs-only server
@@ -85,8 +87,9 @@ export interface LocalStackRuntimeOptions {
    * Docker availability to stage in the sandbox (default `'available'`).
    * `'no-daemon'` leaves `docker --version` working but unreachable;
    * `'absent'` removes the binary entirely. Both require
-   * `projectRunning: false` and no hosted project link, since the harness
-   * cannot pre-start a stack or link a hosted project without Docker.
+   * `projectRunning: false` and no platform-lite link (`hostedProject: true`),
+   * since the harness cannot pre-start a stack or reach the mock without
+   * Docker. A real staging project (`hostedProject: staging`) is allowed.
    */
   docker?: DockerState;
   /**
@@ -199,14 +202,7 @@ export function localStackRuntime(
           localStack: {
             includeServices,
             projectRunning,
-            hosted: hosted
-              ? {
-                  port: hosted.port,
-                  pgPort: hosted.pgPort,
-                  ref: hosted.ref,
-                  accessToken: hosted.accessToken,
-                }
-              : undefined,
+            hosted: hosted ? toSandboxHostedLink(hosted) : undefined,
             skipCliInstall,
           },
         });
@@ -256,20 +252,20 @@ export function localStackRuntime(
         return session;
       }
 
-      // Docker-less staging: the harness cannot pre-start a stack or link a
-      // hosted project without Docker.
+      // Docker-less staging: the harness cannot pre-start a stack or reach a
+      // platform-lite mock without Docker; a real staging project needs neither.
       if (projectRunning !== false) {
         throw new Error(
           'docker-less sandbox evals must set `projectRunning: false`; the harness cannot pre-start a stack without Docker'
         );
       }
-      if (hosted) {
+      if (hosted?.kind === 'platform-lite') {
         throw new Error(
-          'docker-less sandbox evals cannot link a hosted project — set hostedProject: false'
+          'docker-less sandbox evals cannot link a platform-lite project (`hostedProject: true`) — it needs Docker networking'
         );
       }
 
-      const mcp = await resolveMcpServers(options, undefined);
+      const mcp = await resolveMcpServers(options, hosted);
       const image = await ensureSupabaseSandboxImage();
       const sandbox = await DockerSandbox.create({
         image,
@@ -334,6 +330,11 @@ export function localStackRuntime(
         if (localDir) {
           await sandbox.copyToContainer(localDir, sandbox.workdir);
         }
+        if (hosted?.kind === 'staging') {
+          await linkSandboxToStagingProject(sandbox, hosted, {
+            cliInstalled: !skipCliInstall,
+          });
+        }
         const installedSkills = await installSkills(sandbox, skills ?? []);
 
         // No bind mount means the socket must not exist at all — stronger
@@ -366,8 +367,7 @@ export function localStackRuntime(
         return {
           tools: buildLocalStackTools(sandbox, docker),
           sandbox: toAgentSandbox(sandbox),
-          // Same wiring as the `available` path; `hosted` is always
-          // undefined here (guarded above), so this falls back to `docs`.
+          // Same wiring as the `available` path; only a staging link can be set here.
           mcpServers: mcp.mcpServers,
           repoSources: mcp.repoSources,
           promptAddendum: [
@@ -376,7 +376,7 @@ export function localStackRuntime(
           ]
             .filter(Boolean)
             .join('\n\n'),
-          scoringContext: buildLocalStackScoringContext(sandbox),
+          scoringContext: buildLocalStackScoringContext(sandbox, hosted),
           exportWorkspace: (hostDir: string) =>
             sandbox.copyToHost(sandbox.workdir, hostDir),
           // Nothing to restore without Docker; the `available` path above
@@ -581,11 +581,28 @@ export function buildToolSurfaceAddendum(
   return addendum;
 }
 
+function toSandboxHostedLink(hosted: HostedLink): SandboxHostedLink {
+  return hosted.kind === 'staging'
+    ? {
+        kind: 'staging',
+        ref: hosted.ref,
+        accessToken: hosted.accessToken,
+        dbPassword: hosted.dbPassword,
+      }
+    : {
+        kind: 'platform-lite',
+        port: hosted.port,
+        pgPort: hosted.pgPort,
+        ref: hosted.ref,
+        accessToken: hosted.accessToken,
+      };
+}
+
 /**
  * Build the MCP server map for a session. An explicit `options.mcpServers`
  * wins. Otherwise, when the eval links to a hosted project, expose a Supabase
- * MCP server pointed at the mocked hosted platform (platform-lite) — host-side,
- * reaching it on the loopback port it's published on — filtered to the
+ * MCP server pointed at the hosted project's platform (the platform-lite mock
+ * on its loopback port, or the staging Management API) — host-side — filtered to the
  * requested feature groups so its tools act on the linked project. With no
  * hosted project there's no platform to talk to, so fall back to the
  * platform-independent docs server (`search_docs`).
@@ -598,9 +615,9 @@ export async function resolveMcpServers(
 
   const features = options.mcpFeatures ?? DEFAULT_MCP_FEATURES;
   // Anything beyond `docs` talks to a project, so it needs a platform to point
-  // at — the mocked hosted one (platform-lite), reached host-side on the
-  // loopback port it's published on. `docs` alone runs standalone, with no
-  // context (supabaseMcpServer omits --api-url and supplies a throwaway token).
+  // at — the hosted one (platform-lite mock or staging), reached host-side.
+  // `docs` alone runs standalone, with no context (supabaseMcpServer omits
+  // --api-url and supplies a throwaway token).
   const platformDependent = features.some((feature) => feature !== 'docs');
   const { config, mounts, repoSources } = await supabaseMcpServer({
     features,
@@ -608,7 +625,10 @@ export async function resolveMcpServers(
   }).createConfig(
     platformDependent && hosted
       ? {
-          apiUrl: `http://127.0.0.1:${hosted.port}`,
+          apiUrl:
+            hosted.kind === 'staging'
+              ? STAGING_API_URL
+              : `http://127.0.0.1:${hosted.port}`,
           accessToken: hosted.accessToken,
         }
       : undefined

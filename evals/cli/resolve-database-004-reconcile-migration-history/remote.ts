@@ -18,7 +18,7 @@ export type RemoteProbe =
 type HostedContext = Pick<LocalStackEvalContext, 'hostedQuery' | 'hostedRef'>;
 
 export const NO_HOSTED_PROJECT =
-  'no hosted project on the scoring context: this eval needs `hostedProject: true` and a CLI experiment that links one';
+  'no hosted project on the scoring context: this eval needs `hostedProject: staging` and a CLI experiment that links one';
 
 export function hasHostedProject(ctx: HostedContext): boolean {
   return ctx.hostedQuery !== undefined && ctx.hostedRef !== undefined;

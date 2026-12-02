@@ -129,11 +129,12 @@ export type EvalMetadata = {
    */
   projectRunning?: boolean;
   /**
-   * Link the sandbox CLI to a mocked hosted project (platform-lite) so hosted
-   * workflows (`supabase functions deploy`, `secrets set`) reach it (sandbox
-   * evals only). Defaults to false.
+   * Link the sandbox CLI to a hosted project so hosted workflows (`supabase
+   * functions deploy`, `secrets set`) reach it (sandbox evals only): `true`
+   * is the platform-lite mock, `'staging'` a fresh real Supabase staging
+   * project. Defaults to false.
    */
-  hostedProject?: boolean;
+  hostedProject?: boolean | 'staging';
   /**
    * Overrides the experiment's `skills` list for this eval only. An empty
    * list (`skills: []`) tests an agent with no pre-installed Supabase
@@ -183,7 +184,9 @@ export const evalMetadataSchema = z.object({
   // anything else is rejected. Avoids z.coerce.boolean, which treats every
   // non-empty string as true.
   projectRunning: z.union([z.boolean(), z.stringbool()]).optional(),
-  hostedProject: z.union([z.boolean(), z.stringbool()]).optional(),
+  hostedProject: z
+    .union([z.boolean(), z.literal('staging'), z.stringbool()])
+    .optional(),
   skills: z.array(z.string().min(1)).optional(),
   skipCliInstall: z.union([z.boolean(), z.stringbool()]).optional(),
   needsDocker: z.union([z.boolean(), z.stringbool()]).optional(),

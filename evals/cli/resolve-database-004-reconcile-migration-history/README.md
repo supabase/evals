@@ -104,8 +104,8 @@ None of the files carries a comment explaining the drift.
   `20240201000000` (`create_posts`, the teammate's, with no local file). Each
   row carries its real `statements`, so `migration fetch` writes real files
 
-`remote/project.sql` is only read when the eval sets `hostedProject: true`,
-which it does not yet (see the expected results).
+`remote/project.sql` is seeded into a fresh staging project because the eval
+sets `hostedProject: staging`; it is skipped when the staging env is unset.
 
 ## CLI facts that shape the scenario
 
@@ -214,15 +214,12 @@ runs under.
 
 ### What turns it green
 
-Set `hostedProject: true` once CLI experiments link a hosted project: a staging
-org with a project ref and an access token available in CI (CLI-2754). Until then,
-`skipUnlessCli` skips every `hostedProject: true` eval and the refresh would
-run nothing, which is why the key is left unset: every environment runs the
-eval and records a real red. The Docker-less arms also can't use `db pull`
-(its shadow database needs Docker), so a valid run there reconciles with
-`migration fetch` and `migration repair`; and the sandbox rejects a hosted
-project link when Docker is staged as `no-daemon` or `absent`, so those two
-arms can't run a hosted-linked eval until that changes.
+The eval sets `hostedProject: staging`, so with
+`SUPABASE_EVALS_STAGING_ACCESS_TOKEN` and `SUPABASE_EVALS_STAGING_ORG_ID` set
+the harness creates a fresh staging project, seeds it and links the sandbox CLI
+to it. With either unset, `skipUnlessCli` skips the eval. The Docker-less arms
+can't use `db pull` (its shadow database needs Docker), so a valid run there
+reconciles with `migration fetch` and `migration repair`.
 
 ## Known limitations
 

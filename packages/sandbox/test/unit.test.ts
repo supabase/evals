@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildLocalStackTools,
   buildToolSurfaceAddendum,
+  localStackRuntime,
+  resolveMcpServers,
   resolveSandboxPath,
   truncateOutput,
   wrapSelectAsJson,
@@ -14,6 +16,7 @@ import {
   buildServiceWrapperScript,
   buildSupabaseStartCommand,
   computeExcludedServices,
+  linkSandboxToStagingProject,
   startSupabaseProject,
 } from '../src/supabase.js';
 import {
@@ -33,6 +36,13 @@ import {
   installSkills,
 } from '../src/skills.js';
 import { ALL_SUPABASE_SERVICES } from '../src/types.js';
+
+vi.mock('../src/supabase.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/supabase.js')>()),
+  ensureSupabaseSandboxImage: vi.fn(async () => {
+    throw new Error('sentinel: reached image build');
+  }),
+}));
 
 describe('sandbox Dockerfile', () => {
   it('is a CLI-free base image carrying the common agent tooling', () => {
@@ -916,6 +926,175 @@ describe('assertAgentResolves', () => {
     const { sandbox } = fakeSandbox({ plain: '', login: '/usr/bin/docker' });
     await expect(assertAgentResolves(sandbox, 'docker', null)).rejects.toThrow(
       '`docker` resolves to "/usr/bin/docker" in the agent\'s login shell; expected nothing'
+    );
+  });
+});
+
+describe('linkSandboxToStagingProject', () => {
+  const hosted = {
+    kind: 'staging' as const,
+    ref: 'abcdefghijklmnopqrst',
+    accessToken: 'sbp_staging_token',
+    dbPassword: 'db-pass',
+  };
+
+  function fakeSandbox({
+    configToml,
+    linkOk = true,
+  }: {
+    configToml: boolean;
+    linkOk?: boolean;
+  }) {
+    const commands: string[] = [];
+    const written: Record<string, string>[] = [];
+    const sandbox = {
+      extraEnv: { KEEP: 'me' } as Record<string, string>,
+      fileExists: async (path: string) =>
+        configToml && path === 'supabase/config.toml',
+      runShell: async (command: string) => {
+        commands.push(command);
+        return linkOk
+          ? { ok: true, exitCode: 0, stdout: '', stderr: '' }
+          : { ok: false, exitCode: 1, stdout: '', stderr: 'link denied' };
+      },
+      writeFiles: async (files: Record<string, string>) => {
+        written.push(files);
+      },
+    };
+    return {
+      sandbox: sandbox as unknown as DockerSandbox,
+      commands,
+      written,
+      env: sandbox,
+    };
+  }
+
+  it('sets the staging profile and credentials without dropping existing env', async () => {
+    const { sandbox, env } = fakeSandbox({ configToml: true });
+    await linkSandboxToStagingProject(sandbox, hosted);
+    expect(env.extraEnv).toEqual({
+      KEEP: 'me',
+      SUPABASE_ACCESS_TOKEN: 'sbp_staging_token',
+      SUPABASE_PROFILE: 'supabase-staging',
+      SUPABASE_PROJECT_ID: 'abcdefghijklmnopqrst',
+      SUPABASE_DB_PASSWORD: 'db-pass',
+    });
+  });
+
+  it('runs a real `supabase link` when the CLI is installed and config.toml exists', async () => {
+    const { sandbox, commands, written } = fakeSandbox({ configToml: true });
+    await linkSandboxToStagingProject(sandbox, hosted, { cliInstalled: true });
+    expect(commands).toEqual([
+      'supabase link --project-ref abcdefghijklmnopqrst',
+    ]);
+    expect(written).toEqual([]);
+  });
+
+  it('defaults to running the link when cliInstalled is omitted', async () => {
+    const { sandbox, commands } = fakeSandbox({ configToml: true });
+    await linkSandboxToStagingProject(sandbox, hosted);
+    expect(commands).toHaveLength(1);
+  });
+
+  it('pins the ref in .temp/project-ref when the CLI is not installed', async () => {
+    const { sandbox, commands, written } = fakeSandbox({ configToml: true });
+    await linkSandboxToStagingProject(sandbox, hosted, { cliInstalled: false });
+    expect(commands).toEqual([]);
+    expect(written).toEqual([
+      { 'supabase/.temp/project-ref': 'abcdefghijklmnopqrst' },
+    ]);
+  });
+
+  it('pins the ref in .temp/project-ref when there is no config.toml', async () => {
+    const { sandbox, commands, written } = fakeSandbox({ configToml: false });
+    await linkSandboxToStagingProject(sandbox, hosted, { cliInstalled: true });
+    expect(commands).toEqual([]);
+    expect(written).toEqual([
+      { 'supabase/.temp/project-ref': 'abcdefghijklmnopqrst' },
+    ]);
+  });
+
+  it('fails loudly when `supabase link` fails', async () => {
+    const { sandbox } = fakeSandbox({ configToml: true, linkOk: false });
+    await expect(linkSandboxToStagingProject(sandbox, hosted)).rejects.toThrow(
+      '[link the CLI to the staging project] failed: link denied'
+    );
+  });
+});
+
+describe('resolveMcpServers hosted API URL', () => {
+  const options = { mcpFeatures: ['database', 'docs'] } as const;
+  const base = {
+    ref: 'abcdefghijklmnopqrst',
+    accessToken: 'sbp_hosted_token',
+  };
+
+  function argsOf(result: Awaited<ReturnType<typeof resolveMcpServers>>) {
+    return (result.mcpServers.supabase as { args: string[] }).args;
+  }
+
+  it('points the MCP server at the staging Management API for a staging link', async () => {
+    const args = argsOf(
+      await resolveMcpServers({ ...options }, {
+        ...base,
+        kind: 'staging',
+        dbPassword: 'pw',
+      } as never)
+    );
+    expect(args).toContain('https://api.supabase.green');
+    expect(args).toContain('sbp_hosted_token');
+  });
+
+  it('points the MCP server at the loopback platform-lite port otherwise', async () => {
+    const args = argsOf(
+      await resolveMcpServers({ ...options }, {
+        ...base,
+        kind: 'platform-lite',
+        port: 4321,
+      } as never)
+    );
+    expect(args).toContain('http://127.0.0.1:4321');
+    expect(args).not.toContain('https://api.supabase.green');
+  });
+});
+
+describe('docker-less localStackRuntime hosted guards', () => {
+  const base = {
+    agent: 'claude-code' as const,
+    ref: 'abcdefghijklmnopqrst',
+    accessToken: 'sbp_hosted_token',
+    mgmt: {} as never,
+    query: async () => ({ rows: [] }),
+    invokeFunction: async () => ({}) as never,
+  };
+
+  it('accepts a staging hosted link and proceeds past the guards', async () => {
+    await expect(
+      localStackRuntime({ docker: 'absent' }).startSession({
+        projectRunning: false,
+        hosted: { ...base, kind: 'staging', dbPassword: 'pw' },
+      } as never)
+    ).rejects.toThrow('sentinel: reached image build');
+  });
+
+  it('still rejects a platform-lite link, which needs Docker networking', async () => {
+    await expect(
+      localStackRuntime({ docker: 'absent' }).startSession({
+        projectRunning: false,
+        hosted: { ...base, kind: 'platform-lite', port: 4321 },
+      } as never)
+    ).rejects.toThrow(
+      'docker-less sandbox evals cannot link a platform-lite project (`hostedProject: true`)'
+    );
+  });
+
+  it('still requires projectRunning: false', async () => {
+    await expect(
+      localStackRuntime({ docker: 'absent' }).startSession({
+        hosted: { ...base, kind: 'staging', dbPassword: 'pw' },
+      } as never)
+    ).rejects.toThrow(
+      'docker-less sandbox evals must set `projectRunning: false`'
     );
   });
 });

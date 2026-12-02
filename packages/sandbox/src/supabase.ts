@@ -183,13 +183,23 @@ export interface SetupSupabaseSandboxOptions {
    */
   projectRunning?: boolean;
   /**
-   * Link the CLI to a mocked hosted project (platform-lite) reachable on the
-   * host at this port via host.docker.internal. When set, a CLI profile,
-   * access token, and project ref are seeded so `supabase functions deploy` /
-   * `secrets set` reach platform-lite.
+   * Link the CLI to a hosted project. `platform-lite` is the mock reachable on
+   * the host at `port` via host.docker.internal; `staging` is a real Supabase
+   * staging project reached over the internet.
    */
-  hosted?: { port: number; pgPort?: number; ref: string; accessToken: string };
+  hosted?: SandboxHostedLink;
 }
+
+/** The hosted project a sandbox CLI is linked to. */
+export type SandboxHostedLink =
+  | {
+      kind: 'platform-lite';
+      port: number;
+      pgPort?: number;
+      ref: string;
+      accessToken: string;
+    }
+  | { kind: 'staging'; ref: string; accessToken: string; dbPassword: string };
 
 /** Workspace-relative path of the seeded CLI profile. */
 const EVAL_PROFILE_PATH = '.supabase-eval-profile.yaml';
@@ -253,12 +263,18 @@ export async function setupSupabaseSandbox(
   // Remove leftovers from previous eval runs that died before teardown.
   await cleanupEvalSupabaseResources(sandbox);
 
-  if (options.hosted) {
+  if (options.hosted?.kind === 'platform-lite') {
     await linkSandboxToHostedPlatform(sandbox, options.hosted);
   }
 
   if (options.localDir) {
     await sandbox.copyToContainer(options.localDir, sandbox.workdir);
+  }
+
+  if (options.hosted?.kind === 'staging') {
+    await linkSandboxToStagingProject(sandbox, options.hosted, {
+      cliInstalled: !options.skipCliInstall,
+    });
   }
 
   // Remove a stack left by a run that died before teardown, so `supabase start`
@@ -277,7 +293,8 @@ export async function setupSupabaseSandbox(
   // not the local stack is prestarted, so the path is computed up front and the
   // wrapper is always installed below.
   const poolerUrlPath =
-    options.hosted?.pgPort !== undefined
+    options.hosted?.kind === 'platform-lite' &&
+    options.hosted.pgPort !== undefined
       ? `${sandbox.workdir}/${POOLER_URL_PATH}`
       : undefined;
 
@@ -306,7 +323,7 @@ export async function setupSupabaseSandbox(
       sandbox,
       options.includeServices,
       poolerUrlPath,
-      options.hosted !== undefined
+      options.hosted?.kind === 'platform-lite'
     );
   }
 }
@@ -326,7 +343,7 @@ export async function setupSupabaseSandbox(
  */
 async function linkSandboxToHostedPlatform(
   sandbox: DockerSandbox,
-  hosted: { port: number; pgPort?: number; ref: string; accessToken: string }
+  hosted: Extract<SandboxHostedLink, { kind: 'platform-lite' }>
 ): Promise<void> {
   const apiUrl = `http://host.docker.internal:${hosted.port}`;
   // Minimal valid profile: the CLI validates name/api_url/dashboard_url
@@ -387,6 +404,33 @@ async function linkSandboxToHostedPlatform(
       ? { SUPABASE_DB_PASSWORD: 'postgres', PGSSLMODE: 'disable' }
       : {}),
   };
+}
+
+/** Links the sandbox CLI to a real staging project; must run after the workspace is seeded, since `supabase link` reads supabase/config.toml. */
+export async function linkSandboxToStagingProject(
+  sandbox: DockerSandbox,
+  hosted: Extract<SandboxHostedLink, { kind: 'staging' }>,
+  options: { cliInstalled?: boolean } = {}
+): Promise<void> {
+  sandbox.extraEnv = {
+    ...sandbox.extraEnv,
+    SUPABASE_ACCESS_TOKEN: hosted.accessToken,
+    SUPABASE_PROFILE: 'supabase-staging',
+    SUPABASE_PROJECT_ID: hosted.ref,
+    SUPABASE_DB_PASSWORD: hosted.dbPassword,
+  };
+  if (
+    (options.cliInstalled ?? true) &&
+    (await sandbox.fileExists('supabase/config.toml'))
+  ) {
+    await runOrThrow(
+      sandbox,
+      `supabase link --project-ref ${hosted.ref}`,
+      'link the CLI to the staging project'
+    );
+  } else {
+    await sandbox.writeFiles({ [PROJECT_REF_PATH]: hosted.ref });
+  }
 }
 
 /**

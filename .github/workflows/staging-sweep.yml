@@ -1,0 +1,35 @@
+name: Sweep stale staging projects
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sweep:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    env:
+      SUPABASE_EVALS_STAGING_ACCESS_TOKEN: ${{ secrets.SUPABASE_EVALS_STAGING_ACCESS_TOKEN }}
+      SUPABASE_EVALS_STAGING_ORG_ID: ${{ vars.SUPABASE_EVALS_STAGING_ORG_ID }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Sweep stale staging projects
+        run: pnpm sweep:staging --older-than-minutes 120

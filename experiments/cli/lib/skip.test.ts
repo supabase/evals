@@ -1,5 +1,5 @@
 import type { EvalMetadata } from '@supabase-evals/core';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { skipUnlessCli, skipUnlessDockerless } from './skip.js';
 
 const baseMetadata: EvalMetadata = {
@@ -8,6 +8,18 @@ const baseMetadata: EvalMetadata = {
   topic: ['sdk'],
   interface: 'cli',
 };
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+function stubStaging(configured: boolean) {
+  vi.stubEnv(
+    'SUPABASE_EVALS_STAGING_ACCESS_TOKEN',
+    configured ? 'sbp_token' : ''
+  );
+  vi.stubEnv('SUPABASE_EVALS_STAGING_ORG_ID', configured ? 'org' : '');
+}
 
 describe('skipUnlessCli', () => {
   it('runs a cli eval that is not hosted-linked', () => {
@@ -30,6 +42,26 @@ describe('skipUnlessCli', () => {
         metadata: { ...baseMetadata, hostedProject: true },
       })
     ).toBe(true);
+  });
+
+  it('skips a staging eval when staging is not configured', () => {
+    stubStaging(false);
+    expect(
+      skipUnlessCli({
+        id: 'e',
+        metadata: { ...baseMetadata, hostedProject: 'staging' },
+      })
+    ).toBe(true);
+  });
+
+  it('runs a staging eval when staging is configured', () => {
+    stubStaging(true);
+    expect(
+      skipUnlessCli({
+        id: 'e',
+        metadata: { ...baseMetadata, hostedProject: 'staging' },
+      })
+    ).toBe(false);
   });
 
   it('runs a cli eval with hostedProject explicitly false', () => {
@@ -69,6 +101,26 @@ describe('skipUnlessDockerless', () => {
       skipUnlessDockerless({
         id: 'e',
         metadata: { ...dockerlessMetadata, hostedProject: true },
+      })
+    ).toBe(true);
+  });
+
+  it('runs a dockerless staging eval when staging is configured', () => {
+    stubStaging(true);
+    expect(
+      skipUnlessDockerless({
+        id: 'e',
+        metadata: { ...dockerlessMetadata, hostedProject: 'staging' },
+      })
+    ).toBe(false);
+  });
+
+  it('skips a dockerless staging eval when staging is not configured', () => {
+    stubStaging(false);
+    expect(
+      skipUnlessDockerless({
+        id: 'e',
+        metadata: { ...dockerlessMetadata, hostedProject: 'staging' },
       })
     ).toBe(true);
   });

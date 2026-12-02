@@ -13,6 +13,7 @@
     "test:framework": "pnpm --filter @supabase-evals/framework test:framework",
     "export-results": "pnpm --filter @supabase-evals/framework export-results",
     "upload-braintrust": "pnpm --filter @supabase-evals/framework upload-braintrust",
+    "sweep:staging": "pnpm --filter @supabase-evals/framework sweep:staging",
     "typecheck": "pnpm -r typecheck",
     "web": "pnpm --filter @supabase-evals/web dev",
     "web:build": "pnpm --filter @supabase-evals/web build",

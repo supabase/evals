@@ -32,6 +32,7 @@ import { bootPlatformBackend } from './platform-backend.js';
 import { viteBuild, vitestRun } from './project-runner.js';
 import { buildSystemPrompt } from './system-prompt.js';
 import {
+  bootStagingBackend,
   buildDocsResult,
   buildSkillResult,
   createJudgeRecorder,
@@ -339,6 +340,24 @@ function readSessionSeedArgs(ev: EvalManifest) {
   };
 }
 
+async function bootStagingForEval(ev: EvalManifest) {
+  const accessToken = process.env.SUPABASE_EVALS_STAGING_ACCESS_TOKEN;
+  const orgId = process.env.SUPABASE_EVALS_STAGING_ORG_ID;
+  if (!accessToken || !orgId) {
+    throw new Error(
+      `eval ${ev.id} sets hostedProject: staging but SUPABASE_EVALS_STAGING_ACCESS_TOKEN and SUPABASE_EVALS_STAGING_ORG_ID are not both set`
+    );
+  }
+  const { pgvector: _pgvector, ...seed } = readSessionSeedArgs(ev);
+  return bootStagingBackend({
+    ...seed,
+    accessToken,
+    orgId,
+    region: process.env.SUPABASE_EVALS_STAGING_REGION || undefined,
+    runId: process.env.GITHUB_RUN_ID || undefined,
+  });
+}
+
 /**
  * Adapt a `{ close() }` resource to `AsyncDisposable` so it can be bound with
  * `await using` — cleanup then runs on scope exit (normal fall-through, `continue`,
@@ -355,7 +374,7 @@ function disposable<T extends { close(): Promise<unknown> }>(
   });
 }
 
-async function runOne(
+export async function runOne(
   expName: string,
   exp: ExperimentConfig,
   ev: EvalManifest,
@@ -418,18 +437,23 @@ async function runOne(
     }
     // Boots a platform-lite backend seeded from the eval's `remote/` dir so scorers
     // that read remote state (e.g. migration history) have something to assert on.
-    await using hostedBackend = ev.metadata.hostedProject
-      ? disposable(
-          await bootPlatformBackend({
-            ...readSessionSeedArgs(ev),
-            ref: HOSTED_PROJECT_REF,
-            accessToken: HOSTED_ACCESS_TOKEN,
-            hostname: '0.0.0.0',
-            // So linked DB workflows (`db push`, `migration repair`) reach the project too.
-            pgWire: true,
-          })
-        )
-      : undefined;
+    await using platformLiteBackend =
+      ev.metadata.hostedProject === true
+        ? disposable(
+            await bootPlatformBackend({
+              ...readSessionSeedArgs(ev),
+              ref: HOSTED_PROJECT_REF,
+              accessToken: HOSTED_ACCESS_TOKEN,
+              hostname: '0.0.0.0',
+              // So linked DB workflows (`db push`, `migration repair`) reach the project too.
+              pgWire: true,
+            })
+          )
+        : undefined;
+    await using stagingBackend =
+      ev.metadata.hostedProject === 'staging'
+        ? disposable(await bootStagingForEval(ev))
+        : undefined;
     await using session = disposable(
       await exp.localStack.startSession({
         agent: exp.agent.id,
@@ -437,17 +461,28 @@ async function runOne(
         localDir: ev.localDir,
         includeServices: ev.metadata.services,
         projectRunning: ev.metadata.projectRunning,
-        hosted: hostedBackend
+        hosted: platformLiteBackend
           ? {
-              port: Number(new URL(hostedBackend.url).port),
-              pgPort: hostedBackend.pgPort,
-              ref: hostedBackend.ref,
-              accessToken: hostedBackend.accessToken,
-              mgmt: hostedBackend.mgmt,
-              query: hostedBackend.query,
-              invokeFunction: hostedBackend.invokeFunction,
+              kind: 'platform-lite',
+              port: Number(new URL(platformLiteBackend.url).port),
+              pgPort: platformLiteBackend.pgPort,
+              ref: platformLiteBackend.ref,
+              accessToken: platformLiteBackend.accessToken,
+              mgmt: platformLiteBackend.mgmt,
+              query: platformLiteBackend.query,
+              invokeFunction: platformLiteBackend.invokeFunction,
             }
-          : undefined,
+          : stagingBackend
+            ? {
+                kind: 'staging',
+                dbPassword: stagingBackend.dbPassword,
+                ref: stagingBackend.ref,
+                accessToken: stagingBackend.accessToken,
+                mgmt: stagingBackend.mgmt,
+                query: stagingBackend.query,
+                invokeFunction: stagingBackend.invokeFunction,
+              }
+            : undefined,
         skills: skillSources,
         skipCliInstall: ev.metadata.skipCliInstall,
       })
@@ -525,6 +560,12 @@ async function runOne(
       cliVersion: marker?.cliVersion ?? ev.metadata.cliVersion,
       repoSources: session.repoSources,
     };
+  }
+
+  if (ev.metadata.hostedProject === 'staging') {
+    throw new Error(
+      `eval ${ev.id}: staging is only supported for interface: cli / local-stack evals`
+    );
   }
 
   await using session = disposable(

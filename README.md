@@ -93,6 +93,8 @@ Every eval contains:
 3. Optional `remote/` - the hosted project's starting state, seeded into platform-lite: `project.sql` (database), `logs.jsonl` (observability logs), `functions/` (already-deployed edge functions).
 4. Optional `local/` - the agent's starting files, copied into the sandbox workspace the agent works in (absent means an empty workspace, or no sandbox at all for tools evals).
 
+With `hostedProject: staging`, `remote/project.sql` is seeded into a real Supabase staging project created for the run instead of platform-lite (`remote/logs.jsonl` and `remote/functions/` are not supported there). Staging projects are cleaned up in layers: the harness deletes the project when the eval attempt ends, a SIGINT/SIGTERM handler deletes any live project on interrupt, CI runs an `always()` sweep by run id after the eval step (covering cancels and timeouts), and a stale sweep of projects older than 180 minutes runs at the start of each run. Run the same sweeps by hand with `pnpm sweep:staging --run-id <id>` and/or `--older-than-minutes <n>`. In CI the staging token is brokered by the sandbox firewall, so the agent can use it through the CLI but never read it.
+
 The two directories mirror Supabase's two environments: `remote/` describes what the customer's hosted project already looks like, `local/` describes what the developer's working directory already looks like.
 
 `PROMPT.md` frontmatter drives eval discovery and site filters:
