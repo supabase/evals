@@ -633,9 +633,9 @@ export type LocalStackSession = {
  * Provider of a local-stack environment — a sandboxed developer machine where
  * the Supabase CLI (the tool the agent wields) can run the local Docker stack.
  * Declared per experiment like MCP servers and skills. Evals that need a
- * sandbox (a `local/` workspace or `interface: cli`) run against this;
- * experiments without one skip those evals. Distinct from the remote/hosted
- * platform, which platform-lite mocks.
+ * sandbox (a `local/` workspace, `interface: cli` or `interface:
+ * management-api`) run against this; experiments without one skip those evals.
+ * Distinct from the remote/hosted platform, which platform-lite mocks.
  */
 export type LocalStackRuntime = {
   id: string;

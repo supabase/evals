@@ -1,43 +1,49 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { assertLocalMatchesInterface } from './run-eval.js';
+import { assertEvalRuntime, resolveEvalMode } from './run-eval.js';
 
-describe('assertLocalMatchesInterface', () => {
+describe('assertEvalRuntime', () => {
+  const path = 'evals/docs/some-eval/PROMPT.md';
+
   it('throws when a local/ workspace is declared as interface: mcp', () => {
-    expect(() =>
-      assertLocalMatchesInterface(
-        'evals/regression/some-eval/PROMPT.md',
-        'mcp',
-        true
-      )
-    ).toThrow('expected cli');
-  });
-
-  it('allows local/ with interface: management-api', () => {
-    expect(() =>
-      assertLocalMatchesInterface(
-        'evals/docs/some-eval/PROMPT.md',
-        'management-api',
-        true
-      )
-    ).not.toThrow();
+    expect(() => assertEvalRuntime(path, { interface: 'mcp' }, true)).toThrow(
+      'expected cli'
+    );
   });
 
   it('allows local/ with interface: cli, and no local/ with any interface', () => {
     expect(() =>
-      assertLocalMatchesInterface(
-        'evals/regression/some-eval/PROMPT.md',
-        'cli',
-        true
-      )
+      assertEvalRuntime(path, { interface: 'cli' }, true)
     ).not.toThrow();
     expect(() =>
-      assertLocalMatchesInterface(
-        'evals/regression/some-eval/PROMPT.md',
-        'mcp',
-        false
-      )
+      assertEvalRuntime(path, { interface: 'mcp' }, false)
     ).not.toThrow();
+  });
+
+  it('allows interface: management-api with a hosted project, with or without local/', () => {
+    const metadata = {
+      interface: 'management-api',
+      hostedProject: true,
+    } as const;
+    expect(() => assertEvalRuntime(path, metadata, true)).not.toThrow();
+    expect(() => assertEvalRuntime(path, metadata, false)).not.toThrow();
+  });
+
+  it('throws when interface: management-api has no hosted project', () => {
+    for (const hasLocal of [true, false]) {
+      expect(() =>
+        assertEvalRuntime(path, { interface: 'management-api' }, hasLocal)
+      ).toThrow('not hostedProject: true');
+    }
+  });
+});
+
+describe('resolveEvalMode', () => {
+  it('runs shell interfaces in the sandbox even without local/', () => {
+    expect(resolveEvalMode('cli', false)).toBe('local-stack');
+    expect(resolveEvalMode('management-api', false)).toBe('local-stack');
+    expect(resolveEvalMode('mcp', false)).toBe('tools');
+    expect(resolveEvalMode('mcp', true)).toBe('local-stack');
   });
 });
 

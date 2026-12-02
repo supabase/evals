@@ -48,6 +48,7 @@ import type {
   ExperimentConfig,
   EvalInterface,
   EvalManifest,
+  EvalMetadata,
   JudgeCall,
   EvalMode,
   EvalSuite,
@@ -115,35 +116,46 @@ async function loadExperiments() {
   return out;
 }
 
+// Interfaces the agent drives from a shell, so they always run in the sandbox.
+const SANDBOX_INTERFACES: readonly EvalInterface[] = ['cli', 'management-api'];
+
 /**
  * Resolve the run mode. The sandbox (local-stack) is needed when the agent
- * uses the Supabase CLI (`interface: cli`) — including bootstrap scenarios that
- * start from an empty workspace — or when the eval ships a `local/` workspace
- * of starting files. Everything else runs against the in-memory tools runtime.
+ * works from a shell (`SANDBOX_INTERFACES`) — including bootstrap scenarios
+ * that start from an empty workspace — or when the eval ships a `local/`
+ * workspace of starting files. Everything else runs against the in-memory
+ * tools runtime.
  *
  * `interface` is otherwise a benchmark dimension (KPI), not a runtime switch.
  */
-function resolveEvalMode(
+export function resolveEvalMode(
   interfaceKind: EvalInterface,
   hasLocal: boolean
 ): EvalMode {
-  if (interfaceKind === 'cli' || hasLocal) return 'local-stack';
+  if (SANDBOX_INTERFACES.includes(interfaceKind) || hasLocal) {
+    return 'local-stack';
+  }
   return 'tools';
 }
 
-// Interfaces the agent drives from a shell, so they need the sandbox a `local/`
-// workspace boots.
-const SANDBOX_INTERFACES: readonly EvalInterface[] = ['cli', 'management-api'];
-
-/** Throws if a scenario ships a `local/` workspace but declares an interface that has no shell. */
-export function assertLocalMatchesInterface(
+/**
+ * Throws if a scenario ships a `local/` workspace but declares an interface
+ * that has no shell, or calls the Management API without a hosted project to
+ * serve it.
+ */
+export function assertEvalRuntime(
   promptPath: string,
-  interfaceKind: EvalInterface,
+  metadata: Pick<EvalMetadata, 'interface' | 'hostedProject'>,
   hasLocal: boolean
 ): void {
-  if (hasLocal && !SANDBOX_INTERFACES.includes(interfaceKind)) {
+  if (hasLocal && !SANDBOX_INTERFACES.includes(metadata.interface)) {
     throw new Error(
-      `${promptPath}: ships a local/ workspace but declares interface: ${interfaceKind}, expected ${SANDBOX_INTERFACES.join(' or ')}`
+      `${promptPath}: ships a local/ workspace but declares interface: ${metadata.interface}, expected ${SANDBOX_INTERFACES.join(' or ')}`
+    );
+  }
+  if (metadata.interface === 'management-api' && !metadata.hostedProject) {
+    throw new Error(
+      `${promptPath}: declares interface: management-api but not hostedProject: true, so $SUPABASE_API_URL has no API to reach`
     );
   }
 }
@@ -175,7 +187,7 @@ async function discoverEvals(): Promise<EvalManifest[]> {
         relPath
       );
       const hasLocal = existsSync(localDir) && statSync(localDir).isDirectory();
-      assertLocalMatchesInterface(relPath, metadata.interface, hasLocal);
+      assertEvalRuntime(relPath, metadata, hasLocal);
       const mode = resolveEvalMode(metadata.interface, hasLocal);
       out.push({
         id,
@@ -451,7 +463,7 @@ async function runOne(
     // One fresh local-stack session per scored run.
     if (!exp.localStack) {
       throw new Error(
-        `eval ${ev.id} has interface: cli but experiment "${expName}" does not configure a local stack runtime. ` +
+        `eval ${ev.id} has interface: ${ev.metadata.interface} but experiment "${expName}" does not configure a local stack runtime. ` +
           `Add \`localStack: localStackRuntime()\` (from "@supabase-evals/sandbox") to experiments/<team>/${expName}.experiment.ts.`
       );
     }

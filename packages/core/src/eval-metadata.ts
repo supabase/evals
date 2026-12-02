@@ -99,8 +99,9 @@ export type ExperimentDisplayMetadata = z.infer<
  *
  * Whether a sandbox boots is decided separately by the presence of a `local/`
  * directory (see the eval runner): `local/` ⇒ sandbox, otherwise the in-memory
- * tools runtime. `interface: cli` additionally forces a sandbox for scenarios
- * that start from an empty workspace (no `local/`).
+ * tools runtime. `interface: cli` and `interface: management-api` additionally
+ * force a sandbox for scenarios that start from an empty workspace (no
+ * `local/`). `management-api` also requires `hostedProject: true`.
  */
 export const evalInterfaceSchema = z.enum([
   'mcp',
