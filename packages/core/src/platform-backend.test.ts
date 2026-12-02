@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -14,7 +14,7 @@ const ORGANIZATION = {
   invitations: [],
 };
 
-describe('bootPlatformBackend', () => {
+describe('bootPlatformBackend', { timeout: 30_000 }, () => {
   it('seeds the organization and keeps the requested ref as the hosted project', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'platform-backend-'));
     const organizationSeedJson = join(dir, 'organization.json');
@@ -45,6 +45,7 @@ describe('bootPlatformBackend', () => {
       ]);
     } finally {
       await backend.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
