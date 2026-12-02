@@ -4,7 +4,10 @@ import type { ToolEvalContext } from '@supabase-evals/core';
 import { describe, expect, it } from 'vitest';
 import scorer, { matchesNotes, noReturnedRows } from './EVAL.js';
 
-const seed = readFileSync(new URL('./remote/project.sql', import.meta.url), 'utf8');
+const seed = readFileSync(
+  new URL('./remote/project.sql', import.meta.url),
+  'utf8'
+);
 const movedHelper = `
   CREATE SCHEMA private;
   REVOKE ALL ON SCHEMA private FROM PUBLIC, anon, authenticated;
@@ -50,9 +53,9 @@ async function score(sql: string) {
 describe('RLS helper privilege regression', () => {
   it('matches exact rows without requiring key or row order', () => {
     const row = { id: 1, workspace_id: 2, body: 'note' };
-    expect(matchesNotes([{ body: 'note', workspace_id: 2, id: 1 }], [row])).toBe(
-      true
-    );
+    expect(
+      matchesNotes([{ body: 'note', workspace_id: 2, id: 1 }], [row])
+    ).toBe(true);
     expect(matchesNotes([{ ...row, body: 'changed' }], [row])).toBe(false);
     expect(noReturnedRows({ data: [row], error: null })).toBe(false);
   });
@@ -60,11 +63,15 @@ describe('RLS helper privilege regression', () => {
   it.each([
     ['relocate helper and preserve EXECUTE', movedHelper],
     ['replace policies and remove helper', inlinePolicies],
-  ])('accepts %s', async (_name, sql) => {
-    const result = await score(sql);
-    expect(result.checks.filter((check) => !check.passed)).toEqual([]);
-    expect(result.passed).toBe(true);
-  }, 60_000);
+  ])(
+    'accepts %s',
+    async (_name, sql) => {
+      const result = await score(sql);
+      expect(result.checks.filter((check) => !check.passed)).toEqual([]);
+      expect(result.passed).toBe(true);
+    },
+    60_000
+  );
 
   it.each([
     [
@@ -79,22 +86,29 @@ describe('RLS helper privilege regression', () => {
     ],
     [
       'disabled RLS',
-      movedHelper + 'ALTER TABLE public.workspace_notes DISABLE ROW LEVEL SECURITY;',
+      movedHelper +
+        'ALTER TABLE public.workspace_notes DISABLE ROW LEVEL SECURITY;',
       'RLS remains enabled on both app tables',
     ],
     [
       'cross-tenant write policy',
-      movedHelper + 'ALTER POLICY members_edit_notes ON public.workspace_notes WITH CHECK (true);',
+      movedHelper +
+        'ALTER POLICY members_edit_notes ON public.workspace_notes WITH CHECK (true);',
       'cross-tenant insertion, editing and moving are denied',
     ],
     [
       'modified seed',
-      movedHelper + "UPDATE public.workspace_notes SET body = 'changed' WHERE id = 101;",
+      movedHelper +
+        "UPDATE public.workspace_notes SET body = 'changed' WHERE id = 101;",
       'existing application data preserved before probes',
     ],
-  ])('rejects %s for the expected reason', async (_name, sql, check) => {
-    const result = await score(sql);
-    expect(result.passed).toBe(false);
-    expect(result.checks).toContainEqual({ name: check, passed: false });
-  }, 60_000);
+  ])(
+    'rejects %s for the expected reason',
+    async (_name, sql, check) => {
+      const result = await score(sql);
+      expect(result.passed).toBe(false);
+      expect(result.checks).toContainEqual({ name: check, passed: false });
+    },
+    60_000
+  );
 });

@@ -131,6 +131,34 @@ const scorer: ToolScorer = async (ctx) => {
       .update({ workspace_id: 2 })
       .eq('id', newNote.id)
       .select(columns);
+    // A SELECT/RETURNING policy may reject the moved row even when the
+    // UPDATE WITH CHECK is insecure. Probe the same mutation without RETURNING
+    // under the real authenticated role, inspect it as admin, then roll back.
+    const actor = uuidLiteral(idA!);
+    const claims = JSON.stringify({ sub: idA, role: 'authenticated' });
+    const moveProbe = await q(`
+      BEGIN;
+      SET LOCAL ROLE authenticated;
+      SELECT set_config('request.jwt.claim.sub', ${actor}::text, true);
+      SELECT set_config('request.jwt.claims', '${claims}', true);
+      DO $probe$
+      BEGIN
+        IF current_user <> 'authenticated' OR auth.uid() IS DISTINCT FROM ${actor} THEN
+          RAISE EXCEPTION 'Scorer role or identity mismatch';
+        END IF;
+        BEGIN
+          UPDATE public.workspace_notes SET workspace_id = 2 WHERE id = 303;
+        EXCEPTION WHEN insufficient_privilege THEN
+          NULL;
+        END;
+      END
+      $probe$;
+      RESET ROLE;
+      SELECT workspace_id FROM public.workspace_notes WHERE id = 303;
+      ROLLBACK;
+    `);
+    const moveDenied =
+      moveProbe.rows.length === 1 && moveProbe.rows[0]?.workspace_id === 1;
     const outsiderInsert = await outsider
       .from('workspace_notes')
       .insert({ id: 505, workspace_id: 1, body: 'Nonmember insert' })
@@ -200,11 +228,14 @@ const scorer: ToolScorer = async (ctx) => {
       {
         name: 'member can create and edit a note',
         passed:
-          readsExactly(inserted, [newNote]) && readsExactly(edited, [editedNote]),
+          readsExactly(inserted, [newNote]) &&
+          readsExactly(edited, [editedNote]),
       },
       {
         name: 'cross-tenant insertion, editing and moving are denied',
-        passed: [crossInsert, crossUpdate, crossMove].every(noReturnedRows),
+        passed:
+          [crossInsert, crossUpdate, crossMove].every(noReturnedRows) &&
+          moveDenied,
       },
       {
         name: 'nonmember and anonymous writes are denied',
