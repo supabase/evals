@@ -13,6 +13,7 @@ import {
   npmGlobalBin,
   npmInstallGlobal,
   processStopReason,
+  requireStdioMcp,
   shellQuote,
   writeSandboxFile,
 } from '../shared.js';
@@ -148,7 +149,8 @@ export const claudeCodeRunner: AgentRunner<AnthropicModel> & {
 /** Claude Code's `--mcp-config` schema: `{ mcpServers: { name: {type, command, args, env} } }`. */
 function buildMcpConfig(servers: Record<string, McpServerConfig>): string {
   const mcpServers: Record<string, unknown> = {};
-  for (const [name, server] of Object.entries(servers)) {
+  for (const [name, config] of Object.entries(servers)) {
+    const server = requireStdioMcp(name, config, 'Claude Code');
     mcpServers[name] = {
       type: 'stdio',
       command: server.command,

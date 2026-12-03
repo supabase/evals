@@ -9,7 +9,8 @@ export type {
   LogRow,
   EdgeFunctionSeed,
 } from './types.js';
-export type { ListenOptions } from './listen.js';
+export { listen } from './listen.js';
+export type { ListenOptions, ListenResult } from './listen.js';
 export type { ProjectInstance } from './project/ProjectInstance.js';
 export { createManagementApiClient } from './management-api/client.js';
 export type { ManagementApiClient } from './management-api/client.js';
