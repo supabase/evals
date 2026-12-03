@@ -35,6 +35,7 @@ import {
   npmGlobalBin,
   npmInstallGlobal,
   processStopReason,
+  requireStdioMcp,
   shellQuote,
   writeSandboxFile,
 } from '../shared.js';
@@ -243,7 +244,8 @@ export function buildOpencodeConfig(
   servers: Record<string, McpServerConfig>
 ): string {
   const mcp: Record<string, McpLocalConfig> = {};
-  for (const [name, server] of Object.entries(servers)) {
+  for (const [name, config] of Object.entries(servers)) {
+    const server = requireStdioMcp(name, config, 'OpenCode');
     mcp[name] = {
       type: 'local',
       command: [server.command, ...(server.args ?? [])],

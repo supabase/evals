@@ -332,6 +332,9 @@ importers:
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
+      hono:
+        specifier: ^4.13.11
+        version: 4.13.14
       openai:
         specifier: 'catalog:'
         version: 6.44.0(ws@8.22.0)(zod@4.6.7)

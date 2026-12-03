@@ -22,6 +22,7 @@ import {
   npmGlobalBin,
   npmInstallGlobal,
   processStopReason,
+  requireStdioMcp,
   shellQuote,
   writeSandboxFile,
 } from '../shared.js';
@@ -213,7 +214,8 @@ export function buildGrokConfig(
     'default_skills_installs_purged = true',
     '',
   ];
-  for (const [name, server] of Object.entries(servers)) {
+  for (const [name, config] of Object.entries(servers)) {
+    const server = requireStdioMcp(name, config, 'Grok');
     lines.push(`[mcp_servers.${name}]`);
     lines.push(`command = ${tomlString(server.command)}`);
     const args = (server.args ?? []).map(tomlString).join(', ');

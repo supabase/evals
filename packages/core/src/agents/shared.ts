@@ -94,17 +94,32 @@ export function rewriteLoopback(
     );
   const out: Record<string, McpServerConfig> = {};
   for (const [name, server] of Object.entries(servers)) {
-    out[name] = {
-      command: server.command,
-      args: server.args?.map(swap),
-      env: server.env
-        ? Object.fromEntries(
-            Object.entries(server.env).map(([k, v]) => [k, swap(v)])
-          )
-        : undefined,
-    };
+    out[name] =
+      server.type === 'http'
+        ? { ...server, url: swap(server.url) }
+        : {
+            command: server.command,
+            args: server.args?.map(swap),
+            env: server.env
+              ? Object.fromEntries(
+                  Object.entries(server.env).map(([k, v]) => [k, swap(v)])
+                )
+              : undefined,
+          };
   }
   return out;
+}
+
+/** Narrows to stdio for runners that don't write HTTP MCP config yet. */
+export function requireStdioMcp(
+  name: string,
+  server: McpServerConfig,
+  runner: string
+): Extract<McpServerConfig, { command: string }> {
+  if (server.type === 'http') {
+    throw new Error(`${runner} does not support HTTP MCP server ${name} yet`);
+  }
+  return server;
 }
 
 /** Default stop reason from the process result alone (timeout / stop / error). */
