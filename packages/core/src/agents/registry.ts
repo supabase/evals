@@ -15,12 +15,14 @@ import { claudeCodeDefinition } from './claude-code/index.js';
 import { codexDefinition } from './codex/index.js';
 import { grokDefinition } from './grok/index.js';
 import { opencodeDefinition } from './opencode/index.js';
+import { piDefinition } from './pi/index.js';
 
 const AGENTS: AgentDefinition[] = [
   claudeCodeDefinition,
   codexDefinition,
   grokDefinition,
   opencodeDefinition,
+  piDefinition,
 ];
 
 const byId = new Map(AGENTS.map((agent) => [agent.runner.id, agent]));
