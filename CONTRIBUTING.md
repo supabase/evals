@@ -99,40 +99,19 @@ pnpm build:cli
 
 The build command defaults to `../cli` when the variable is unset. Set the variable to use the local build in your evals.
 
-After the build succeeds, run the eval.
-
-```bash
-pnpm eval -- \
-  --eval build-database-005-apply-schema-change \
-  --experiment codex-gpt-6-luna-cli-stable
-```
-
-Relative paths resolve from the evals repo root. Inspect the agent's CLI commands and output in the run's `result.json` under `results/`.
+After the build succeeds, [run a CLI eval](README.md#running-evals).
 
 ### Run a revision in CI
 
-Set `cliRevision` in your experiment to a full commit SHA (recommended), branch, or tag from `supabase/cli`.
+Push the CLI changes to `supabase/cli`. In your experiment, set `cliRevision` to a full commit SHA (recommended), branch, or tag.
 
 ```ts
-import { defineExperiment } from '@supabase-evals/core';
-import { localStackRuntime } from '@supabase-evals/sandbox';
-import { codexGpt6Luna } from '../presets.js';
-import { EVAL_ENV } from './lib/eval-env.js';
-import { skipUnlessCli } from './lib/skip.js';
-
-export default defineExperiment({
-  ...codexGpt6Luna,
-  localStack: localStackRuntime({
-    cliRevision: '<full CLI commit SHA>',
-    env: EVAL_ENV,
-  }),
-  skipEval: skipUnlessCli,
-});
+localStackRuntime({ cliRevision: '<full CLI commit SHA>' })
 ```
 
-Dispatch [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml) on your evals branch with the experiment and a CLI eval. Braintrust's `repo_sources` records the requested revision and the commit SHA it resolved to. Keep runs against source builds out of release regression trends.
+Dispatch [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml) on your evals branch with the experiment and a CLI eval. Braintrust's `repo_sources` records the requested revision and the commit SHA it resolved to.
 
-Source builds apply when the runner preinstalls the CLI. `SUPABASE_CLI_REPO_PATH` takes precedence over `cliRevision`. An eval's own `cliVersion` pin wins and emits a warning when a source build was requested.
+`SUPABASE_CLI_REPO_PATH` overrides `cliRevision`. An eval's `cliVersion` pin overrides either source and logs a warning.
 
 ## Submitting evals for review
 
