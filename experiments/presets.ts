@@ -17,6 +17,10 @@ type ExperimentPreset = Pick<
 const skills = ['supabase', 'supabase-postgres-best-practices'];
 const mcpRevision: string | undefined = undefined;
 
+export const isMcpAppsEval = (ev: {
+  metadata: { customMetadata?: Record<string, unknown> };
+}) => ev.metadata.customMetadata?.mcpApps === true;
+
 function defaultRuntime() {
   return platformLiteRuntime({
     mcpServers: [supabaseMcpServer({ revision: mcpRevision })],
@@ -31,6 +35,7 @@ export const claudeCodeOpus55 = {
   runtime: defaultRuntime(),
   localStack: localStackRuntime({ mcpRevision }),
   skills,
+  skipEval: isMcpAppsEval,
 } satisfies ExperimentPreset;
 
 export const claudeCodeSonnet55 = {
@@ -41,6 +46,7 @@ export const claudeCodeSonnet55 = {
   runtime: defaultRuntime(),
   localStack: localStackRuntime({ mcpRevision }),
   skills,
+  skipEval: isMcpAppsEval,
 } satisfies ExperimentPreset;
 
 export const codexGpt6Luna = {
@@ -51,13 +57,14 @@ export const codexGpt6Luna = {
   runtime: defaultRuntime(),
   localStack: localStackRuntime({ mcpRevision }),
   skills,
+  skipEval: isMcpAppsEval,
 } satisfies ExperimentPreset;
 
 export const codexGpt6LunaNoSkills = {
   ...codexGpt6Luna,
   skills: [],
   // Evals that override `skills: []` already run under the baseline experiment.
-  skipEval: (ev) => ev.metadata.skills?.length === 0,
+  skipEval: (ev) => ev.metadata.skills?.length === 0 || isMcpAppsEval(ev),
 } satisfies ExperimentPreset;
 
 export const codexGpt61Sol = {
@@ -68,6 +75,7 @@ export const codexGpt61Sol = {
   runtime: defaultRuntime(),
   localStack: localStackRuntime({ mcpRevision }),
   skills,
+  skipEval: isMcpAppsEval,
 } satisfies ExperimentPreset;
 
 export const grok47 = {
@@ -78,6 +86,7 @@ export const grok47 = {
   runtime: defaultRuntime(),
   localStack: localStackRuntime({ mcpRevision }),
   skills,
+  skipEval: isMcpAppsEval,
 } satisfies ExperimentPreset;
 
 export const opencodeKimiK3 = {
@@ -87,4 +96,5 @@ export const opencodeKimiK3 = {
   runtime: defaultRuntime(),
   localStack: localStackRuntime({ mcpRevision }),
   skills,
+  skipEval: isMcpAppsEval,
 } satisfies ExperimentPreset;
