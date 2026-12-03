@@ -13,7 +13,6 @@ import {
   npmGlobalBin,
   npmInstallGlobal,
   processStopReason,
-  requireStdioMcp,
   shellQuote,
   writeSandboxFile,
 } from '../shared.js';
@@ -146,17 +145,27 @@ export const claudeCodeRunner: AgentRunner<AnthropicModel> & {
   },
 };
 
-/** Claude Code's `--mcp-config` schema: `{ mcpServers: { name: {type, command, args, env} } }`. */
+/**
+ * Claude Code's `--mcp-config` schema: `{ mcpServers: { name: {type, command, args, env} } }`,
+ * or `{type: "http", url, headers}` for HTTP.
+ * https://code.claude.com/docs/en/mcp
+ */
 function buildMcpConfig(servers: Record<string, McpServerConfig>): string {
   const mcpServers: Record<string, unknown> = {};
-  for (const [name, config] of Object.entries(servers)) {
-    const server = requireStdioMcp(name, config, 'Claude Code');
-    mcpServers[name] = {
-      type: 'stdio',
-      command: server.command,
-      ...(server.args ? { args: server.args } : {}),
-      ...(server.env ? { env: server.env } : {}),
-    };
+  for (const [name, server] of Object.entries(servers)) {
+    mcpServers[name] =
+      server.type === 'http'
+        ? {
+            type: 'http',
+            url: server.url,
+            ...(server.headers ? { headers: server.headers } : {}),
+          }
+        : {
+            type: 'stdio',
+            command: server.command,
+            ...(server.args ? { args: server.args } : {}),
+            ...(server.env ? { env: server.env } : {}),
+          };
   }
   return JSON.stringify({ mcpServers }, null, 2);
 }

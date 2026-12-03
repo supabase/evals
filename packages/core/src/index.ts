@@ -1664,15 +1664,15 @@ async function createAiSdkTools(
 
   try {
     for (const [serverName, server] of Object.entries(mcpServers)) {
-      if (server.type === 'http') {
-        throw new Error(`${serverName}: HTTP MCP servers need a CLI agent`);
-      }
-      const transport = new StdioMCPTransport({
-        command: server.command,
-        args: server.args,
-        env: { ...definedEnv(process.env), ...server.env },
-        stderr: 'ignore',
-      });
+      const transport =
+        server.type === 'http'
+          ? { type: 'http' as const, url: server.url, headers: server.headers }
+          : new StdioMCPTransport({
+              command: server.command,
+              args: server.args,
+              env: { ...definedEnv(process.env), ...server.env },
+              stderr: 'ignore',
+            });
       const mcp = await createMCPClient({ transport });
       const tools = await mcp.tools();
       handles.push({ serverName, tools, close: () => mcp.close() });
