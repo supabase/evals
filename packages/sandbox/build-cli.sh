@@ -29,9 +29,16 @@ image=$(docker build --quiet \
   --build-arg "BUN_VERSION=$bun_version" --build-arg "GO_VERSION=$go_version" \
   --build-arg "NODE_VERSION=$node_version" --build-arg "PNPM=$pnpm_package" \
   - < "$script_dir/cli-builder.Dockerfile")
+
+# Separate caches by toolchain and architecture.
+cache_volume="supabase-evals-cli-${image#sha256:}"
+
 docker run --rm \
   --mount "type=bind,source=$checkout,target=/checkout,readonly" \
   --mount "type=bind,source=$staging,target=/out" \
+  --mount "type=volume,source=$cache_volume,target=/cache" \
+  --env GOCACHE=/cache/go-build \
+  --env GOMODCACHE=/cache/go-mod \
   "$image" bash -euo pipefail -c '
     mkdir /src
     cd /checkout
@@ -39,8 +46,12 @@ docker run --rm \
       tar --null --no-recursion --ignore-failed-read -T - -cf - |
       tar -xf - -C /src
     cd /src
+
+    pnpm config set --global store-dir /cache/pnpm
+    pnpm config set --global cache-dir /cache/pnpm-metadata
     pnpm install --frozen-lockfile
-    pnpm exec turbo run supabase#build
+
+    pnpm exec turbo run supabase#build --cache-dir /cache/turbo
     install -m 0755 apps/cli/dist/supabase apps/cli/dist/supabase-go /out/
   '
 
