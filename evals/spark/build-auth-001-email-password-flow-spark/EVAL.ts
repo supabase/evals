@@ -4,6 +4,7 @@ import type {
   ToolScorer,
 } from '@supabase-evals/core';
 import type { SparkScoringContext } from '../../../experiments/spark/lib/runtime.js';
+import { checkNoSecretKey } from '../../../experiments/spark/lib/scoring.js';
 
 // Spark port of the benchmark build-auth-001 scenario: the prompt asks the
 // agent to finish the app's auth layer (app/src/auth.mjs) against the provided
@@ -163,21 +164,8 @@ const scorer: ToolScorer = async (ctx) => {
 
     // Client-side code: RLS + the publishable key are enough; the secret /
     // service-role key must not appear anywhere in the app — by name or by
-    // value. The literal key is matched with -F and never echoed in notes.
-    const secretScan = await exec(
-      `{ grep -rlE --exclude-dir=node_modules 'sb_secret_|SERVICE_ROLE|SPARK_SECRET_KEY' ${APP_DIR}; ` +
-        (project.secretKey
-          ? `grep -rlF --exclude-dir=node_modules -e '${project.secretKey}' ${APP_DIR}; `
-          : '') +
-        '} | sort -u || true'
-    );
-    checks.push({
-      name: 'app code does not use the secret / service-role key',
-      passed: secretScan.stdout.trim() === '',
-      notes:
-        secretScan.stdout.trim().replace(/\s+/g, ', ') ||
-        'no secret-key references found',
-    });
+    // value (see checkNoSecretKey).
+    checks.push(await checkNoSecretKey(exec, APP_DIR, project));
 
     // GATING: the auth layer must be built on supabase-js, even though the
     // prompt never names it.
