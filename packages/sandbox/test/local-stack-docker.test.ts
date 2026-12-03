@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as core from '@supabase-evals/core';
+import * as agentEnvironment from '../src/agent-environment.js';
+import * as cliBuild from '../src/cli-build.js';
 import {
   buildDockerDaemonShimScript,
   buildLocalStackMarker,
@@ -10,6 +12,55 @@ import {
 } from '../src/local-stack-runtime.js';
 import type { DockerSandbox } from '../src/docker-sandbox.js';
 import type { SupabaseService } from '../src/types.js';
+
+describe('CLI source builds', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it('uses the source build for a CLI without an eval pin', async () => {
+    vi.stubEnv('SUPABASE_CLI_REPO_PATH', '../cli');
+    const resolve = vi.spyOn(cliBuild, 'resolveCliBuild').mockReturnValue({
+      path: '/built-cli',
+    });
+    const create = vi
+      .spyOn(agentEnvironment, 'createAgentEnvironment')
+      .mockRejectedValue(new Error('stop before starting Docker'));
+    const runtime = localStackRuntime({ cliVersion: 'beta', mcpServers: {} });
+
+    await expect(runtime.startSession({ agent: 'codex' })).rejects.toThrow(
+      'stop before starting Docker'
+    );
+    expect(resolve).toHaveBeenCalledWith('../cli', undefined);
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        localStack: expect.objectContaining({ cliBuildPath: '/built-cli' }),
+      })
+    );
+  });
+
+  it('warns and keeps the eval pin', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const resolve = vi.spyOn(cliBuild, 'resolveCliBuild');
+    const create = vi
+      .spyOn(agentEnvironment, 'createAgentEnvironment')
+      .mockRejectedValue(new Error('stop before starting Docker'));
+    const runtime = localStackRuntime({
+      cliRevision: 'a'.repeat(40),
+      mcpServers: {},
+    });
+
+    await expect(
+      runtime.startSession({ agent: 'codex', cliVersion: '2.109.1' })
+    ).rejects.toThrow('stop before starting Docker');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('2.109.1'));
+    expect(resolve).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ cliVersion: '2.109.1' })
+    );
+  });
+});
 
 describe('localStackRuntime id', () => {
   it('ids as `local-stack` with no options', () => {

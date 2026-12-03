@@ -333,8 +333,8 @@ export interface LocalStackStatus {
  */
 export interface LocalStackEnvironmentMarker {
   runtime: 'local-stack';
-  /** The channel (`stable`/`beta`/`next`) the session's CLI version resolved from, when the runtime named one. */
-  channel?: 'stable' | 'beta' | 'next';
+  /** Release channel or source build used by the session. */
+  channel?: 'stable' | 'beta' | 'next' | 'source';
   cliVersion: string;
   docker: 'available' | 'no-daemon' | 'absent';
   /** The env vars the experiment set on the sandbox via `localStackRuntime({ env })`, when any. */

@@ -81,6 +81,41 @@ To configure this broadly across experiments and interfaces, set `mcpRevision` i
 > [!NOTE]
 > `SUPABASE_MCP_REPO_PATH` overrides `revision` on the machine running the eval.
 
+## Testing CLI changes
+
+Build the Linux CLI for your Docker engine from a local [CLI checkout](https://github.com/supabase/cli). Rebuild after edits, then run an existing CLI eval from the evals checkout:
+
+```bash
+bash packages/sandbox/build-cli.sh ../cli &&
+  SUPABASE_CLI_REPO_PATH=../cli pnpm eval -- --suite cli \
+    --experiment codex-gpt-6-luna-cli-stable --eval build-database-005-apply-schema-change --runs 1
+```
+
+You can also set `SUPABASE_CLI_REPO_PATH=../cli` in `.env`. Relative paths resolve from the evals repo root. Inspect the agent's CLI commands and output in the run's `result.json` under `results/`.
+
+To share a build in CI, add a separate experiment that sets a full commit SHA from `supabase/cli`. For example, save this as `experiments/cli/codex-gpt-6-luna-cli-source.experiment.ts` on your evals branch:
+
+```ts
+import { defineExperiment } from '@supabase-evals/core';
+import { localStackRuntime } from '@supabase-evals/sandbox';
+import { codexGpt6Luna } from '../presets.js';
+import { EVAL_ENV } from './lib/eval-env.js';
+import { skipUnlessCli } from './lib/skip.js';
+
+export default defineExperiment({
+  ...codexGpt6Luna,
+  localStack: localStackRuntime({
+    cliRevision: '<full CLI commit SHA>',
+    env: EVAL_ENV,
+  }),
+  skipEval: skipUnlessCli,
+});
+```
+
+Dispatch [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml) on that branch with the source experiment and a selected CLI eval. The runner builds the revision and records the SHA in Braintrust's `repo_sources`. Keep the source experiment out of the release schedule.
+
+Source builds apply when the runner preinstalls the CLI. `SUPABASE_CLI_REPO_PATH` takes precedence over `cliRevision`. An eval's own `cliVersion` pin wins and emits a warning when a source build was requested.
+
 ## Submitting evals for review
 
 Before submitting an eval for review, try running it locally to sanity check that it can complete without errors. It's okay if agents fail the eval, we just don't want them to be scored unfairly for framework limitations.
