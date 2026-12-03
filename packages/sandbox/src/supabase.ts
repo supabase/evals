@@ -166,7 +166,7 @@ export async function installSupabaseCli(
       return version;
     } catch (cause) {
       throw new Error(
-        `Cannot install CLI build at ${cliBuildPath}. Rebuild it with packages/sandbox/build-cli.sh (see CONTRIBUTING.md).`,
+        `Cannot install CLI build at ${cliBuildPath}. Run pnpm build:cli from the evals repo root (see CONTRIBUTING.md).`,
         { cause }
       );
     }

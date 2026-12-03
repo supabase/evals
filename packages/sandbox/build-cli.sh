@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-checkout=$(cd "${1:?Pass the supabase/cli checkout path}" && pwd -P)
+checkout_path=${1:-$(node --env-file-if-exists=.env -p 'process.env.SUPABASE_CLI_REPO_PATH?.trim() || "../cli"')}
+checkout=$(cd "$checkout_path" && pwd -P)
 script_dir=$(cd "$(dirname "$0")" && pwd -P)
 output="$checkout/apps/cli/dist/eval-linux"
 if [[ ! -f "$checkout/apps/cli/package.json" || ! -f "$checkout/apps/cli-go/go.mod" ]]; then

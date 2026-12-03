@@ -44,7 +44,7 @@ function cliBuildPath(checkout: string): string {
   );
   if (missing) {
     throw new Error(
-      `CLI build is missing ${join(path, missing)}. Rebuild it with packages/sandbox/build-cli.sh (see CONTRIBUTING.md).`
+      `CLI build is missing ${join(path, missing)}. Run pnpm build:cli from the evals repo root (see CONTRIBUTING.md).`
     );
   }
   return path;
@@ -71,7 +71,7 @@ async function buildRevision(commitSha: string): Promise<CliBuild> {
     await exec('git', ['checkout', '--detach', commitSha], {
       cwd: checkout,
     });
-    await exec('bash', [buildScript, checkout], {
+    await exec(buildScript, [checkout], {
       maxBuffer: 16 * 1024 * 1024,
     });
     const path = cliBuildPath(checkout);

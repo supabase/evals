@@ -85,22 +85,29 @@ To configure this broadly across experiments and interfaces, set `mcpRevision` i
 
 ### Run local changes
 
-After editing your [CLI checkout](https://github.com/supabase/cli), run this from the evals checkout to build Linux binaries for the sandbox.
+Clone [the CLI repo](https://github.com/supabase/cli) and add its root to this repo's `.env`.
+
+```dotenv
+SUPABASE_CLI_REPO_PATH=../cli
+```
+
+After editing the CLI, run this from the evals checkout to build Linux binaries for the sandbox.
 
 ```bash
-bash packages/sandbox/build-cli.sh ../cli
+pnpm build:cli
 ```
+
+The build command defaults to `../cli` when the variable is unset. Set the variable to use the local build in your evals.
 
 After the build succeeds, run the eval.
 
 ```bash
-SUPABASE_CLI_REPO_PATH=../cli \
 pnpm eval -- \
   --eval build-database-005-apply-schema-change \
   --experiment codex-gpt-6-luna-cli-stable
 ```
 
-You can also set `SUPABASE_CLI_REPO_PATH=../cli` in `.env`. Relative paths resolve from the evals repo root. Inspect the agent's CLI commands and output in the run's `result.json` under `results/`.
+Relative paths resolve from the evals repo root. Inspect the agent's CLI commands and output in the run's `result.json` under `results/`.
 
 ### Run a commit in CI
 
