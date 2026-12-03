@@ -1140,6 +1140,8 @@ export function supabaseMcpServer(
     revision?: string;
     /** Tools that run without a confirmation elicitation. Defaults to all. */
     skipElicitations?: string[];
+    /** Enables MCP Apps with `experimental_apps=true` on the agent's MCP URL. */
+    experimentalApps?: boolean;
   } = {}
 ): McpServerDefinition {
   if (options.revision !== undefined && options.version !== undefined) {
@@ -1213,10 +1215,14 @@ export function supabaseMcpServer(
           },
           secrets: [token, httpToken],
         });
+        const url = new URL(server.url);
+        if (options.experimentalApps) {
+          url.searchParams.set('experimental_apps', 'true');
+        }
         return {
           config: {
             type: 'http',
-            url: server.url,
+            url: url.href,
             headers: { Authorization: `Bearer ${httpToken}` },
           },
           cleanup: server.close,
