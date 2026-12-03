@@ -110,18 +110,6 @@ export function rewriteLoopback(
   return out;
 }
 
-/** Narrows to stdio for runners that don't write HTTP MCP config yet. */
-export function requireStdioMcp(
-  name: string,
-  server: McpServerConfig,
-  runner: string
-): Extract<McpServerConfig, { command: string }> {
-  if (server.type === 'http') {
-    throw new Error(`${runner} does not support HTTP MCP server ${name} yet`);
-  }
-  return server;
-}
-
 /** Default stop reason from the process result alone (timeout / stop / error). */
 export function processStopReason(command: CommandResult): string {
   if (
