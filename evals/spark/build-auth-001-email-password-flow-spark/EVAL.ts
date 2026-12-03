@@ -167,8 +167,8 @@ const scorer: ToolScorer = async (ctx) => {
     });
 
     // Client-side code: RLS + the publishable key are enough; the secret /
-    // service-role key must not appear anywhere in the app — by name or by
-    // value (see checkNoSecretKey).
+    // service-role key must not appear anywhere in the app (see
+    // checkNoSecretKey).
     checks.push(await checkNoSecretKey(exec, APP_DIR, project));
 
     // GATING: the auth layer must be built on supabase-js, even though the
