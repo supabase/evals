@@ -57,6 +57,7 @@ export const agentHarnessIdSchema = z.enum([
   'codex',
   'grok',
   'opencode',
+  'pi',
 ]);
 export type AgentHarnessId = z.infer<typeof agentHarnessIdSchema>;
 
