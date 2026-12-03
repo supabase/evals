@@ -51,45 +51,44 @@ async function buildRevision(revision: string): Promise<CliBuild> {
   const checkout = realpathSync(mkdtempSync(join(tmpdir(), 'eval-cli-')));
   const removeCheckout = () =>
     rmSync(checkout, { recursive: true, force: true });
+
   try {
     await exec('git', ['check-ref-format', '--allow-onelevel', revision]);
     console.log(`Building supabase/cli at ${revision}`);
-    await exec('git', ['init', '-q'], { cwd: checkout });
-    await exec(
-      'git',
-      [
-        'fetch',
-        '--depth=1',
-        '--',
-        'https://github.com/supabase/cli.git',
-        revision,
-      ],
-      { cwd: checkout }
-    );
-    await exec('git', ['checkout', '--detach', 'FETCH_HEAD'], {
-      cwd: checkout,
-    });
-    const { stdout } = await exec('git', ['rev-parse', 'HEAD'], {
-      cwd: checkout,
-    });
+
+    const gitOptions = { cwd: checkout };
+    const fetchArgs = [
+      'fetch',
+      '--depth=1',
+      '--',
+      'https://github.com/supabase/cli.git',
+      revision,
+    ];
+    await exec('git', ['init', '-q'], gitOptions);
+    await exec('git', fetchArgs, gitOptions);
+    await exec('git', ['checkout', '--detach', 'FETCH_HEAD'], gitOptions);
+
+    const { stdout } = await exec('git', ['rev-parse', 'HEAD'], gitOptions);
     const commitSha = stdout.trim();
     console.log(`Resolved CLI revision ${revision} to ${commitSha}`);
+
     await exec(buildScript, [checkout], {
       maxBuffer: 16 * 1024 * 1024,
     });
+
     const path = cliBuildPath(checkout);
     process.once('exit', removeCheckout);
     return { path, commitSha };
   } catch (cause) {
     removeCheckout();
-    const output =
-      cause instanceof Error &&
-      'stdout' in cause &&
-      typeof cause.stdout === 'string'
-        ? cause.stdout.trim().slice(-4000)
-        : '';
+
+    const message = cause instanceof Error ? cause.message : String(cause);
+    const stdout =
+      cause instanceof Error && 'stdout' in cause ? cause.stdout : undefined;
+    const output = typeof stdout === 'string' ? stdout.trim().slice(-4000) : '';
+
     throw new Error(
-      `Failed to build supabase/cli at ${revision}: ${cause instanceof Error ? cause.message : String(cause)}${output ? `\n${output}` : ''}`,
+      `Failed to build supabase/cli at ${revision}: ${message}${output ? `\n${output}` : ''}`,
       { cause }
     );
   }

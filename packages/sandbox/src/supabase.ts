@@ -152,11 +152,14 @@ export async function installSupabaseCli(
           `/tmp/${binary}`
         );
       }
-      const result = await sandbox.runShellAsRoot(
-        'install -m 0755 /tmp/supabase /tmp/supabase-go /usr/bin/ && ' +
-          'rm /tmp/supabase /tmp/supabase-go && ' +
-          '/usr/bin/supabase-go --help >/dev/null && /usr/bin/supabase --version'
-      );
+
+      const result = await sandbox.runShellAsRoot(`
+        install -m 0755 /tmp/supabase /tmp/supabase-go /usr/bin/ &&
+        rm /tmp/supabase /tmp/supabase-go &&
+        /usr/bin/supabase-go --help >/dev/null &&
+        /usr/bin/supabase --version
+      `);
+
       const version = result.stdout.trim();
       if (!result.ok || !version) {
         throw new Error(

@@ -181,6 +181,7 @@ export function localStackRuntime(
       // Stamped before setup so it's comparable with the scorer's PID-1 fallback.
       const sessionStartedMs = Date.now();
       const docker = options.docker ?? 'available';
+
       const cliRepoPath = process.env.SUPABASE_CLI_REPO_PATH?.trim();
       if (cliVersion !== undefined && (cliRepoPath || options.cliRevision)) {
         console.warn(
@@ -192,6 +193,7 @@ export function localStackRuntime(
           ? await resolveCliBuild(cliRepoPath, options.cliRevision)
           : undefined;
       if (cliBuild) console.log(`Using CLI build at ${cliBuild.path}`);
+
       const releaseChannel =
         cliVersion === undefined &&
         options.cliVersion !== undefined &&
@@ -205,6 +207,7 @@ export function localStackRuntime(
           ? undefined
           : await resolveCliVersionOption(options.cliVersion)) ??
         SUPABASE_CLI_VERSION;
+
       const cliRepoSources =
         cliBuild?.commitSha && options.cliRevision
           ? {
