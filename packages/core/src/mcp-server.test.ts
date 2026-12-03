@@ -237,6 +237,31 @@ describe('supabaseMcpServer().createConfig', () => {
       rmSync(linkDir, { recursive: true, force: true });
     }
   });
+
+  it('adds experimental_apps to the agent URL when experimentalApps is true', async () => {
+    clearEnv();
+    const { config, launched } = await launch(
+      { version: '0.22.0', experimentalApps: true },
+      { apiUrl: 'http://api.test' }
+    );
+    expect(config).toMatchObject({
+      type: 'http',
+      url: 'http://127.0.0.1:4321/mcp?experimental_apps=true',
+    });
+    expect(launched.args).not.toContain('--experimental-apps');
+  });
+
+  it('launches a package URL version directly with npx -y', async () => {
+    clearEnv();
+    const previewUrl =
+      'https://pkg.pr.new/@supabase/mcp-server-supabase@6fe2402';
+    const { launched } = await launch(
+      { version: previewUrl },
+      { apiUrl: 'http://api.test' }
+    );
+    expect(launched.command).toBe('npx');
+    expect(launched.args.slice(0, 2)).toEqual(['-y', previewUrl]);
+  });
 });
 
 describe('supabaseMcpServer feedback redirect', () => {
