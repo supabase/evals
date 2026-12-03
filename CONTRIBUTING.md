@@ -83,15 +83,26 @@ To configure this broadly across experiments and interfaces, set `mcpRevision` i
 
 ## Testing CLI changes
 
-Build the Linux CLI for your Docker engine from a local [CLI checkout](https://github.com/supabase/cli). Rebuild after edits, then run an existing CLI eval from the evals checkout:
+### Run local changes
+
+After editing your [CLI checkout](https://github.com/supabase/cli), run this from the evals checkout to build Linux binaries for the sandbox.
 
 ```bash
-bash packages/sandbox/build-cli.sh ../cli &&
-  SUPABASE_CLI_REPO_PATH=../cli pnpm eval -- --suite cli \
-    --experiment codex-gpt-6-luna-cli-stable --eval build-database-005-apply-schema-change --runs 1
+bash packages/sandbox/build-cli.sh ../cli
+```
+
+After the build succeeds, run the eval.
+
+```bash
+SUPABASE_CLI_REPO_PATH=../cli \
+pnpm eval -- \
+  --eval build-database-005-apply-schema-change \
+  --experiment codex-gpt-6-luna-cli-stable
 ```
 
 You can also set `SUPABASE_CLI_REPO_PATH=../cli` in `.env`. Relative paths resolve from the evals repo root. Inspect the agent's CLI commands and output in the run's `result.json` under `results/`.
+
+### Run a commit in CI
 
 To share a build in CI, add a separate experiment that sets a full commit SHA from `supabase/cli`. For example, save this as `experiments/cli/codex-gpt-6-luna-cli-source.experiment.ts` on your evals branch:
 
