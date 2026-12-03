@@ -205,14 +205,15 @@ export function localStackRuntime(
           ? undefined
           : await resolveCliVersionOption(options.cliVersion)) ??
         SUPABASE_CLI_VERSION;
-      const cliRepoSources = cliBuild?.commitSha && options.cliRevision
-        ? {
-            'supabase/cli': {
-              revision: options.cliRevision,
-              commitSha: cliBuild.commitSha,
-            },
-          }
-        : undefined;
+      const cliRepoSources =
+        cliBuild?.commitSha && options.cliRevision
+          ? {
+              'supabase/cli': {
+                revision: options.cliRevision,
+                commitSha: cliBuild.commitSha,
+              },
+            }
+          : undefined;
 
       if (docker === 'available') {
         const mcp = await resolveMcpServers(options, hosted);
