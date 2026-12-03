@@ -23,9 +23,6 @@ export function resolveCliBuild(
 ): CliBuild | Promise<CliBuild> | undefined {
   if (repoPath) return { path: cliBuildPath(resolve(root, repoPath)) };
   if (!revision) return undefined;
-  if (!/^[a-f0-9]{40}$/.test(revision)) {
-    throw new Error('cliRevision must be a full supabase/cli commit SHA');
-  }
 
   const cached = builds.get(revision);
   if (cached) return cached;
@@ -50,12 +47,13 @@ function cliBuildPath(checkout: string): string {
   return path;
 }
 
-async function buildRevision(commitSha: string): Promise<CliBuild> {
+async function buildRevision(revision: string): Promise<CliBuild> {
   const checkout = realpathSync(mkdtempSync(join(tmpdir(), 'eval-cli-')));
   const removeCheckout = () =>
     rmSync(checkout, { recursive: true, force: true });
   try {
-    console.log(`Building supabase/cli at ${commitSha}`);
+    await exec('git', ['check-ref-format', '--allow-onelevel', revision]);
+    console.log(`Building supabase/cli at ${revision}`);
     await exec('git', ['init', '-q'], { cwd: checkout });
     await exec(
       'git',
@@ -64,13 +62,18 @@ async function buildRevision(commitSha: string): Promise<CliBuild> {
         '--depth=1',
         '--',
         'https://github.com/supabase/cli.git',
-        commitSha,
+        revision,
       ],
       { cwd: checkout }
     );
-    await exec('git', ['checkout', '--detach', commitSha], {
+    await exec('git', ['checkout', '--detach', 'FETCH_HEAD'], {
       cwd: checkout,
     });
+    const { stdout } = await exec('git', ['rev-parse', 'HEAD'], {
+      cwd: checkout,
+    });
+    const commitSha = stdout.trim();
+    console.log(`Resolved CLI revision ${revision} to ${commitSha}`);
     await exec(buildScript, [checkout], {
       maxBuffer: 16 * 1024 * 1024,
     });
@@ -86,7 +89,7 @@ async function buildRevision(commitSha: string): Promise<CliBuild> {
         ? cause.stdout.trim().slice(-4000)
         : '';
     throw new Error(
-      `Failed to build supabase/cli at ${commitSha}: ${cause instanceof Error ? cause.message : String(cause)}${output ? `\n${output}` : ''}`,
+      `Failed to build supabase/cli at ${revision}: ${cause instanceof Error ? cause.message : String(cause)}${output ? `\n${output}` : ''}`,
       { cause }
     );
   }

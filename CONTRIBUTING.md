@@ -109,9 +109,9 @@ pnpm eval -- \
 
 Relative paths resolve from the evals repo root. Inspect the agent's CLI commands and output in the run's `result.json` under `results/`.
 
-### Run a commit in CI
+### Run a revision in CI
 
-To share a build in CI, add a separate experiment that sets a full commit SHA from `supabase/cli`. For example, save this as `experiments/cli/codex-gpt-6-luna-cli-source.experiment.ts` on your evals branch:
+Set `cliRevision` in your experiment to a full commit SHA (recommended), branch, or tag from `supabase/cli`.
 
 ```ts
 import { defineExperiment } from '@supabase-evals/core';
@@ -130,7 +130,7 @@ export default defineExperiment({
 });
 ```
 
-Dispatch [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml) on that branch with the source experiment and a selected CLI eval. The runner builds the revision and records the SHA in Braintrust's `repo_sources`. Keep the source experiment out of the release schedule.
+Dispatch [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml) on your evals branch with the experiment and a CLI eval. Braintrust's `repo_sources` records the requested revision and the commit SHA it resolved to. Keep runs against source builds out of release regression trends.
 
 Source builds apply when the runner preinstalls the CLI. `SUPABASE_CLI_REPO_PATH` takes precedence over `cliRevision`. An eval's own `cliVersion` pin wins and emits a warning when a source build was requested.
 

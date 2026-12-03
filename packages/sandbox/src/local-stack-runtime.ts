@@ -63,7 +63,7 @@ export interface LocalStackRuntimeOptions {
    * `cliVersion:` frontmatter pin always wins over this option.
    */
   cliVersion?: CliChannel | (string & {});
-  /** Full supabase/cli commit SHA. SUPABASE_CLI_REPO_PATH takes precedence. */
+  /** Branch, tag, or full commit SHA. SUPABASE_CLI_REPO_PATH takes precedence. */
   cliRevision?: string;
   /**
    * Supabase MCP feature groups to expose to the agent when the eval links to
@@ -205,10 +205,10 @@ export function localStackRuntime(
           ? undefined
           : await resolveCliVersionOption(options.cliVersion)) ??
         SUPABASE_CLI_VERSION;
-      const cliRepoSources = cliBuild?.commitSha
+      const cliRepoSources = cliBuild?.commitSha && options.cliRevision
         ? {
             'supabase/cli': {
-              revision: cliBuild.commitSha,
+              revision: options.cliRevision,
               commitSha: cliBuild.commitSha,
             },
           }
