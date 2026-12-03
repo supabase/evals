@@ -47,8 +47,9 @@ function modelProviderForAgent(id: AgentRunner['id']): ModelProvider {
     case 'grok':
       return 'spacexai';
     case 'opencode':
+    case 'pi':
       throw new Error(
-        'opencode is multi-provider; its runner sets `modelProvider` from the model id'
+        `${id} is multi-provider; its runner sets \`modelProvider\` from the model id`
       );
     case 'ai-sdk':
       throw new Error('ai-sdk agents are not created through createCliAgent');
