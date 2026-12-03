@@ -1,29 +1,25 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { listen, type ListenResult } from '@supabase-evals/platform-lite';
-import { Hono } from 'hono';
-import { proxy } from 'hono/proxy';
 
 const READY_TIMEOUT_MS = 120_000;
 const EXIT_TIMEOUT_MS = 5_000;
 const READY_LINE = /listening on (http:\/\/\S+)/;
 
-export type McpHttpGateway = {
+export type McpHttpServer = {
   /** Loopback MCP endpoint; `rewriteLoopback` retargets it for sandboxes. */
   url: string;
   close(): Promise<void>;
 };
 
 /**
- * Runs `mcp-server-supabase --http` on the host and proxies it on `hostname`,
- * so sandboxed agents reach one host-side server instead of spawning their own.
+ * Runs `mcp-server-supabase --http` on the host, so sandboxed agents reach one
+ * host-side server instead of spawning their own.
  */
-export async function startMcpHttpGateway(options: {
+export async function startMcpHttpServer(options: {
   command: string;
   args: string[];
   env?: Record<string, string>;
-  hostname?: string;
-}): Promise<McpHttpGateway> {
+}): Promise<McpHttpServer> {
   // Own process group, so closing stops npx and its node child.
   const child = spawn(
     options.command,
@@ -50,38 +46,14 @@ export async function startMcpHttpGateway(options: {
     clearTimeout(timer);
   };
 
-  let upstream: string;
+  let url: string;
   try {
-    upstream = await waitForReady(child, exited);
+    url = await waitForReady(child, exited);
   } catch (err) {
     await stopServer();
     throw err;
   }
-
-  // The server binds 127.0.0.1 and rejects non-loopback Host headers.
-  // https://github.com/supabase/mcp/blob/9092ab9055509fcdfbedcb75edf02d9412feed37/packages/mcp-server-supabase/src/transports/local-http-entry.ts#L127-L131
-  const app = new Hono().all('*', (c) => {
-    const { search } = new URL(c.req.url);
-    return proxy(`${upstream}${search}`, {
-      ...c.req,
-      headers: { ...c.req.header(), host: undefined },
-    });
-  });
-  let gateway: ListenResult;
-  try {
-    gateway = await listen(app, { hostname: options.hostname });
-  } catch (err) {
-    await stopServer();
-    throw err;
-  }
-
-  return {
-    url: `http://127.0.0.1:${gateway.port}/mcp`,
-    async close() {
-      gateway.close();
-      await stopServer();
-    },
-  };
+  return { url, close: stopServer };
 }
 
 function waitForReady(

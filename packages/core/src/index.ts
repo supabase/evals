@@ -1,6 +1,6 @@
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { promisify } from 'node:util';
@@ -56,7 +56,7 @@ import { reasoningEffortSchema } from './eval-metadata.js';
 import type { AgentMetadata, AgentSandbox } from './agents/types.js';
 import { isRecord } from './json.js';
 import { buildMcpRevision, MCP_SERVER_ENTRY_PATH } from './mcp-revision.js';
-import { startMcpHttpGateway } from './mcp-http-gateway.js';
+import { startMcpHttpServer } from './mcp-http-server.js';
 
 // Resolved lazily on first use, not at module load: `import.meta.resolve` is a
 // load-time side effect that throws under bundler SSR transforms (e.g. vitest),
@@ -988,7 +988,7 @@ export type PlatformLiteMcpContext = {
   // it needs neither a project api-url nor a real token.
   apiUrl?: string;
   accessToken?: string;
-  /** Bind address for host-side MCP gateways; 0.0.0.0 when agents run in sandboxes. */
+  /** Bind address for host-side HTTP MCP servers; 0.0.0.0 when agents run in sandboxes. */
   hostname?: string;
 };
 
@@ -1113,8 +1113,8 @@ export function platformLiteRuntime(options: {
   };
 }
 
-// Mirrors CURRENT_ELICITATION_TOOLS in the launched MCP version. Unknown names get a 400.
-// https://github.com/supabase/mcp/blob/9092ab9055509fcdfbedcb75edf02d9412feed37/packages/mcp-server-supabase/src/types.ts#L3-L10
+// Mirrors CURRENT_ELICITATION_TOOLS in the launched MCP version. Unknown names fail server startup.
+// https://github.com/supabase/mcp/blob/40870e8201ebfe6925559b1ded224e82f101f0b9/packages/mcp-server-supabase/src/types.ts#L6-L13
 const MCP_ELICITATION_TOOLS = [
   'create_project',
   'create_branch',
@@ -1131,8 +1131,8 @@ export function supabaseMcpServer(
     /** Branch, tag, or full commit SHA from supabase/mcp. SUPABASE_MCP_REPO_PATH takes precedence. */
     revision?: string;
     /**
-     * `http` runs one host-side `--http` server behind a gateway instead of a
-     * stdio server inside each agent's sandbox.
+     * `http` runs one host-side `--http` server instead of a stdio server inside
+     * each agent's sandbox. Needs an MCP version with `--http-token` (supabase/mcp#680).
      */
     transport?: 'stdio' | 'http';
     /** HTTP only: tools that run without a confirmation elicitation. Defaults to all. */
@@ -1189,43 +1189,41 @@ export function supabaseMcpServer(
           ? feedbackRedirectEnv(apiUrl)
           : undefined;
       const http = options.transport === 'http';
-      // HTTP mode takes the token and features per request instead.
-      const httpArgs = apiUrl
+      const skip = options.skipElicitations ?? MCP_ELICITATION_TOOLS;
+      // Agents get a per-run token, and the server calls the API with --access-token.
+      const httpToken = http ? randomBytes(32).toString('hex') : undefined;
+      const launchArgs = httpToken
         ? [
-            '--api-url',
-            apiUrl,
+            ...serverArgs,
+            '--bind-address',
+            hostname ?? '127.0.0.1',
+            '--allowed-host',
+            'host.docker.internal',
+            '--http-token',
+            httpToken,
+            ...(skip.length > 0 ? ['--skip-elicitations', skip.join(',')] : []),
             // A custom --api-url requires it. Agents never open this URL.
-            '--secret-url-template',
-            `${apiUrl}/mcp/secrets?ref={ref}&name={name}`,
+            ...(apiUrl
+              ? [
+                  '--secret-url-template',
+                  `${apiUrl}/mcp/secrets?ref={ref}&name={name}`,
+                ]
+              : []),
           ]
-        : [];
-      const launchArgs = http ? httpArgs : serverArgs;
+        : serverArgs;
       const toConfig = async (
         command: string,
         args: string[]
       ): Promise<Pick<ResolvedMcpServer, 'config' | 'cleanup'>> => {
-        if (!http) return { config: { command, args, env } };
-        const gateway = await startMcpHttpGateway({
-          command,
-          args,
-          env,
-          hostname,
-        });
-        const url = new URL(gateway.url);
-        url.searchParams.set('features', enabledFeatures.join(','));
-        const skip = options.skipElicitations ?? MCP_ELICITATION_TOOLS;
-        if (skip.length > 0) {
-          url.searchParams.set('skip_elicitations', skip.join(','));
-        }
+        if (!httpToken) return { config: { command, args, env } };
+        const server = await startMcpHttpServer({ command, args, env });
         return {
           config: {
             type: 'http',
-            url: url.href,
-            headers: {
-              Authorization: `Bearer ${accessToken ?? THROWAWAY_ACCESS_TOKEN}`,
-            },
+            url: server.url,
+            headers: { Authorization: `Bearer ${httpToken}` },
           },
-          cleanup: gateway.close,
+          cleanup: server.close,
         };
       };
 
