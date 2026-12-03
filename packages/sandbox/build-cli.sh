@@ -39,9 +39,7 @@ docker run --rm \
       tar -xf - -C /src
     cd /src
     pnpm install --frozen-lockfile
-    pnpm --dir apps/cli-go build
-    pnpm --dir apps/cli build:go-sidecar
-    pnpm --dir apps/cli build:binary
+    pnpm exec turbo run supabase#build
     install -m 0755 apps/cli/dist/supabase apps/cli/dist/supabase-go /out/
   '
 
