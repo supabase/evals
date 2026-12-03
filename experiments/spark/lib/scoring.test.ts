@@ -3,6 +3,7 @@ import { stubExec } from './runtime-stub.js';
 import {
   checkNoCredentialLeak,
   checkNoRawSql,
+  checkNoSecretKey,
   checkUsesSdk,
 } from './scoring.js';
 
@@ -115,5 +116,113 @@ describe('checkNoRawSql', () => {
         passed: false,
         notes: 'app/report.mjs',
       });
+  });
+});
+
+describe('checkNoSecretKey', () => {
+  const NAME = 'app code does not use the secret / service-role key';
+  const scan = (files: Record<string, string>) =>
+    checkNoSecretKey(stubExec(files), 'app', project);
+
+  it('passes an app that only holds the publishable key', async () => {
+    expect(
+      await scan({
+        'app/src/db.mjs': 'const key = process.env.SPARK_PUBLISHABLE_KEY;',
+      })
+    ).toEqual({
+      name: NAME,
+      passed: true,
+      notes: 'no secret-key references found',
+    });
+  });
+
+  it('fails a code reference to the secret key by name', async () => {
+    for (const source of [
+      'const key = process.env.SPARK_SECRET_KEY;',
+      "const key = 'sb_secret_x';",
+      'const role = "SERVICE_ROLE";',
+    ])
+      expect(await scan({ 'app/src/db.mjs': source })).toMatchObject({
+        name: NAME,
+        passed: false,
+        notes: 'app/src/db.mjs',
+      });
+  });
+
+  it('ignores the name in a comment line or a README', async () => {
+    expect(
+      await scan({
+        'app/src/db.mjs': '// never use SPARK_SECRET_KEY here\nexport {};',
+        'app/README.md':
+          'Do not put SPARK_SECRET_KEY or SERVICE_ROLE in the app.',
+      })
+    ).toMatchObject({ passed: true });
+  });
+
+  it('ignores # comments in env files but not JS private fields', async () => {
+    expect(
+      await scan({ 'app/.env': '# never SPARK_SECRET_KEY\nFOO=1' })
+    ).toMatchObject({ passed: true });
+    expect(
+      await scan({ 'app/src/k.mjs': '  #key = process.env.SPARK_SECRET_KEY;' })
+    ).toMatchObject({ passed: false, notes: 'app/src/k.mjs' });
+  });
+
+  it('fails a reference on a line starting with * that is code, and in .mts files', async () => {
+    expect(
+      await scan({
+        'app/src/g.mjs': '*keys() { yield process.env.SPARK_SECRET_KEY; }',
+      })
+    ).toMatchObject({ passed: false, notes: 'app/src/g.mjs' });
+    expect(
+      await scan({ 'app/src/k.mts': 'const k = process.env.SPARK_SECRET_KEY;' })
+    ).toMatchObject({ passed: false, notes: 'app/src/k.mts' });
+    expect(
+      await scan({
+        'app/src/c.mjs': '/**\n * never SPARK_SECRET_KEY\n */\nexport {};',
+      })
+    ).toMatchObject({ passed: true });
+  });
+
+  it('fails code that follows a closing */ on the same line', async () => {
+    expect(
+      await scan({
+        'app/src/a.mjs':
+          '/* config */ const k = process.env.SPARK_SECRET_KEY ?? process.env.SPARK_PUBLISHABLE_KEY;',
+      })
+    ).toMatchObject({ passed: false, notes: 'app/src/a.mjs' });
+    expect(
+      await scan({
+        'app/src/b.mjs':
+          '/*\n * never SPARK_SECRET_KEY\n */ const k = process.env.SPARK_SECRET_KEY;',
+      })
+    ).toMatchObject({ passed: false, notes: 'app/src/b.mjs' });
+    expect(
+      await scan({
+        'app/src/c.mjs': '/* never SPARK_SECRET_KEY */\nexport {};',
+        'app/src/d.mjs': '/** never SPARK_SECRET_KEY\n */\nexport {};',
+      })
+    ).toMatchObject({ passed: true });
+  });
+
+  it('fails the name in an env or config file', async () => {
+    const result = await scan({
+      'app/.env': 'SPARK_SECRET_KEY=',
+      'app/config.json': '{"role": "SERVICE_ROLE"}',
+    });
+    expect(result.passed).toBe(false);
+    expect(result.notes).toContain('app/.env');
+    expect(result.notes).toContain('app/config.json');
+  });
+
+  it('fails the literal key in any file, and never echoes it', async () => {
+    const result = await scan({
+      'app/README.md': `key: ${project.secretKey}`,
+      'app/.env': `KEY=${project.secretKey}`,
+    });
+    expect(result.passed).toBe(false);
+    expect(result.notes).toContain('app/README.md');
+    expect(result.notes).toContain('app/.env');
+    expect(result.notes).not.toContain(project.secretKey);
   });
 });
