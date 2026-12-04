@@ -101,6 +101,60 @@ it('getClient uses the publishable key, client the secret key', async () => {
   });
 });
 
+it('retries a server error but not a client error', async () => {
+  let queries = 0;
+  const result = await sparkScorer(
+    (ctx) => ctx.query('select 1'),
+    () =>
+      ++queries > 1
+        ? Response.json([{ value: 1 }])
+        : new Response('busy', { status: 503 })
+  );
+  expect(result).toEqual({ rows: [{ value: 1 }] });
+
+  queries = 0;
+  await expect(
+    sparkScorer(
+      (ctx) => ctx.query('select nope'),
+      () => {
+        queries++;
+        return new Response('syntax error', { status: 400 });
+      }
+    )
+  ).rejects.toThrow('(400)');
+  expect(queries).toBe(1);
+});
+
+it('does not retry a 200 response with an invalid body', async () => {
+  let queries = 0;
+  await expect(
+    sparkScorer(
+      (ctx) => ctx.query('select 1'),
+      () => {
+        queries++;
+        return Response.json({ not: 'rows' });
+      }
+    )
+  ).rejects.toThrow();
+  expect(queries).toBe(1);
+});
+
+it('retries a connection drop while reading a 200 body', async () => {
+  let queries = 0;
+  const result = await sparkScorer(
+    (ctx) => ctx.query('select 1'),
+    () =>
+      ++queries > 1
+        ? Response.json([{ value: 1 }])
+        : new Response(
+            new ReadableStream({
+              start: (controller) => controller.error(new Error('dropped')),
+            })
+          )
+  );
+  expect(result).toEqual({ rows: [{ value: 1 }] });
+});
+
 it('rejects configuration and unsupported fixtures before provisioning', async () => {
   const fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
