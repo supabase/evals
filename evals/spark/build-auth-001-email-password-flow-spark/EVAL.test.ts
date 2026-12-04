@@ -146,16 +146,6 @@ describe('email + password flow scorer', () => {
     }
   );
 
-  it('fails the secret-key check when app code references the secret key', async () => {
-    const name = 'app code does not use the secret / service-role key';
-    for (const extra of [
-      `const key = 'sb_secret_abc';`,
-      `const key = process.env.SPARK_SECRET_KEY;`,
-      `// do not use SUPABASE_SERVICE_ROLE_KEY here`,
-    ])
-      expect(await score({ module: authModule({ extra }) })).toEqual([name]);
-  });
-
   it.each([
     // No SDK at all, commented out, or a different package with the same prefix.
     ['there is no SDK', `const client = {};`],
