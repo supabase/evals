@@ -122,7 +122,13 @@ describe('buildSkillsPrompt', () => {
     // Each CLI walks its own project scope and advertises the skills itself.
     // Our listing would duplicate that and name `files_read`, an ai-sdk-only
     // tool.
-    for (const agent of ['claude-code', 'codex', 'grok', 'opencode'] as const) {
+    for (const agent of [
+      'claude-code',
+      'codex',
+      'grok',
+      'opencode',
+      'pi',
+    ] as const) {
       expect(buildSkillsPrompt(agent, entries)).toBe('');
       expect(buildSkillsPrompt(agent, [])).toBe('');
     }
@@ -130,10 +136,10 @@ describe('buildSkillsPrompt', () => {
 });
 
 describe('buildSkillsAddCommand', () => {
-  it('installs for every CLI harness, source before the variadic --agent', () => {
+  it('installs one CLI harness per scope, source before the variadic --agent', () => {
     const command = buildSkillsAddCommand('/tmp/staging');
     expect(command).toBe(
-      "skills add '/tmp/staging' --agent claude-code codex grok opencode --skill '*' --copy --yes"
+      "skills add '/tmp/staging' --agent claude-code codex grok --skill '*' --copy --yes"
     );
     // --agent is variadic: it eats every following non-flag token. The source
     // dir must precede it (otherwise the CLI fails with "Missing required
@@ -147,12 +153,7 @@ describe('buildSkillsAddCommand', () => {
   it('names the agents explicitly rather than letting the CLI guess', () => {
     // With no --agent the CLI falls back to every agent it knows, littering
     // the exported workspace; the fallback is also install-order dependent.
-    expect(SKILLS_INSTALL_AGENTS).toEqual([
-      'claude-code',
-      'codex',
-      'grok',
-      'opencode',
-    ]);
+    expect(SKILLS_INSTALL_AGENTS).toEqual(['claude-code', 'codex', 'grok']);
     expect(buildSkillsAddCommand()).toContain('--agent');
   });
 });
@@ -247,7 +248,13 @@ describe('buildToolSurfaceAddendum', () => {
   it('is empty for every CLI agent, which never sees these tools', () => {
     // createCliAgent ignores `args.tools`; a CLI agent works the workspace with
     // its own built-in tools, so naming ours would describe tools it lacks.
-    for (const agent of ['claude-code', 'codex', 'grok', 'opencode'] as const) {
+    for (const agent of [
+      'claude-code',
+      'codex',
+      'grok',
+      'opencode',
+      'pi',
+    ] as const) {
       expect(buildToolSurfaceAddendum(agent)).toBe('');
       expect(buildToolSurfaceAddendum(agent, { skipCliInstall: true })).toBe(
         ''
