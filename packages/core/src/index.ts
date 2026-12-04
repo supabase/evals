@@ -1170,26 +1170,20 @@ export function supabaseMcpServer(
       }
       // Server flags are identical whether we launch the published package via
       // npx or a local build directly with node.
-      const serverArgs = [
-        // The server refuses to boot without a token; with only platform-
-        // independent features (docs) it never authenticates against the
-        // management API, so a well-formed throwaway is enough.
-        '--access-token',
-        accessToken ?? THROWAWAY_ACCESS_TOKEN,
-        '--features',
-        enabledFeatures.join(','),
-      ];
+      const serverArgs = ['--features', enabledFeatures.join(',')];
       // Only point the server at a platform when one is given. `docs` is
       // platform-independent (it queries the public docs GraphQL API), so a
       // docs-only server runs standalone with no `--api-url`.
       if (apiUrl) serverArgs.push('--api-url', apiUrl);
+      // The server needs a token to boot. Docs-only servers never call the API, so a throwaway works.
+      const token = accessToken ?? THROWAWAY_ACCESS_TOKEN;
       const env =
         apiUrl && enabledFeatures.includes('feedback')
           ? feedbackRedirectEnv(apiUrl)
           : undefined;
       const http = options.transport === 'http';
       const skip = options.skipElicitations ?? MCP_ELICITATION_TOOLS;
-      // Agents get a per-run token, and the server calls the API with --access-token.
+      // Agents get a per-run token, and the server calls the API with the access token.
       const httpToken = http ? randomBytes(32).toString('hex') : undefined;
       const launchArgs = httpToken
         ? [
@@ -1200,7 +1194,8 @@ export function supabaseMcpServer(
             'host.docker.internal',
             '--http-token',
             httpToken,
-            ...(skip.length > 0 ? ['--skip-elicitations', skip.join(',')] : []),
+            // Always fixed at startup, so an empty list still stops clients from setting skips.
+            `--skip-elicitations=${skip.join(',')}`,
             // A custom --api-url requires it. Agents never open this URL.
             ...(apiUrl
               ? [
@@ -1209,13 +1204,19 @@ export function supabaseMcpServer(
                 ]
               : []),
           ]
-        : serverArgs;
+        : ['--access-token', token, ...serverArgs];
       const toConfig = async (
         command: string,
         args: string[]
       ): Promise<Pick<ResolvedMcpServer, 'config' | 'cleanup'>> => {
         if (!httpToken) return { config: { command, args, env } };
-        const server = await startMcpHttpServer({ command, args, env });
+        // The env keeps the access token out of npm's logged argv.
+        const server = await startMcpHttpServer({
+          command,
+          args,
+          env: { ...env, SUPABASE_ACCESS_TOKEN: token },
+          secrets: [token, httpToken],
+        });
         return {
           config: {
             type: 'http',

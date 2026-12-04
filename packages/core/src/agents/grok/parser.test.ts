@@ -367,7 +367,7 @@ describe('grok runner', () => {
     expect(toml).toContain('command = "npx"');
     expect(toml).toContain('args = ["-y", "@supabase/mcp-server-supabase"]');
     expect(toml).toContain('[mcp_servers.supabase-mcp.env]');
-    expect(toml).toContain('SUPABASE_ACCESS_TOKEN = "sbp_test"');
+    expect(toml).toContain('"SUPABASE_ACCESS_TOKEN" = "sbp_test"');
   });
 
   it('writes HTTP MCP servers as a url with a nested headers table', () => {
@@ -381,7 +381,7 @@ describe('grok runner', () => {
     expect(toml).toContain('url = "http://host.docker.internal:4000/mcp"');
     expect(toml).not.toContain('command =');
     expect(toml).toContain('[mcp_servers.supabase-mcp.headers]');
-    expect(toml).toContain('Authorization = "Bearer sbp_test"');
+    expect(toml).toContain('"Authorization" = "Bearer sbp_test"');
   });
 
   it('disables the skills marketplace so no skill arrives over the network', () => {
