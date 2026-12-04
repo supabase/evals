@@ -28,8 +28,8 @@ export type SparkStubHandler = (
  * report and a judge that passes; override any of them through `context`.
  * Removes the stub when done.
  */
-export async function sparkScorer(
-  scorer: ToolScorer,
+export async function sparkScorer<T>(
+  scorer: (ctx: ToolEvalContext) => Promise<T>,
   handler: SparkStubHandler,
   context: Partial<ToolEvalContext> = {}
 ) {
