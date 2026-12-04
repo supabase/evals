@@ -1129,6 +1129,7 @@ const MCP_ELICITATION_TOOLS = [
 export function supabaseMcpServer(
   options: {
     features?: string[];
+    /** npm version or tag, or a package URL such as a pkg.pr.new preview. */
     version?: string;
     /** Branch, tag, or full commit SHA from supabase/mcp. SUPABASE_MCP_REPO_PATH takes precedence. */
     revision?: string;
@@ -1139,6 +1140,8 @@ export function supabaseMcpServer(
     transport?: 'stdio' | 'http';
     /** HTTP only: tools that run without a confirmation elicitation. Defaults to all. */
     skipElicitations?: string[];
+    /** Enables MCP Apps: `--experimental-apps` over stdio, `experimental_apps=true` over HTTP. */
+    experimentalApps?: boolean;
   } = {}
 ): McpServerDefinition {
   if (options.revision !== undefined && options.version !== undefined) {
@@ -1207,7 +1210,12 @@ export function supabaseMcpServer(
                 ]
               : []),
           ]
-        : ['--access-token', token, ...serverArgs];
+        : [
+            '--access-token',
+            token,
+            ...serverArgs,
+            ...(options.experimentalApps ? ['--experimental-apps'] : []),
+          ];
       const toConfig = async (
         command: string,
         args: string[]
@@ -1220,10 +1228,14 @@ export function supabaseMcpServer(
           env: { ...env, SUPABASE_ACCESS_TOKEN: token },
           secrets: [token, httpToken],
         });
+        const url = new URL(server.url);
+        if (options.experimentalApps) {
+          url.searchParams.set('experimental_apps', 'true');
+        }
         return {
           config: {
             type: 'http',
-            url: server.url,
+            url: url.href,
             headers: { Authorization: `Bearer ${httpToken}` },
           },
           cleanup: server.close,
@@ -1281,10 +1293,11 @@ export function supabaseMcpServer(
             };
       }
 
+      const isPackageUrl = /^https?:\/\//.test(version);
       return toConfig('npx', [
-        // No TTY on the host to confirm a package install.
-        ...(http ? ['-y'] : []),
-        `@supabase/mcp-server-supabase@${version}`,
+        // No TTY to confirm installing on the host or from a package URL.
+        ...(http || isPackageUrl ? ['-y'] : []),
+        isPackageUrl ? version : `@supabase/mcp-server-supabase@${version}`,
         ...launchArgs,
       ]);
     },
