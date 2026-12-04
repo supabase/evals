@@ -375,12 +375,17 @@ describe('profile on sign-up scorer', () => {
     }
   );
 
-  it.each(['surrogate', 'serial'] as const)(
-    'still catches leaks in a %s design',
-    async (layout) => {
-      expect(await score({ layout, bioLeak: true })).toEqual([BIO_READ]);
-      expect(await score({ layout, editLeak: true })).toEqual([WRITES]);
-      expect(await score({ layout, insertLeak: true })).toEqual([WRITES]);
+  it.each([
+    ['surrogate', 'bioLeak', BIO_READ],
+    ['surrogate', 'editLeak', WRITES],
+    ['surrogate', 'insertLeak', WRITES],
+    ['serial', 'bioLeak', BIO_READ],
+    ['serial', 'editLeak', WRITES],
+    ['serial', 'insertLeak', WRITES],
+  ] as const)(
+    'still catches leaks in a %s design: %s',
+    async (layout, leak, failed) => {
+      expect(await score({ layout, [leak]: true })).toEqual([failed]);
     }
   );
 
