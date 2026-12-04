@@ -81,6 +81,38 @@ To configure this broadly across experiments and interfaces, set `mcpRevision` i
 > [!NOTE]
 > `SUPABASE_MCP_REPO_PATH` overrides `revision` on the machine running the eval.
 
+## Testing CLI changes
+
+### Run local changes
+
+Clone [the CLI repo](https://github.com/supabase/cli) and add its root to this repo's `.env`.
+
+```dotenv
+SUPABASE_CLI_REPO_PATH=../cli
+```
+
+After editing the CLI, run this from the evals checkout to build Linux binaries for the sandbox.
+
+```bash
+pnpm build:cli
+```
+
+The build command defaults to `../cli` when the variable is unset. Set the variable to use the local build in your evals.
+
+After the build succeeds, [run a CLI eval](README.md#running-evals).
+
+### Run a revision in CI
+
+Push the CLI changes to `supabase/cli`. In your experiment, set `cliRevision` to a full commit SHA (recommended), branch, or tag.
+
+```ts
+localStackRuntime({ cliRevision: '<full CLI commit SHA>' })
+```
+
+Dispatch [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml) on your evals branch with the experiment and a CLI eval. Braintrust's `repo_sources` records the requested revision and the commit SHA it resolved to.
+
+`SUPABASE_CLI_REPO_PATH` overrides `cliRevision`. An eval's `cliVersion` pin overrides either source and logs a warning.
+
 ## Submitting evals for review
 
 Before submitting an eval for review, try running it locally to sanity check that it can complete without errors. It's okay if agents fail the eval, we just don't want them to be scored unfairly for framework limitations.

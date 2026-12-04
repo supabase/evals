@@ -1,11 +1,8 @@
 /**
  * Supabase CLI sandbox setup, adapted from supabase/agent-eval.
  *
- * Static setup (system packages, the pinned CLI) is described declaratively in
- * a Dockerfile and baked into a cached image — one build per CLI version,
- * instant sandbox creation afterwards. Only steps that depend on runtime
- * state run inside the container: the docker socket's gid varies by host, and
- * service restriction / workspace seeding vary per eval.
+ * The cached image holds shared system packages. Each local-stack session
+ * installs its CLI and configures the Docker socket, workspace, and services.
  *
  * Networking: the sandbox runs with host networking (see local-stack-runtime)
  * and the host Docker socket mounted, so `supabase start` spawns sibling
@@ -16,7 +13,9 @@
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CLI_BUILD_BINARIES } from './cli-build.js';
 import {
   SANDBOX_CONTAINER_LABEL,
   assertAgentResolves,
@@ -137,15 +136,45 @@ export async function ensureSupabaseSandboxImage(): Promise<string> {
 }
 
 /**
- * Install the pinned Supabase CLI into the sandbox — a local-stack component,
- * run at setup time so tools-mode sandboxes (which never call this) genuinely
- * lack the CLI. Installed from the official release `.deb` (pinned for
- * benchmark comparability; Homebrew's tap only carries the latest version).
+ * Install the CLI during local-stack setup and return the installed version.
+ * Use the official release package unless a source build was selected.
  */
 export async function installSupabaseCli(
   sandbox: DockerSandbox,
-  cliVersion: string = SUPABASE_CLI_VERSION
-): Promise<void> {
+  cliVersion: string = SUPABASE_CLI_VERSION,
+  cliBuildPath?: string
+): Promise<string> {
+  if (cliBuildPath) {
+    try {
+      for (const binary of CLI_BUILD_BINARIES) {
+        await sandbox.copyFileToContainer(
+          join(cliBuildPath, binary),
+          `/tmp/${binary}`
+        );
+      }
+
+      const result = await sandbox.runShellAsRoot(`
+        install -m 0755 /tmp/supabase /tmp/supabase-go /usr/bin/ &&
+        rm /tmp/supabase /tmp/supabase-go &&
+        /usr/bin/supabase-go --help >/dev/null &&
+        /usr/bin/supabase --version
+      `);
+
+      const version = result.stdout.trim();
+      if (!result.ok || !version) {
+        throw new Error(
+          result.stderr || 'supabase --version returned no output'
+        );
+      }
+      return version;
+    } catch (cause) {
+      throw new Error(
+        `Cannot install CLI build at ${cliBuildPath}. Run pnpm build:cli from the evals repo root (see CONTRIBUTING.md).`,
+        { cause }
+      );
+    }
+  }
+
   await runOrThrow(
     sandbox,
     `ARCH="$(dpkg --print-architecture)" && ` +
@@ -154,11 +183,13 @@ export async function installSupabaseCli(
     'install the Supabase CLI',
     { asRoot: true }
   );
+  return cliVersion;
 }
 
 export interface SetupSupabaseSandboxOptions {
   /** Supabase CLI version to install into the sandbox (pinned default). */
   cliVersion?: string;
+  cliBuildPath?: string;
   /**
    * Skip installing the real Supabase CLI, for scenarios whose prompt has the
    * agent install it itself. Also skips the CLI shim (there's no real binary
@@ -229,13 +260,17 @@ const REMOTE_VERSION_FILES: Record<string, string> = {
 export async function setupSupabaseSandbox(
   sandbox: DockerSandbox,
   options: SetupSupabaseSandboxOptions = {}
-): Promise<void> {
+): Promise<string | undefined> {
   // The Supabase CLI is a local-stack component: install it here (not in the
   // base image) so tools-mode sandboxes don't have it. Everything below needs
   // the CLI, so it goes first — unless the scenario has the agent install it.
-  if (!options.skipCliInstall) {
-    await installSupabaseCli(sandbox, options.cliVersion);
-  }
+  const cliVersion = options.skipCliInstall
+    ? undefined
+    : await installSupabaseCli(
+        sandbox,
+        options.cliVersion,
+        options.cliBuildPath
+      );
 
   // Let the non-root sandbox user talk to the mounted Docker socket by
   // joining the socket's group. chmod would also work but mutates the host
@@ -308,6 +343,7 @@ export async function setupSupabaseSandbox(
       options.hosted !== undefined
     );
   }
+  return cliVersion;
 }
 
 /**

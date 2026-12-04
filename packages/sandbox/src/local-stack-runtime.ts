@@ -33,6 +33,7 @@ import {
   resolveCliVersionOption,
   type CliChannel,
 } from './cli-channel.js';
+import { resolveCliBuild } from './cli-build.js';
 import type { SupabaseService } from './types.js';
 
 const DEFAULT_BASH_TIMEOUT_SEC = 240;
@@ -56,12 +57,14 @@ const STACK_CONFIG_RETRY_MS = 2_000;
  */
 export interface LocalStackRuntimeOptions {
   /**
-   * Supabase CLI version baked into the sandbox image: an exact version
+   * Supabase CLI release to install: an exact version
    * (e.g. `2.109.1`) or a channel tag (`'stable'` | `'beta'` | `'next'`) resolved
    * against npm's dist-tag and memoised per process. An eval's own
    * `cliVersion:` frontmatter pin always wins over this option.
    */
   cliVersion?: CliChannel | (string & {});
+  /** Branch, tag, or full commit SHA. SUPABASE_CLI_REPO_PATH takes precedence. */
+  cliRevision?: string;
   /**
    * Supabase MCP feature groups to expose to the agent when the eval links to
    * a hosted project (`hostedProject: true`). The MCP server runs host-side and
@@ -159,7 +162,9 @@ export function localStackRuntime(
   return {
     id: buildRuntimeId(options),
     cliChannel:
-      options.cliVersion !== undefined && isCliChannel(options.cliVersion)
+      options.cliRevision === undefined &&
+      options.cliVersion !== undefined &&
+      isCliChannel(options.cliVersion)
         ? options.cliVersion
         : undefined,
     async startSession({
@@ -176,17 +181,42 @@ export function localStackRuntime(
       // Stamped before setup so it's comparable with the scorer's PID-1 fallback.
       const sessionStartedMs = Date.now();
       const docker = options.docker ?? 'available';
-      // Only an unpinned eval inherits a channel; an eval's own pin always wins.
-      const channel =
+
+      const cliRepoPath = process.env.SUPABASE_CLI_REPO_PATH?.trim();
+      if (cliVersion !== undefined && (cliRepoPath || options.cliRevision)) {
+        console.warn(
+          `Eval pins cliVersion ${cliVersion} while a CLI source build is configured`
+        );
+      }
+      const cliBuild =
+        !skipCliInstall && cliVersion === undefined
+          ? await resolveCliBuild(cliRepoPath, options.cliRevision)
+          : undefined;
+      if (cliBuild) console.log(`Using CLI build at ${cliBuild.path}`);
+
+      const releaseChannel =
         cliVersion === undefined &&
         options.cliVersion !== undefined &&
         isCliChannel(options.cliVersion)
           ? options.cliVersion
           : undefined;
+      const channel = cliBuild ? 'source' : releaseChannel;
       const version =
         cliVersion ??
-        (await resolveCliVersionOption(options.cliVersion)) ??
+        (cliBuild
+          ? undefined
+          : await resolveCliVersionOption(options.cliVersion)) ??
         SUPABASE_CLI_VERSION;
+
+      const cliRepoSources =
+        cliBuild?.commitSha && options.cliRevision
+          ? {
+              'supabase/cli': {
+                revision: options.cliRevision,
+                commitSha: cliBuild.commitSha,
+              },
+            }
+          : undefined;
 
       if (docker === 'available') {
         const mcp = await resolveMcpServers(options, hosted);
@@ -197,6 +227,7 @@ export function localStackRuntime(
           mounts: [...(mounts ?? []), ...(mcp.mounts ?? [])],
           env: options.env,
           localStack: {
+            cliBuildPath: cliBuild?.path,
             includeServices,
             projectRunning,
             hosted: hosted
@@ -216,7 +247,9 @@ export function localStackRuntime(
           tools: buildLocalStackTools(sandbox, docker),
           sandbox: toAgentSandbox(sandbox),
           mcpServers: mcp.mcpServers,
-          repoSources: mcp.repoSources,
+          repoSources: cliRepoSources
+            ? { ...mcp.repoSources, ...cliRepoSources }
+            : mcp.repoSources,
           promptAddendum: [
             buildToolSurfaceAddendum(agent, { skipCliInstall, docker }),
             buildSkillsPrompt(agent, env.skills),
@@ -240,7 +273,7 @@ export function localStackRuntime(
             (command) => session.scoringContext.exec(command),
             buildLocalStackMarker(
               docker,
-              version,
+              env.cliVersion ?? version,
               sessionStartedMs,
               channel,
               options.env
@@ -280,9 +313,9 @@ export function localStackRuntime(
       });
 
       try {
-        if (!skipCliInstall) {
-          await installSupabaseCli(sandbox, version);
-        }
+        const installedVersion = skipCliInstall
+          ? version
+          : await installSupabaseCli(sandbox, version, cliBuild?.path);
 
         // No socket-group grant (unlike setupSupabaseSandbox): CI's sandbox
         // setup ends with `chmod 666 /var/run/docker.sock`, which would make
@@ -354,7 +387,7 @@ export function localStackRuntime(
           JSON.stringify(
             buildLocalStackMarker(
               docker,
-              version,
+              installedVersion,
               sessionStartedMs,
               channel,
               options.env
@@ -369,7 +402,9 @@ export function localStackRuntime(
           // Same wiring as the `available` path; `hosted` is always
           // undefined here (guarded above), so this falls back to `docs`.
           mcpServers: mcp.mcpServers,
-          repoSources: mcp.repoSources,
+          repoSources: cliRepoSources
+            ? { ...mcp.repoSources, ...cliRepoSources }
+            : mcp.repoSources,
           promptAddendum: [
             buildToolSurfaceAddendum(agent, { skipCliInstall, docker }),
             buildSkillsPrompt(agent, installedSkills),
@@ -427,7 +462,7 @@ export function buildLocalStackMarker(
   docker: DockerState,
   cliVersion: string,
   sessionStartedMs: number,
-  channel?: CliChannel,
+  channel?: LocalStackEnvironmentMarker['channel'],
   env?: Readonly<Record<string, string>>
 ): LocalStackEnvironmentMarker {
   return {
@@ -904,7 +939,8 @@ function isLocalStackEnvironmentMarker(
     (value.channel === undefined ||
       value.channel === 'stable' ||
       value.channel === 'beta' ||
-      value.channel === 'next') &&
+      value.channel === 'next' ||
+      value.channel === 'source') &&
     (value.env === undefined ||
       (isRecord(value.env) &&
         Object.values(value.env).every((entry) => typeof entry === 'string')))
