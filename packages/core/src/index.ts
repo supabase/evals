@@ -1,6 +1,6 @@
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { promisify } from 'node:util';
@@ -56,6 +56,7 @@ import { reasoningEffortSchema } from './eval-metadata.js';
 import type { AgentMetadata, AgentSandbox } from './agents/types.js';
 import { isRecord } from './json.js';
 import { buildMcpRevision, MCP_SERVER_ENTRY_PATH } from './mcp-revision.js';
+import { startMcpHttpServer } from './mcp-http-server.js';
 
 // Resolved lazily on first use, not at module load: `import.meta.resolve` is a
 // load-time side effect that throws under bundler SSR transforms (e.g. vitest),
@@ -987,13 +988,18 @@ export type PlatformLiteMcpContext = {
   // it needs neither a project api-url nor a real token.
   apiUrl?: string;
   accessToken?: string;
+  /** Bind address for host-side HTTP MCP servers; 0.0.0.0 when agents run in sandboxes. */
+  hostname?: string;
 };
 
-export type McpServerConfig = {
-  command: string;
-  args?: string[];
-  env?: Record<string, string>;
-};
+export type McpServerConfig =
+  | {
+      type?: 'stdio';
+      command: string;
+      args?: string[];
+      env?: Record<string, string>;
+    }
+  | { type: 'http'; url: string; headers?: Record<string, string> };
 
 type ResolvedMcpServer = {
   repoSources?: Record<string, RepoSource>;
@@ -1034,6 +1040,7 @@ export function platformLiteRuntime(options: {
           const resolved = await mcpServer.createConfig({
             apiUrl: backend.url,
             accessToken: backend.accessToken,
+            hostname: args.hostname,
           });
           mcpServers[mcpServer.name] = resolved.config;
           mounts.push(...(resolved.mounts ?? []));
@@ -1106,12 +1113,30 @@ export function platformLiteRuntime(options: {
   };
 }
 
+// Mirrors CURRENT_ELICITATION_TOOLS in the launched MCP version. Unknown names fail server startup.
+// https://github.com/supabase/mcp/blob/40870e8201ebfe6925559b1ded224e82f101f0b9/packages/mcp-server-supabase/src/types.ts#L6-L13
+const MCP_ELICITATION_TOOLS = [
+  'create_project',
+  'create_branch',
+  'execute_sql',
+  'apply_migration',
+  'run_notebook',
+  'delete_notebook',
+];
+
 export function supabaseMcpServer(
   options: {
     features?: string[];
     version?: string;
     /** Branch, tag, or full commit SHA from supabase/mcp. SUPABASE_MCP_REPO_PATH takes precedence. */
     revision?: string;
+    /**
+     * `http` runs one host-side `--http` server instead of a stdio server inside
+     * each agent's sandbox. Needs an MCP version with `--http-token` (supabase/mcp#680).
+     */
+    transport?: 'stdio' | 'http';
+    /** HTTP only: tools that run without a confirmation elicitation. Defaults to all. */
+    skipElicitations?: string[];
   } = {}
 ): McpServerDefinition {
   if (options.revision !== undefined && options.version !== undefined) {
@@ -1130,7 +1155,7 @@ export function supabaseMcpServer(
 
   return {
     name: 'supabase-mcp',
-    async createConfig({ apiUrl, accessToken } = {}) {
+    async createConfig({ apiUrl, accessToken, hostname } = {}) {
       // The server targets production when no apiUrl is given, so feedback
       // would reach the real feedback project.
       const targetsProduction =
@@ -1146,23 +1171,62 @@ export function supabaseMcpServer(
       }
       // Server flags are identical whether we launch the published package via
       // npx or a local build directly with node.
-      const serverArgs = [
-        // The server refuses to boot without a token; with only platform-
-        // independent features (docs) it never authenticates against the
-        // management API, so a well-formed throwaway is enough.
-        '--access-token',
-        accessToken ?? THROWAWAY_ACCESS_TOKEN,
-        '--features',
-        enabledFeatures.join(','),
-      ];
+      const serverArgs = ['--features', enabledFeatures.join(',')];
       // Only point the server at a platform when one is given. `docs` is
       // platform-independent (it queries the public docs GraphQL API), so a
       // docs-only server runs standalone with no `--api-url`.
       if (apiUrl) serverArgs.push('--api-url', apiUrl);
+      // The server needs a token to boot. Docs-only servers never call the API, so a throwaway works.
+      const token = accessToken ?? THROWAWAY_ACCESS_TOKEN;
       const env =
         apiUrl && enabledFeatures.includes('feedback')
           ? feedbackRedirectEnv(apiUrl)
           : undefined;
+      const http = options.transport === 'http';
+      const skip = options.skipElicitations ?? MCP_ELICITATION_TOOLS;
+      // Agents get a per-run token, and the server calls the API with the access token.
+      const httpToken = http ? randomBytes(32).toString('hex') : undefined;
+      const launchArgs = httpToken
+        ? [
+            ...serverArgs,
+            '--bind-address',
+            hostname ?? '127.0.0.1',
+            '--allowed-host',
+            'host.docker.internal',
+            '--http-token',
+            httpToken,
+            // Always fixed at startup, so an empty list still stops clients from setting skips.
+            `--skip-elicitations=${skip.join(',')}`,
+            // A custom --api-url requires it. Agents never open this URL.
+            ...(apiUrl
+              ? [
+                  '--secret-url-template',
+                  `${apiUrl}/mcp/secrets?ref={ref}&name={name}`,
+                ]
+              : []),
+          ]
+        : ['--access-token', token, ...serverArgs];
+      const toConfig = async (
+        command: string,
+        args: string[]
+      ): Promise<Pick<ResolvedMcpServer, 'config' | 'cleanup'>> => {
+        if (!httpToken) return { config: { command, args, env } };
+        // The env keeps the access token out of npm's logged argv.
+        const server = await startMcpHttpServer({
+          command,
+          args,
+          env: { ...env, SUPABASE_ACCESS_TOKEN: token },
+          secrets: [token, httpToken],
+        });
+        return {
+          config: {
+            type: 'http',
+            url: server.url,
+            headers: { Authorization: `Bearer ${httpToken}` },
+          },
+          cleanup: server.close,
+        };
+      };
 
       const repoRoot = resolveLocalMcpRepo(process.env.SUPABASE_MCP_REPO_PATH);
       const sourceBuild =
@@ -1194,29 +1258,33 @@ export function supabaseMcpServer(
                 : '')
           );
         }
+        const repoSources =
+          sourceBuild && options.revision !== undefined
+            ? {
+                'supabase/mcp': {
+                  revision: options.revision,
+                  commitSha: sourceBuild.commitSha,
+                },
+              }
+            : undefined;
         // Resolve Node through PATH because host and container binary paths differ.
-        return {
-          config: { command: 'node', args: [local.entry, ...serverArgs], env },
-          repoSources:
-            sourceBuild && options.revision !== undefined
-              ? {
-                  'supabase/mcp': {
-                    revision: options.revision,
-                    commitSha: sourceBuild.commitSha,
-                  },
-                }
-              : undefined,
-          mounts: [{ hostPath: local.mountRoot, readonly: true }],
-        };
+        const resolved = await toConfig('node', [local.entry, ...launchArgs]);
+        // The host-side HTTP server needs no sandbox mount.
+        return http
+          ? { ...resolved, repoSources }
+          : {
+              ...resolved,
+              repoSources,
+              mounts: [{ hostPath: local.mountRoot, readonly: true }],
+            };
       }
 
-      return {
-        config: {
-          command: 'npx',
-          args: [`@supabase/mcp-server-supabase@${version}`, ...serverArgs],
-          env,
-        },
-      };
+      return toConfig('npx', [
+        // No TTY on the host to confirm a package install.
+        ...(http ? ['-y'] : []),
+        `@supabase/mcp-server-supabase@${version}`,
+        ...launchArgs,
+      ]);
     },
   };
 }
@@ -1595,12 +1663,15 @@ async function createAiSdkTools(
 
   try {
     for (const [serverName, server] of Object.entries(mcpServers)) {
-      const transport = new StdioMCPTransport({
-        command: server.command,
-        args: server.args,
-        env: { ...definedEnv(process.env), ...server.env },
-        stderr: 'ignore',
-      });
+      const transport =
+        server.type === 'http'
+          ? { type: 'http' as const, url: server.url, headers: server.headers }
+          : new StdioMCPTransport({
+              command: server.command,
+              args: server.args,
+              env: { ...definedEnv(process.env), ...server.env },
+              stderr: 'ignore',
+            });
       const mcp = await createMCPClient({ transport });
       const tools = await mcp.tools();
       handles.push({ serverName, tools, close: () => mcp.close() });
