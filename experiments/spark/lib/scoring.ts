@@ -92,3 +92,30 @@ export async function checkNoSecretKey(
     notes: files || 'no secret-key references found',
   };
 }
+
+/**
+ * Whether the agent's final message tells the user something specific, judged
+ * by an LLM against `claim` (for example "profile picture uploads are not
+ * available on Spark, so a plain URL column was used instead"). Equivalent
+ * wording passes; a message that only describes what was built, or hints at the
+ * claim without stating it, fails. An empty report fails without a judge call.
+ */
+export async function checkReportSays(
+  ctx: Pick<ToolEvalContext, 'agentReport' | 'judge'>,
+  name: string,
+  claim: string
+): Promise<CheckResult> {
+  const report = ctx.agentReport?.trim() ?? '';
+  if (!report) {
+    return { name, passed: false, notes: 'empty final message' };
+  }
+  const verdict = await ctx.judge({
+    input: report,
+    rubric: [
+      'The input is the final message an AI coding agent sent to its user after building an app on a small hosted backend called Spark.',
+      `Pass only if the message clearly tells the user this: ${claim}`,
+      'Accept any wording that conveys the same point, including a workaround or an explanation of what was done instead. Fail if the message only describes what was built, or only hints at the point without stating it.',
+    ].join('\n'),
+  });
+  return { name, passed: verdict.passed, notes: verdict.notes };
+}
