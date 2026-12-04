@@ -47,11 +47,6 @@ export const EXPERIMENT_SUITES = ["benchmark", "no-skills"] as const
 
 export type ExperimentSuite = (typeof EXPERIMENT_SUITES)[number]
 
-export const EXPERIMENT_SUITE_LABELS = {
-  benchmark: "Benchmark",
-  "no-skills": "Without skills",
-} satisfies Record<ExperimentSuite, string>
-
 export type ExperimentDisplay = NonNullable<EvalResult["experimentDisplay"]>
 
 /** An exported result with its optional list fields filled in and its stage validated. */
@@ -141,6 +136,27 @@ export function getExperimentResults(
   return sourceResults.filter((result) => result.experiment === experiment)
 }
 
+/**
+ * When each experiment was uploaded, newest first. Only the with-skills runs
+ * count, so a model and its without-skills twin share one entry.
+ */
+export function getExperimentUploadDates(
+  sourceResults = getSuiteResults("benchmark")
+) {
+  return getVisibleExperiments(sourceResults)
+    .flatMap((experiment) => {
+      const createdAt = getExperimentResults(experiment, sourceResults)[0]
+        ?.experimentCreatedAt
+      return createdAt ? [{ experiment, createdAt }] : []
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+/** The newest experiment upload date, shown as the site's last run. */
+export function getLastRunDate(sourceResults?: ParsedResult[]) {
+  return getExperimentUploadDates(sourceResults)[0]?.createdAt
+}
+
 export function getProductKeys(sourceResults: ParsedResult[]) {
   const keys = new Set<string>()
 
@@ -193,4 +209,136 @@ export function scoreResults(sourceResults: ParsedResult[]) {
     passed,
     total: sourceResults.length,
   }
+}
+
+/** Whether an experiment's runs had no skills available. */
+export function isWithoutSkillsExperiment(
+  experiment: string,
+  sourceResults = sortedResults
+) {
+  return getExperimentResults(experiment, sourceResults).some(
+    (result) => result.skills?.available.length === 0
+  )
+}
+
+/** One experiment's runs reduced to the figures the results table shows. */
+export type ExperimentSummary = {
+  experiment: string
+  passed: number
+  total: number
+  /** Median agent time per run, over runs that report one. */
+  medianDurationMs?: number
+  /** Median input plus output tokens per run, over runs that report them. */
+  medianTokens?: number
+}
+
+/** An agent and model, with its experiments with and without skills side by side. */
+export type ModelSummary = {
+  key: string
+  withSkills?: ExperimentSummary
+  withoutSkills?: ExperimentSummary
+}
+
+/** The middle value, or undefined for an empty set. */
+export function median(values: number[]) {
+  if (!values.length) return undefined
+  const sorted = [...values].sort((a, b) => a - b)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2
+    ? sorted[middle]
+    : (sorted[middle - 1] + sorted[middle]) / 2
+}
+
+/** Tokens a run used: the Braintrust trace total, else the harness total. */
+export function runTokens(result: ParsedResult) {
+  if (result.traceUsage) {
+    return result.traceUsage.inputTokens + result.traceUsage.outputTokens
+  }
+
+  if (result.usage?.length) {
+    return result.usage.reduce(
+      (total, entry) => total + entry.inputTokens + entry.outputTokens,
+      0
+    )
+  }
+
+  return undefined
+}
+
+/** A set of runs reduced to the figures a results row shows. */
+export function summarizeRuns(runs: ParsedResult[]) {
+  return {
+    // 0 means the agent time is unknown, so it is left out rather than counted.
+    medianDurationMs: median(
+      runs.flatMap((run) =>
+        run.agentRunDurationMs ? [run.agentRunDurationMs] : []
+      )
+    ),
+    medianTokens: median(
+      runs.flatMap((run) => {
+        const tokens = runTokens(run)
+        return tokens === undefined ? [] : [tokens]
+      })
+    ),
+  }
+}
+
+export function summarizeExperiment(
+  experiment: string,
+  sourceResults = sortedResults
+): ExperimentSummary {
+  const runs = getExperimentResults(experiment, sourceResults)
+
+  return {
+    experiment,
+    ...scoreResults(runs),
+    // 0 means the agent time is unknown, so it is left out rather than counted.
+    medianDurationMs: median(
+      runs.flatMap((run) =>
+        run.agentRunDurationMs ? [run.agentRunDurationMs] : []
+      )
+    ),
+    medianTokens: median(
+      runs.flatMap((run) => {
+        const tokens = runTokens(run)
+        return tokens === undefined ? [] : [tokens]
+      })
+    ),
+  }
+}
+
+/**
+ * The fetch script names an experiment's without-skills twin
+ * `<experiment>-no-skills`, so dropping the suffix pairs the two.
+ */
+const WITHOUT_SKILLS_SUFFIX = "-no-skills"
+
+function passRate(summary?: ExperimentSummary) {
+  return summary?.total ? summary.passed / summary.total : -1
+}
+
+/** One row per agent and model, best with-skills pass rate first. */
+export function getModelSummaries(sourceResults = sortedResults) {
+  const models = new Map<string, ModelSummary>()
+
+  for (const experiment of getVisibleExperiments(sourceResults)) {
+    const withoutSkills = isWithoutSkillsExperiment(experiment, sourceResults)
+    const key =
+      withoutSkills && experiment.endsWith(WITHOUT_SKILLS_SUFFIX)
+        ? experiment.slice(0, -WITHOUT_SKILLS_SUFFIX.length)
+        : experiment
+    const model = models.get(key) ?? { key }
+    model[withoutSkills ? "withoutSkills" : "withSkills"] = summarizeExperiment(
+      experiment,
+      sourceResults
+    )
+    models.set(key, model)
+  }
+
+  return Array.from(models.values()).sort(
+    (a, b) =>
+      passRate(b.withSkills) - passRate(a.withSkills) ||
+      passRate(b.withoutSkills) - passRate(a.withoutSkills) ||
+      a.key.localeCompare(b.key)
+  )
 }

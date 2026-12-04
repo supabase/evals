@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest"
 import {
   formatDuration,
   formatTokens,
-  hasMoreContentToRight,
   sampleSetLabel,
   scoreLabel,
 } from "@/components/results/table-shared"
@@ -57,24 +56,5 @@ describe("metric formatters", () => {
         },
       ])
     ).toBe("444.9K (443.2K in / 1.7K out)")
-  })
-})
-
-describe("hasMoreContentToRight", () => {
-  it("only reports overflow before the right edge", () => {
-    expect(
-      hasMoreContentToRight({
-        scrollLeft: 0,
-        clientWidth: 100,
-        scrollWidth: 200,
-      })
-    ).toBe(true)
-    expect(
-      hasMoreContentToRight({
-        scrollLeft: 100,
-        clientWidth: 100,
-        scrollWidth: 200,
-      })
-    ).toBe(false)
   })
 })
