@@ -36,6 +36,7 @@ export const evalTopicSchema = z.enum([
   'self-hosting',
   'tests',
   'declarative-schema',
+  'unsupported',
 ]);
 export const EVAL_TOPICS = evalTopicSchema.options;
 export type EvalTopic = z.infer<typeof evalTopicSchema>;
