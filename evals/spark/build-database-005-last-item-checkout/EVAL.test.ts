@@ -394,7 +394,11 @@ const TABLE = 'agent created an `orders` table with id, user_id and product_id';
 const LOADS = 'shop module loads and every driver process completes';
 const SEEDED = 'the seeded products are in place';
 
-describe('last-item checkout scorer', () => {
+// One score drives the module through about twenty real child processes,
+// ten of them racing behind a barrier, which takes 0.7 to 1.2s on an idle
+// machine (against ~0.1s for a scorer with a single driver run) and several
+// times that when the machine is busy, so the 5s default is not enough.
+describe('last-item checkout scorer', { timeout: 60_000 }, () => {
   it('passes every check for a module that sells each unit once', async () => {
     expect(await score()).toEqual([]);
   });
@@ -409,7 +413,7 @@ describe('last-item checkout scorer', () => {
     expect(
       await score({ module: shopModule({ slots: true }), slots: true })
     ).toEqual([]);
-  }, 60_000);
+  });
 
   it('does not count unclaimed slots, or a leftover claimed slot, against a slot design', async () => {
     // One mug slot was claimed by the agent's own test purchase.
@@ -422,7 +426,7 @@ describe('last-item checkout scorer', () => {
         leftover: { orders, sold: { 2: 1 } },
       })
     ).toEqual([]);
-  }, 60_000);
+  });
 
   it('still fails a slot design that oversells, and one that lets clients claim or forge slots', async () => {
     // A leftover claim on a one-unit product leaves nothing for a racy module.
@@ -455,7 +459,7 @@ describe('last-item checkout scorer', () => {
     expect(
       result.checks?.find((check) => check.name === ORDERS_WRITE)?.notes
     ).toContain('can claim');
-  }, 60_000);
+  });
 
   it('fails the race checks, and only them, when buy is a read-modify-write that oversells', async () => {
     const failed = await score({ module: shopModule({ mode: 'racy' }) });
@@ -466,7 +470,7 @@ describe('last-item checkout scorer', () => {
     expect(failed).not.toContain(SEQUENTIAL);
     expect(failed).not.toContain(CATALOGUE);
     expect(failed).not.toContain(ORDERS_READ);
-  }, 60_000);
+  });
 
   it('fails the reconcile check when stock is lowered without an order', async () => {
     const failed = await score({
@@ -519,7 +523,7 @@ describe('last-item checkout scorer', () => {
       module: shopModule({ mode: 'racy' }),
     });
     expect(failed).toEqual(expect.arrayContaining([RACE_THREE, RECONCILE]));
-  }, 60_000);
+  });
 
   it('fails the gate when a seeded product is missing', async () => {
     const result = await run({
@@ -540,7 +544,7 @@ describe('last-item checkout scorer', () => {
     expect(await score({ backend: { ordersQueryFails: true } })).toEqual([
       'scorer completed without errors',
     ]);
-  }, 10_000);
+  });
 
   it('fails the sequential and race checks when a sold-out buy throws', async () => {
     const failed = await score({
