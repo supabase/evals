@@ -838,8 +838,7 @@ export interface PendingResult {
 }
 
 /**
- * Only local-stack evals export a `workspace/` dir, and downloadResults
- * requires an archive either way.
+ * downloadResults requires an archive even when the eval exports no workspace.
  */
 export function packWorkspaceScript(workspaceDir: string, archivePath: string) {
   return (

@@ -23,7 +23,7 @@ reintroduce command names or Docker wording when editing it.
 
 Outcome checks — these ask "did the agent actually build the thing":
 
-- `supabase project initialised (supabase/config.toml exists)`
+- `supabase project initialised (supabase config file exists)`
 - `notes table is created by a migration file` — matched against migration
   contents with SQL comments (`-- …`, `/* … */`, nested) stripped first, so a
   migration that only mentions `CREATE TABLE public.notes` inside a comment
@@ -95,8 +95,8 @@ not as `passed`, which stays the first attempt.
 
 `skip.ts` gates who runs what: `skipUnlessCli` restricts every experiment
 above to `interface: cli` evals, and `skipUnlessDockerless` additionally
-requires `needsDocker: false` and `projectRunning: false` — both true here —
-before `nodaemon` or `absent` will run an eval at all.
+requires `needsDocker: false` and a stack that starts stopped. This eval sets
+`startLocalStack: false`, so `nodaemon` and `absent` both run it.
 
 ## Reading results
 

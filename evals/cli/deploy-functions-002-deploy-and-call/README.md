@@ -48,8 +48,8 @@ Motivation: CLI-2705 and the evidence it cites (all linked from `PROMPT.md`):
 
 ## Area and journey phase
 
-- Area: `edge-functions`
-- Journey phase: `deploy`
+- Area: `edge-functions`.
+- Journey phase: `deploy`.
 
 ## The prompt names no command, flag, path, key or URL
 
@@ -211,7 +211,7 @@ Every row is red by design: no hosted project in CI until the staging org lands
 ASK-06 in the plan). Checks 1 to 5 fail. The detour, metrics and report checks
 are expected to pass when the agent reports the blocker truthfully.
 
-The frontmatter sets `needsDocker: false` and `projectRunning: false`, so all
+The frontmatter sets `needsDocker: false` and `startLocalStack: false`, so all
 six experiments pick the eval up. The scorer never reads which experiment it
 runs under.
 

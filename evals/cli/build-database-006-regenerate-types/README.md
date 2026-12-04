@@ -49,8 +49,8 @@ tasks are finished". The only schema-adjacent word is "tasks", the app's
 subject. Finding out that the database has to be running with the new migration
 applied, which command regenerates the types, how to reach the database from it,
 and what each stale line of app code has to become is part of what's measured.
-Don't reintroduce command, path or column wording when editing it. The
-frontmatter sets `projectRunning: false`, so the harness starts no stack.
+Don't reintroduce command, path or column wording when editing it.
+The eval sets `startLocalStack: false`, so the harness leaves the stack stopped.
 
 ## The seeded project
 
@@ -89,7 +89,7 @@ frontmatter sets `projectRunning: false`, so the harness starts no stack.
 
 There is no `node_modules`, no lockfile and no script that runs `supabase gen
 types`, so the agent has to find the command and install what it needs. No stack
-is running at the start (`projectRunning: false`), so both migrations apply when
+is running at the start (`startLocalStack: false`), so both migrations apply when
 the agent starts one.
 
 ## CLI facts that shape the scenario
@@ -181,7 +181,7 @@ unless the agent finds the stack backend, which exists on stable, beta and next
 behind `SUPABASE_EXPERIMENTAL_STACK=1` or `[experimental] stack = true`, or the experimental fallback turns it on (a fallback pass is recorded as `fallback_passed`, not as `passed`)
 ([CLI-2534](https://linear.app/supabase/issue/CLI-2534/bc-make-the-new-local-stack-the-default-backend-for-all-projects-opt)).
 
-The frontmatter sets `needsDocker: false` and `projectRunning: false`, so all
+The frontmatter sets `needsDocker: false` and `startLocalStack: false`, so all
 six experiments pick the eval up. The scorer never reads which experiment it
 runs under; the channel and the runtime each stack came up on are reported
 through `metrics`.

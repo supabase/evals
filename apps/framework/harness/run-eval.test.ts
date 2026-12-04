@@ -3,39 +3,9 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  assertLocalMatchesInterface,
   runLocalStackWithFallback,
   type LocalStackAttemptContext,
 } from './run-eval.js';
-
-describe('assertLocalMatchesInterface', () => {
-  it('throws when a local/ workspace is declared as interface: mcp', () => {
-    expect(() =>
-      assertLocalMatchesInterface(
-        'evals/regression/some-eval/PROMPT.md',
-        'mcp',
-        true
-      )
-    ).toThrow('expected cli');
-  });
-
-  it('allows local/ with interface: cli, and no local/ with any interface', () => {
-    expect(() =>
-      assertLocalMatchesInterface(
-        'evals/regression/some-eval/PROMPT.md',
-        'cli',
-        true
-      )
-    ).not.toThrow();
-    expect(() =>
-      assertLocalMatchesInterface(
-        'evals/regression/some-eval/PROMPT.md',
-        'mcp',
-        false
-      )
-    ).not.toThrow();
-  });
-});
 
 describe('smoke selection', () => {
   it('plans eligible experiments in every suite and honors filters', () => {
@@ -178,7 +148,12 @@ describe('runLocalStackWithFallback', () => {
       exp,
       ev: {
         id: 'fake-eval',
-        metadata: { services: [], projectRunning: true, product: [] },
+        metadata: {
+          services: [],
+          preinstallCli: true,
+          startLocalStack: true,
+          product: [],
+        },
         localDir: undefined,
         dir: '/nonexistent',
       },

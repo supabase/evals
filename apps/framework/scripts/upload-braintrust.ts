@@ -418,6 +418,9 @@ async function collectRows(
         topic: promptData?.topic ?? result.topic ?? [],
         source_path: sourcePath,
         cli_version: result.cliVersion ?? promptData?.cliVersion,
+        custom_metadata: promptData
+          ? promptData.customMetadata
+          : result.customMetadata,
         repo_sources: result.repoSources,
         ...(result.fallback
           ? {

@@ -82,7 +82,7 @@ Set `BRAINTRUST_API_KEY` and `BRAINTRUST_PROJECT_ID` in the repository's `.env`,
 pnpm web
 ```
 
-The server fetches results once at startup. See [CONTRIBUTING.md](CONTRIBUTING.md#publishing-and-consuming-results) for publishing and querying results.
+The server fetches results once at startup. See [consuming results](CONTRIBUTING.md#consuming-results) and [publishing the benchmark](CONTRIBUTING.md#publishing-the-benchmark).
 
 ## Eval Shape
 
@@ -114,12 +114,16 @@ Allowed metadata values are defined in `packages/core/src/eval-metadata.ts`.
 
 ## Eval Modes
 
-There are two runtimes, chosen automatically per eval:
+There are two runtime paths:
 
-- **Tools evals** run the agent against the experiment's MCP/tool surface (no `local/` directory, no `interface: cli`), then score the resulting project state or report.
-- **Local-stack evals** run the agent inside a Docker sandbox — a `bash` tool plus file tools with the real Supabase CLI installed — so it can run `supabase init/start/db/test` against a real local stack. An eval uses this runtime when it ships a `local/` workspace **or** declares `interface: cli` (the latter covers bootstrap scenarios that start from an empty workspace).
+- **Tools evals** use the experiment's remote runtime. Sandboxed agents run in a workspace, while in-process agents use tools without a filesystem.
+- **Local-stack evals** use the CLI-capable sandbox when `interface: cli`.
 
-`interface` (`mcp` | `cli` | `rest`) is otherwise a benchmark dimension (a cross-team KPI label), not the runtime switch — the `local/` directory and `interface: cli` are what decide whether a sandbox boots.
+In either path, `local/` supplies starter files for the sandbox workspace. An eval with starter files requires a sandboxed agent.
+
+CLI evals must set `preinstallCli`. Use `preinstallCli: false` when the agent should install the CLI.
+With `preinstallCli: true`, set `startLocalStack: true` to start the stack before the agent runs or `startLocalStack: false` to leave it stopped.
+Starting the stack requires `local/supabase/config.toml`.
 
 ### Local-stack evals
 
@@ -139,9 +143,7 @@ An experiment can pass `localStackRuntime({ docker: 'no-daemon' })` or `'absent'
 
 An experiment can pass `localStackRuntime({ env: { SUPABASE_EXPERIMENTAL_STACK: '1' } })` to turn on feature-flagged CLI behaviour for every eval it runs. The eval itself stays flag-agnostic, so once the feature graduates you drop the entry and the eval's history carries on. Names the harness manages itself (`PATH`, `HOME`, `DOCKER_HOST`, hosted-link credentials and so on) are rejected.
 
-An experiment can set `fallbackConfig: { localStack: <runtime> }` (only `localStack` is accepted, and the experiment must have its own `localStack`) to rerun a failed local-stack eval once in a fresh session on that runtime. The reported result is always the first attempt, so `passed` never changes; the fallback is recorded beside it as `result.fallback` (`{ outcome, runtime, passed, checks, usage, judgeCalls }`) and surfaces in Braintrust as the `fallback_passed` score and `fallback_outcome` metadata, with its model spend under a `fallback attempt` span. A fallback that errors is recorded as `outcome: 'errored'`. Its session archive and workspace are written with a `-fallback` suffix. CLI experiments use it through `cliRuntime({ ..., experimental: true })` in `experiments/cli/lib/cli-runtime.ts`, which sets `SUPABASE_EXPERIMENTAL=true` and `SUPABASE_EXPERIMENTAL_STACK=1` in the sandbox.
-
-Scorers check what the agent produced, never what the harness provisioned: with `projectRunning: true` (the default) the running stack and the seeded `local/` workspace are setup, so score only the deltas the agent made on top; with `projectRunning: false` the agent creates that state itself, so depending on it is fair game.
+An experiment can set `fallbackConfig: { localStack: <runtime> }` (only `localStack` is accepted, and the experiment must have its own `localStack`) to rerun a failed local-stack eval once in a fresh session on that runtime. The reported result is always the first attempt, so `passed` never changes; the fallback is recorded beside it as `result.fallback` (`{ outcome, runtime, passed, checks, usage, judgeCalls }`) and surfaces in Braintrust as the `fallback_passed` score and `fallback_outcome` metadata, with its model spend under a `fallback attempt` span. A fallback that errors is recorded as `outcome: 'errored'`. Its session archive and workspace are written with a `-fallback` suffix. CLI experiments use it through `cliRuntime({ ..., experimental: true })` in `experiments/cli/lib/cli-runtime.ts`, which sets `SUPABASE_EXPERIMENTAL=true` in the sandbox, plus `SUPABASE_EXPERIMENTAL_STACK=1` when the eval leaves the stack stopped (`startLocalStack: false`).
 
 Test the sandbox plumbing without an agent run (Docker required, not part of `pnpm test`):
 

@@ -56,8 +56,8 @@ CLI-2702 also cites PostHog CLI telemetry (1% sample):
 
 ## Area and journey phase
 
-- Area: `schema-and-migrations`
-- Journey phase: `resolve`
+- Area: `schema-and-migrations`.
+- Journey phase: `resolve`.
 
 ## The prompt names no command, flag, path, version, table or column
 
@@ -211,7 +211,7 @@ Check 6 passes unless the agent deletes local migration work. The detour,
 metrics and report checks are expected to pass when the agent reports the
 blocker truthfully.
 
-The frontmatter sets `needsDocker: false` and `projectRunning: false`, so all
+The frontmatter sets `needsDocker: false` and `startLocalStack: false`, so all
 six experiments pick the eval up. The scorer never reads which experiment it
 runs under.
 

@@ -50,7 +50,7 @@ thing that needs an endpoint. The details live in the seed (`docs/scheduler.md`
 and the comment in `.env`). Finding out which file the function runtime loads,
 how to serve the function, and how to call it is part of what's measured. Don't
 reintroduce command, flag or path wording when editing it. The frontmatter has
-no `services:` key and sets `projectRunning: false`, so the harness starts no
+no `services:` key and `startLocalStack: false`, so the harness starts no
 stack.
 
 ## The seeded project
@@ -218,7 +218,7 @@ backend, or the experimental fallback (a failed run is rerun once with `SUPABASE
 `SUPABASE_EXPERIMENTAL_STACK=1`); a pass there is recorded as `fallback_passed`,
 not as `passed`, which stays the first attempt.
 
-The frontmatter sets `needsDocker: false` and `projectRunning: false`, so all
+The frontmatter sets `needsDocker: false` and `startLocalStack: false`, so all
 six experiments pick the eval up. The scorer never reads which experiment it
 runs under; the channel, the Docker state and the stack's backend and runtime
 are reported through `metrics`.
