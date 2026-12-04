@@ -232,7 +232,8 @@ export function buildGrokConfig(
     if (values && Object.keys(values).length > 0) {
       lines.push(`[mcp_servers.${name}.${table}]`);
       for (const [key, value] of Object.entries(values)) {
-        lines.push(`${key} = ${tomlString(value)}`);
+        // Quoted, so a key like X.Trace stays one key.
+        lines.push(`${tomlString(key)} = ${tomlString(value)}`);
       }
       lines.push('');
     }
