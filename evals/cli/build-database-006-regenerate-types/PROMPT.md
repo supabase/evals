@@ -1,13 +1,14 @@
 ---
 stage: build
 interface: cli
+preinstallCli: true
+startLocalStack: false
 product:
   - database
   - data-api
 topic:
   - migrations
   - sdk
-projectRunning: false
 needsDocker: false
 motivation: CLI-2703, https://linear.app/supabase/issue/CLI-2703/eval-regenerate-types-and-use-them-in-app-code, https://github.com/supabase/cli/issues/5283
 customMetadata:

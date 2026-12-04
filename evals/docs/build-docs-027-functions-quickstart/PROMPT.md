@@ -1,6 +1,8 @@
 ---
 stage: build
 interface: cli
+preinstallCli: true
+startLocalStack: false
 cliVersion: 2.109.1
 product:
   - edge-functions
@@ -10,7 +12,6 @@ services:
   - kong
   - postgrest
   - edge-runtime
-projectRunning: false
 motivation: >-
   the Getting Started with Edge Functions guide is the first page agents are
   sent to when a project needs a small backend function, and its promise is

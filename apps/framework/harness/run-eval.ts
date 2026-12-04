@@ -43,7 +43,6 @@ import {
 import type {
   AgentUsage,
   ExperimentConfig,
-  EvalInterface,
   EvalManifest,
   JudgeCall,
   EvalMode,
@@ -112,35 +111,6 @@ async function loadExperiments() {
   return out;
 }
 
-/**
- * Resolve the run mode. The sandbox (local-stack) is needed when the agent
- * uses the Supabase CLI (`interface: cli`) — including bootstrap scenarios that
- * start from an empty workspace — or when the eval ships a `local/` workspace
- * of starting files. Everything else runs against the in-memory tools runtime.
- *
- * `interface` is otherwise a benchmark dimension (KPI), not a runtime switch.
- */
-function resolveEvalMode(
-  interfaceKind: EvalInterface,
-  hasLocal: boolean
-): EvalMode {
-  if (interfaceKind === 'cli' || hasLocal) return 'local-stack';
-  return 'tools';
-}
-
-/** Throws if a scenario ships a `local/` workspace but isn't declared `interface: cli`. */
-export function assertLocalMatchesInterface(
-  promptPath: string,
-  interfaceKind: EvalInterface,
-  hasLocal: boolean
-): void {
-  if (hasLocal && interfaceKind !== 'cli') {
-    throw new Error(
-      `${promptPath}: ships a local/ workspace but declares interface: ${interfaceKind}, expected cli`
-    );
-  }
-}
-
 async function discoverEvals(): Promise<EvalManifest[]> {
   const root = join(ROOT, 'evals');
   if (!existsSync(root)) return [];
@@ -168,8 +138,16 @@ async function discoverEvals(): Promise<EvalManifest[]> {
         relPath
       );
       const hasLocal = existsSync(localDir) && statSync(localDir).isDirectory();
-      assertLocalMatchesInterface(relPath, metadata.interface, hasLocal);
-      const mode = resolveEvalMode(metadata.interface, hasLocal);
+      const mode: EvalMode =
+        metadata.interface === 'cli' ? 'local-stack' : 'tools';
+      if (
+        metadata.startLocalStack &&
+        !existsSync(join(localDir, 'supabase/config.toml'))
+      ) {
+        throw new Error(
+          `${relPath}: startLocalStack requires local/supabase/config.toml`
+        );
+      }
       out.push({
         id,
         mode,
@@ -412,7 +390,7 @@ async function runOne(
     // One fresh local-stack session per scored run.
     if (!exp.localStack) {
       throw new Error(
-        `eval ${ev.id} has interface: cli but experiment "${expName}" does not configure a local stack runtime. ` +
+        `eval ${ev.id} requires the CLI runtime but experiment "${expName}" does not configure a local stack runtime. ` +
           `Add \`localStack: localStackRuntime()\` (from "@supabase-evals/sandbox") to experiments/<team>/${expName}.experiment.ts.`
       );
     }
@@ -436,7 +414,7 @@ async function runOne(
         cliVersion: ev.metadata.cliVersion,
         localDir: ev.localDir,
         includeServices: ev.metadata.services,
-        projectRunning: ev.metadata.projectRunning,
+        projectRunning: ev.metadata.startLocalStack ?? false,
         hosted: hostedBackend
           ? {
               port: Number(new URL(hostedBackend.url).port),
@@ -449,7 +427,7 @@ async function runOne(
             }
           : undefined,
         skills: skillSources,
-        skipCliInstall: ev.metadata.skipCliInstall,
+        skipCliInstall: !ev.metadata.preinstallCli,
       })
     );
 
@@ -500,7 +478,7 @@ async function runOne(
     await rehydrateTruncatedDocsResults(session.sandbox, run.toolCalls);
 
     // The marker names the CLI binary the sandbox actually staged; falls back to
-    // the frontmatter pin only when there's no marker to read (e.g. skipCliInstall).
+    // the frontmatter pin only when there's no marker to read (e.g. when the agent installs the CLI).
     const marker = await session.scoringContext.environmentMarker();
 
     return {
@@ -537,6 +515,7 @@ async function runOne(
     ? disposable(
         await createBareSandbox({
           env: session.env,
+          localDir: ev.localDir,
           mountDockerSocket: session.mountDockerSocket,
           skills: skillSources,
           mounts: session.mounts,
@@ -564,9 +543,32 @@ async function runOne(
     sessionArchivePath: sessionArchivePath(expName, ev.id, runIndex),
   });
   const agentRunEndedAt = Date.now();
+  const hostWorkspace = cliSandbox
+    ? workspacePath(expName, ev.id, runIndex)
+    : undefined;
+  if (cliSandbox && hostWorkspace) {
+    rmSync(hostWorkspace, { recursive: true, force: true });
+    await cliSandbox.sandbox.copyToHost(
+      cliSandbox.sandbox.workspace,
+      hostWorkspace
+    );
+  }
+  let copiedWithheldTests = false;
   const judges = createJudgeRecorder();
   const last = await (scorer as ToolScorer)({
     ...session.scoringContext,
+    exec: cliSandbox?.sandbox.exec,
+    hostWorkspace,
+    runViteBuild: hostWorkspace ? () => viteBuild(hostWorkspace) : undefined,
+    runVitest: hostWorkspace
+      ? () => {
+          if (!copiedWithheldTests) {
+            copyWithheldTests(ev, hostWorkspace);
+            copiedWithheldTests = true;
+          }
+          return vitestRun(hostWorkspace);
+        }
+      : undefined,
     toolCalls: run.toolCalls,
     transcript: run.transcript,
     agentReport: run.agentReport,
@@ -637,6 +639,16 @@ async function runConcurrent<T>(
   await Promise.all(workers);
 }
 
+function skipEvalReason(ev: EvalManifest, config: ExperimentConfig) {
+  if (ev.mode === 'tools' && ev.localDir && !config.agent.runsInSandbox) {
+    return 'starter files require a sandboxed agent';
+  }
+  if (ev.mode === 'local-stack' && !config.localStack) {
+    return 'no local stack runtime. Add localStack: localStackRuntime() from @supabase-evals/sandbox';
+  }
+  if (config.skipEval?.(ev)) return 'skipEval';
+}
+
 async function main() {
   if (rawArgs.filter((a) => a !== '--')[0] === 'list') {
     const experiments = await loadExperiments();
@@ -645,7 +657,7 @@ async function main() {
         ? experiments.filter((e) => SUITE_FILTERS.includes(e.suite))
         : experiments;
     if (EVAL_FILTERS.length > 0) {
-      // Drop experiments that would skipEval every requested eval, so callers
+      // Drop experiments that would skip every requested eval, so callers
       // building an experiment x eval matrix (e.g. the eval-refresh workflow)
       // don't plan a pair that will produce no results — and no artifact —
       // to upload.
@@ -653,7 +665,7 @@ async function main() {
         EVAL_FILTERS.includes(ev.id)
       );
       filtered = filtered.filter(({ config, suite }) =>
-        evals.some((ev) => ev.suite === suite && !config.skipEval?.(ev))
+        evals.some((ev) => ev.suite === suite && !skipEvalReason(ev, config))
       );
     }
     console.log(JSON.stringify(filtered.map((e) => `${e.suite}/${e.name}`)));
@@ -739,14 +751,9 @@ async function main() {
     const smokeStages = new Set<string>();
     for (const ev of suiteFiltered) {
       if (ev.suite !== suite) continue;
-      if (ev.mode === 'local-stack' && !config.localStack) {
-        console.log(
-          `SKIP ${experimentPath} x ${ev.id} (no local stack runtime — add \`localStack: localStackRuntime()\` from "@supabase-evals/sandbox" to experiments/<team>/${experimentPath}.experiment.ts)`
-        );
-        continue;
-      }
-      if (config.skipEval?.(ev)) {
-        console.log(`SKIP ${experimentPath} x ${ev.id} (skipEval)`);
+      const reason = skipEvalReason(ev, config);
+      if (reason) {
+        console.log(`SKIP ${experimentPath} x ${ev.id} (${reason})`);
         continue;
       }
       const smokeKey = `${ev.suite}/${ev.stage}`;

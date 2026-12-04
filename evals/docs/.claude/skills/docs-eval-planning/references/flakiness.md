@@ -135,7 +135,7 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
   `[gotrue, kong, mailpit]` had it on 2.117 and 2.122. #261, #557
   **Fix.** Check `supabase status` before adding `postgrest`.
 - **The edge runtime ignores a `functions/.env` written after `supabase start`.** #285
-  **Fix.** Set `projectRunning: false`, so the agent starts the stack.
+  **Fix.** Set `startLocalStack: false` so the agent starts the stack.
 - **Host-side helpers cannot import the seed's dependencies.** They relink `node_modules`. #259
   **Fix.** Install and serve in the sandbox with `ctx.exec`, as its own check, using a toolchain another eval
   runs.

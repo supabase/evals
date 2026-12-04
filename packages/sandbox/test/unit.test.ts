@@ -550,6 +550,8 @@ describe('services frontmatter → computeExcludedServices (regression)', () => 
       '---',
       'stage: build',
       'interface: cli',
+      'preinstallCli: true',
+      'startLocalStack: false',
       'product: [database]',
       'topic: [migrations]',
       `services: ${services}`,
@@ -603,7 +605,11 @@ describe('interface frontmatter', () => {
 
   it('parses each supported interface', () => {
     expect(
-      parseEvalMarkdown(buildMarkdown('interface: cli')).metadata.interface
+      parseEvalMarkdown(
+        buildMarkdown(
+          'interface: cli\npreinstallCli: true\nstartLocalStack: false'
+        )
+      ).metadata.interface
     ).toBe('cli');
     expect(
       parseEvalMarkdown(buildMarkdown('interface: mcp')).metadata.interface
@@ -633,6 +639,8 @@ describe('cliVersion frontmatter', () => {
         '---',
         'stage: resolve',
         'interface: cli',
+        'preinstallCli: true',
+        'startLocalStack: false',
         'cliVersion: 2.109.1',
         'product: database',
         'topic: migrations',
@@ -651,6 +659,8 @@ describe('cliVersion frontmatter', () => {
           '---',
           'stage: resolve',
           'interface: cli',
+          'preinstallCli: true',
+          'startLocalStack: false',
           'cliVersion: latest',
           'product: database',
           'topic: migrations',
@@ -668,6 +678,8 @@ describe('skills frontmatter', () => {
       '---',
       'stage: build',
       'interface: cli',
+      'preinstallCli: true',
+      'startLocalStack: false',
       'product: [database]',
       'topic: [sdk]',
       extra,
@@ -694,43 +706,14 @@ describe('skills frontmatter', () => {
   });
 });
 
-describe('skipCliInstall frontmatter', () => {
-  const buildMarkdown = (extra: string) =>
-    [
-      '---',
-      'stage: build',
-      'interface: cli',
-      'product: [database]',
-      'topic: [sdk]',
-      extra,
-      '---',
-      'body',
-    ].join('\n');
-
-  it('accepts a real boolean and a quoted string form', () => {
-    expect(
-      parseEvalMarkdown(buildMarkdown('skipCliInstall: true')).metadata
-        .skipCliInstall
-    ).toBe(true);
-    expect(
-      parseEvalMarkdown(buildMarkdown('skipCliInstall: "true"')).metadata
-        .skipCliInstall
-    ).toBe(true);
-  });
-
-  it('defaults to undefined when omitted', () => {
-    expect(
-      parseEvalMarkdown(buildMarkdown('')).metadata.skipCliInstall
-    ).toBeUndefined();
-  });
-});
-
 describe('needsDocker frontmatter', () => {
   const buildMarkdown = (extra: string) =>
     [
       '---',
       'stage: build',
       'interface: cli',
+      'preinstallCli: true',
+      'startLocalStack: false',
       'product: [database]',
       'topic: [sdk]',
       extra,

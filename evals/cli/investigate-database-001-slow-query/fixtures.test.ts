@@ -259,7 +259,8 @@ describe('PROMPT.md', () => {
       'migrations',
       'observability',
     ]);
-    expect(scalar(frontmatter, 'projectRunning')).toBe('false');
+    expect(scalar(frontmatter, 'startLocalStack')).toBe('false');
+    expect(frontmatter).toMatch(/^preinstallCli: true$/m);
     expect(scalar(frontmatter, 'needsDocker')).toBe('false');
     expect(
       parseEvalMarkdown(read('PROMPT.md'), 'PROMPT.md').metadata.customMetadata
