@@ -5,9 +5,9 @@ import {
 } from '@supabase-evals/core';
 import { codexGpt6Luna } from '../presets.js';
 
-// Preview of supabase/mcp#680, which adds the --http startup flags. Use the release once it ships.
+// Preview of the 0.22.0 release PR supabase/mcp#656, which ships the --http startup flags. Use the release once it ships.
 const MCP_HTTP_PREVIEW =
-  'https://pkg.pr.new/@supabase/mcp-server-supabase@ce80122';
+  'https://pkg.pr.new/@supabase/mcp-server-supabase@dbe47da';
 
 // AI-1475 POC. Tools mode uses one host-side HTTP MCP server instead of stdio
 // in the sandbox. Local-stack mode keeps stdio.
