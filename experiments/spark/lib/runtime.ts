@@ -11,6 +11,18 @@ const projectSchema = z.object({
 });
 const rowsSchema = z.array(z.record(z.string(), z.unknown()));
 
+const QUERY_ATTEMPTS = 3;
+
+/** A non-2xx answer from the SQL endpoint; only server errors are worth retrying. */
+class QueryError extends Error {
+  constructor(
+    message: string,
+    readonly retryable: boolean
+  ) {
+    super(message);
+  }
+}
+
 export const SPARK_PROXY_BYPASS =
   'localhost,127.0.0.1,.openai.com,.anthropic.com,api.x.ai,ai-gateway.vercel.sh,.npmjs.org,.github.com,.githubusercontent.com';
 
@@ -137,21 +149,37 @@ export function sparkRuntime(
           mgmt: createManagementApiClient(apiUrl, secret),
           client: createClient(project.url, secret, authOptions),
           getClient,
+          // Spark has transient 5xx and "fetch failed" errors, so ground-truth
+          // reads retry those (not 4xx, which are the query's own fault) and
+          // throw once the attempts are used up.
           async query(sql) {
-            const response = await fetch(
-              new URL('/database/query', project.url),
-              {
-                method: 'POST',
-                headers,
-                body: JSON.stringify({ query: sql }),
-                signal: AbortSignal.timeout(30_000),
+            for (let attempt = 1; ; attempt++) {
+              try {
+                const response = await fetch(
+                  new URL('/database/query', project.url),
+                  {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({ query: sql }),
+                    signal: AbortSignal.timeout(30_000),
+                  }
+                );
+                if (!response.ok) {
+                  throw new QueryError(
+                    `Spark scoring query failed (${response.status}): ${await response.text()}`,
+                    response.status >= 500
+                  );
+                }
+                return { rows: rowsSchema.parse(await response.json()) };
+              } catch (error) {
+                const retryable =
+                  !(error instanceof QueryError) || error.retryable;
+                if (!retryable || attempt >= QUERY_ATTEMPTS) throw error;
+                await new Promise((resolve) =>
+                  setTimeout(resolve, 500 * attempt)
+                );
               }
-            );
-            if (!response.ok)
-              throw new Error(
-                `Spark scoring query failed (${response.status}): ${await response.text()}`
-              );
-            return { rows: rowsSchema.parse(await response.json()) };
+            }
           },
           async invokeFunction() {
             throw new Error(
