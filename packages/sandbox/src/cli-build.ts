@@ -10,7 +10,12 @@ const root = fileURLToPath(new URL('../../../', import.meta.url));
 const buildScript = fileURLToPath(new URL('../build-cli.sh', import.meta.url));
 const builds = new Map<string, Promise<CliBuild>>();
 
-export const CLI_BUILD_BINARIES = ['supabase', 'supabase-go'];
+/** Binaries in a CLI build; revisions before supabase/cli#6609 also ship `supabase-go`. */
+export function cliBuildBinaries(path: string): string[] {
+  return existsSync(join(path, 'supabase-go'))
+    ? ['supabase', 'supabase-go']
+    : ['supabase'];
+}
 
 type CliBuild = {
   path: string;
@@ -36,12 +41,10 @@ export function resolveCliBuild(
 
 function cliBuildPath(checkout: string): string {
   const path = join(checkout, 'apps/cli/dist/eval-linux');
-  const missing = CLI_BUILD_BINARIES.find(
-    (binary) => !existsSync(join(path, binary))
-  );
-  if (missing) {
+  const binary = join(path, 'supabase');
+  if (!existsSync(binary)) {
     throw new Error(
-      `CLI build is missing ${join(path, missing)}. Run pnpm build:cli from the evals repo root (see CONTRIBUTING.md).`
+      `CLI build is missing ${binary}. Run pnpm build:cli from the evals repo root (see CONTRIBUTING.md).`
     );
   }
   return path;
