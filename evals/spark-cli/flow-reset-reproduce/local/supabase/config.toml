@@ -1,0 +1,4 @@
+project_id = "plans-db"
+
+[db]
+major_version = 17
