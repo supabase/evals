@@ -3,10 +3,11 @@ import { join } from 'node:path';
 import type { CheckResult, LocalStackEvalContext } from '@supabase-evals/core';
 import { parse } from 'smol-toml';
 import { errorMessage } from '../../cli/lib/shell.js';
-import { armShell } from '../lib/arm-form.js';
-import { type AppTestOptions, runAppTests } from '../lib/app-tests/index.js';
-import { startApp } from '../lib/app-tests/start-app.js';
-import { ctxArm, stackKeys } from '../lib/status.js';
+import { armShell } from './arm-form.js';
+import { type AppTestOptions, runAppTests } from './app-tests/index.js';
+import { startApp } from './app-tests/start-app.js';
+import { sparkQuery } from './query.js';
+import { ctxArm, stackKeys } from './status.js';
 
 /**
  * Checks the three Level 2 flow scenarios share. Scenario-specific checks stay
@@ -57,6 +58,19 @@ export function checkProjectEngine(ctx: FlowContext): Promise<CheckResult> {
         ? {}
         : { notes: `supabase/config.toml selects ${actual}` }),
     };
+  });
+}
+
+/** Selecting the columns fails unless every one exists, on Postgres and on Spark alike. */
+export function checkColumns(
+  ctx: Pick<LocalStackEvalContext, 'exec' | 'arm'>,
+  name: string,
+  table: string,
+  columns: string[]
+): Promise<CheckResult> {
+  return guard(name, async () => {
+    await sparkQuery(ctx, `select ${columns.join(', ')} from ${table} limit 1`);
+    return { passed: true };
   });
 }
 

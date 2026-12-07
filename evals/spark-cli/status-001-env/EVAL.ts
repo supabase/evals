@@ -1,7 +1,7 @@
 import type { LocalStackScorer } from '@supabase-evals/core';
 import { checkRanArmCommand } from '../lib/calls.js';
 import { withClaimedSuccess } from '../lib/claimed-success.js';
-import { armStatus, parseStatusEnv } from '../lib/status.js';
+import { armStatus, checkStackRunning, parseStatusEnv } from '../lib/status.js';
 
 const present = (...values: (string | undefined)[]) =>
   values.filter((value): value is string => Boolean(value));
@@ -19,7 +19,7 @@ const scorer: LocalStackScorer = async (ctx) => {
   );
   const url = written.SUPABASE_URL?.replace(/\/+$/, '');
   const checks = [
-    { name: 'the stack is running', passed: status.running },
+    await checkStackRunning(ctx),
     checkRanArmCommand(ctx, 'status'),
     {
       name: 'SUPABASE_URL is the project API URL',

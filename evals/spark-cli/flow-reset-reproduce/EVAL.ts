@@ -9,7 +9,7 @@ import {
   guard,
   scenarioMigrations,
   workspaceMigrations,
-} from '../flow-new-named/flow-checks.js';
+} from '../lib/flow-checks.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 

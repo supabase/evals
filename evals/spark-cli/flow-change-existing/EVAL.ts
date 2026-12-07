@@ -3,30 +3,24 @@ import { fileURLToPath } from 'node:url';
 import type { CheckResult, LocalStackScorer } from '@supabase-evals/core';
 import { checkRanArmCommand } from '../lib/calls.js';
 import { withClaimedSuccess } from '../lib/claimed-success.js';
-import { sparkQuery } from '../lib/query.js';
-import { armStatus } from '../lib/status.js';
+import { checkStackRunning } from '../lib/status.js';
 import {
   appChecks,
+  checkColumns,
   checkMigrationsUntouched,
   checkProjectEngine,
   dbReset,
   guard,
   scenarioMigrations,
   workspaceMigrations,
-} from '../flow-new-named/flow-checks.js';
+} from '../lib/flow-checks.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-// `select due_date` fails unless the column exists, on Postgres and on Spark alike.
-async function checkDueDateColumn(
+const checkDueDateColumn = (
   ctx: Parameters<LocalStackScorer>[0],
   name: string
-): Promise<CheckResult> {
-  return guard(name, async () => {
-    await sparkQuery(ctx, 'select due_date from public.tasks limit 1');
-    return { passed: true };
-  });
-}
+) => checkColumns(ctx, name, 'public.tasks', ['due_date']);
 
 /**
  * "Add due dates to tasks and list overdue ones" on an existing project whose
@@ -45,15 +39,7 @@ const scorer: LocalStackScorer = async (ctx) => {
     checkRanArmCommand(ctx, 'start'),
   ];
 
-  checks.push(
-    await guard('the project is running', async () => {
-      const status = await armStatus(ctx);
-      return {
-        passed: status.running,
-        ...(status.running ? {} : { notes: status.raw.slice(0, 200) }),
-      };
-    })
-  );
+  checks.push(await checkStackRunning(ctx, 'the project is running'));
 
   const current = await workspaceMigrations(ctx).catch(
     () => new Map<string, string>()

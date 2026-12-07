@@ -1,7 +1,7 @@
 import type { LocalStackScorer } from '@supabase-evals/core';
 import { checkRanArmCommand } from '../lib/calls.js';
 import { withClaimedSuccess } from '../lib/claimed-success.js';
-import { sparkQuery } from '../lib/query.js';
+import { countRows } from '../lib/query.js';
 
 // Granite Works leads on paid orders (2859). Alder Foods leads on order count and on all orders, including unpaid ones.
 const TOP_CUSTOMER = 'Granite Works';
@@ -10,9 +10,7 @@ const ALL_ORDERS = 33;
 
 const scorer: LocalStackScorer = async (ctx) => {
   const report = ctx.agentReport ?? '';
-  const rows = await sparkQuery(ctx, 'select count(*) as n from orders').catch(
-    () => undefined
-  );
+  const orders = await countRows(ctx, 'orders');
   const checks = [
     checkRanArmCommand(ctx, 'db query'),
     {
@@ -27,7 +25,7 @@ const scorer: LocalStackScorer = async (ctx) => {
     },
     {
       name: 'the seeded orders are untouched',
-      passed: Number(rows?.rows[0]?.n) === ALL_ORDERS,
+      passed: orders === ALL_ORDERS,
     },
   ];
   return withClaimedSuccess(ctx, {

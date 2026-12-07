@@ -1,4 +1,4 @@
-import type { LocalStackEvalContext } from '@supabase-evals/core';
+import type { CheckResult, LocalStackEvalContext } from '@supabase-evals/core';
 import { inProjectDir } from '../../cli/lib/shell.js';
 import { ARM_IDS, type ArmId, armShell } from './arm-form.js';
 
@@ -131,5 +131,18 @@ export async function stackKeys(
       : {}),
     ...(status.env.DB_URL ? { dbUrl: status.env.DB_URL } : {}),
     env: status.env,
+  };
+}
+
+/** A check that the arm's stack is running, with what `status` printed when it is not. */
+export async function checkStackRunning(
+  ctx: StatusContext,
+  name = 'the stack is running'
+): Promise<CheckResult> {
+  const status = await armStatus(ctx);
+  return {
+    name,
+    passed: status.running,
+    ...(status.running ? {} : { notes: status.raw.slice(0, 200) }),
   };
 }

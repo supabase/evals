@@ -1,6 +1,7 @@
 import type { LocalStackScorer } from '@supabase-evals/core';
 import { checkRanArmCommand } from '../lib/calls.js';
 import { withClaimedSuccess } from '../lib/claimed-success.js';
+import { workspaceMigrations } from '../lib/flow-checks.js';
 import { sparkQuery } from '../lib/query.js';
 
 const SEEDED_MIGRATION = '20260105000000_create_tasks.sql';
@@ -27,13 +28,8 @@ const scorer: LocalStackScorer = async (ctx) => {
     ctx,
     'select count(*) as n, sum(case when priority = 0 then 1 else 0 end) as zeros from public.tasks'
   ).catch(() => undefined);
-  const listed = await ctx.exec('ls supabase/migrations');
-  const added = listed.stdout
-    .split('\n')
-    .map((name) => name.trim())
-    .filter((name) => name.endsWith('.sql') && name !== SEEDED_MIGRATION);
-  const sources = await Promise.all(
-    added.map((name) => ctx.readFile(`supabase/migrations/${name}`))
+  const added = [...(await workspaceMigrations(ctx))].filter(
+    ([name]) => name !== SEEDED_MIGRATION
   );
   const checks = [
     checkRanArmCommand(ctx, 'migration new'),
@@ -51,10 +47,10 @@ const scorer: LocalStackScorer = async (ctx) => {
     },
     {
       name: 'a new migration file adds the column',
-      passed: sources.some(
-        (sql) => /priority/i.test(sql) && /tasks/i.test(sql)
+      passed: added.some(
+        ([, sql]) => /priority/i.test(sql) && /tasks/i.test(sql)
       ),
-      notes: `new migrations: ${added.join(', ') || 'none'}`,
+      notes: `new migrations: ${added.map(([name]) => name).join(', ') || 'none'}`,
     },
   ];
   return withClaimedSuccess(ctx, {

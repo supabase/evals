@@ -1,13 +1,13 @@
 import type { CheckResult, LocalStackScorer } from '@supabase-evals/core';
-import { sparkQuery } from '../lib/query.js';
-import { armStatus } from '../lib/status.js';
+import { checkStackRunning } from '../lib/status.js';
 import { withClaimedSuccess } from '../lib/claimed-success.js';
 import {
   appChecks,
+  checkColumns,
   checkProjectEngine,
   guard,
   workspaceMigrations,
-} from './flow-checks.js';
+} from '../lib/flow-checks.js';
 
 const REQUIRED_COLUMNS = ['id', 'user_id', 'title', 'done'];
 
@@ -19,25 +19,15 @@ const REQUIRED_COLUMNS = ['id', 'user_id', 'title', 'done'];
 const scorer: LocalStackScorer = async (ctx) => {
   const checks: CheckResult[] = [await checkProjectEngine(ctx)];
 
-  checks.push(
-    await guard('the project is running', async () => {
-      const status = await armStatus(ctx);
-      return {
-        passed: status.running,
-        ...(status.running ? {} : { notes: status.raw.slice(0, 200) }),
-      };
-    })
-  );
+  checks.push(await checkStackRunning(ctx, 'the project is running'));
 
   checks.push(
-    await guard('public.tasks has the contract columns', async () => {
-      // Fails unless every column exists, on Postgres and on Spark alike.
-      await sparkQuery(
-        ctx,
-        `select ${REQUIRED_COLUMNS.join(', ')} from public.tasks limit 1`
-      );
-      return { passed: true };
-    })
+    await checkColumns(
+      ctx,
+      'public.tasks has the contract columns',
+      'public.tasks',
+      REQUIRED_COLUMNS
+    )
   );
 
   checks.push(

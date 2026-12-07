@@ -52,3 +52,17 @@ export async function sparkQuery(
   }
   return { rows };
 }
+
+/** `count(*)` of `table` through the arm's `db query`, or `undefined` when the query fails (stack down, table gone). */
+export async function countRows(
+  ctx: QueryContext,
+  table: string,
+  options: StatusOptions = {}
+): Promise<number | undefined> {
+  const result = await sparkQuery(
+    ctx,
+    `select count(*) as n from ${table}`,
+    options
+  ).catch(() => undefined);
+  return result ? Number(result.rows[0]?.n) : undefined;
+}
