@@ -19,7 +19,18 @@ export type MatrixRow = {
   /** Failed agent CLI calls by kind: `refusal`, `wrong-surface`, `sql`, `other`. */
   failedCalls?: Record<string, number>;
   tokens?: number;
+  /** Token totals of the run's final attempt; `input` includes both cache buckets. */
+  usage?: TokenTotals;
+  /** USD the agent itself reported for the final attempt; absent when it reports none. */
+  costUsd?: number;
   wallMs?: number;
+};
+
+export type TokenTotals = {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
 };
 
 type ScoreGroup = 'level1' | 'workflow' | 'separate';
@@ -32,6 +43,15 @@ export type ReportInput = {
   planned: ReadonlyMap<string, readonly string[]>;
   stoppedBy?: 'maxRuns' | 'maxWallMinutes';
 };
+
+/**
+ * Attempts of this arm-in-block that ended in `infra_error`, retries that went
+ * on to pass or fail included: every attempt but the one that gave the outcome.
+ */
+export function infraAttempts(row: MatrixRow): number {
+  const done = row.outcome === 'pass' || row.outcome === 'fail';
+  return Math.max(0, row.attempts - (done ? 1 : 0));
+}
 
 const key = (row: Pick<MatrixRow, 'scenario' | 'agent' | 'rep'>) =>
   `${row.scenario}/${row.agent}/run-${row.rep}`;
@@ -175,7 +195,10 @@ export type ArmScores = { arm: string; byScope: Record<string, ScopeScore> };
 export type ArmMetrics = {
   arm: string;
   runs: number;
+  /** Attempts that ended in `infra_error`, including ones a retry recovered. */
   infraErrors: number;
+  /** Of those, the ones whose retry went on to pass or fail. */
+  recoveredInfra: number;
   wallsHit: number | undefined;
   wrongSurfaceCalls: number | undefined;
   helpCalls: number | undefined;
@@ -186,6 +209,20 @@ export type ArmMetrics = {
   tokens: number | undefined;
   wallMs: number | undefined;
   byAgent: Record<string, { wallsHit: number | undefined }>;
+};
+
+/** Tokens and agent-reported cost for one arm and agent (or `all`). */
+export type SpendRow = {
+  arm: string;
+  scope: string;
+  runs: number;
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+  /** Runs whose agent reported a USD cost; `costUsd` sums only those. */
+  pricedRuns: number;
+  costUsd: number;
 };
 
 /** Everything REPORT.md states, computed from the rows. */
@@ -223,11 +260,10 @@ export function analyzeMatrix(input: ReportInput) {
       const complete = new Set(
         strataRows.filter((row) => completeBlocks.has(key(row))).map(key)
       ).size;
-      const infra = arms.map(
-        (arm) =>
-          strataRows.filter(
-            (row) => row.armId === arm && row.outcome === 'infra_error'
-          ).length
+      const infra = arms.map((arm) =>
+        strataRows
+          .filter((row) => row.armId === arm)
+          .reduce((sum, row) => sum + infraAttempts(row), 0)
       );
       if (
         complete < spec.reps - 1 ||
@@ -353,7 +389,10 @@ export function analyzeMatrix(input: ReportInput) {
     return {
       arm,
       runs: done.length,
-      infraErrors: all.filter((row) => row.outcome === 'infra_error').length,
+      infraErrors: all.reduce((sum, row) => sum + infraAttempts(row), 0),
+      recoveredInfra: all
+        .filter((row) => row.outcome === 'pass' || row.outcome === 'fail')
+        .reduce((sum, row) => sum + infraAttempts(row), 0),
       wallsHit: mean(done.map((row) => row.metrics?.wallsHit)),
       wrongSurfaceCalls: mean(
         done.map((row) => row.metrics?.wrongSurfaceCalls)
@@ -380,6 +419,33 @@ export function analyzeMatrix(input: ReportInput) {
     };
   });
 
+  // Spend covers every run that produced a result, complete block or not; an
+  // attempt that ended in infra_error leaves none, so it is not in here.
+  const spend: SpendRow[] = arms.flatMap((arm) =>
+    [...agents, 'all'].map((scope): SpendRow => {
+      const mine = rows.filter(
+        (row) =>
+          row.armId === arm &&
+          (scope === 'all' || row.agent === scope) &&
+          row.usage !== undefined
+      );
+      const sum = (pick: (row: MatrixRow) => number) =>
+        mine.reduce((total, row) => total + pick(row), 0);
+      const priced = mine.filter((row) => row.costUsd !== undefined);
+      return {
+        arm,
+        scope,
+        runs: mine.length,
+        input: sum((row) => row.usage!.input),
+        cacheRead: sum((row) => row.usage!.cacheRead),
+        cacheWrite: sum((row) => row.usage!.cacheWrite),
+        output: sum((row) => row.usage!.output),
+        pricedRuns: priced.length,
+        costUsd: priced.reduce((total, row) => total + row.costUsd!, 0),
+      };
+    })
+  );
+
   const recommendationAllowed = !truncated && failingStrata.length === 0;
   return {
     arms,
@@ -397,16 +463,19 @@ export function analyzeMatrix(input: ReportInput) {
     pooledPrimary,
     holmAdjusted,
     perArm,
-    verdicts: spec.study
-      ? studyVerdicts(spec, {
-          scores,
-          perArm,
-          pooledPrimary,
-          holmAdjusted,
-          primary,
-          agents,
-        })
-      : undefined,
+    spend,
+    // No arm advances, and no question is answered, from an incomplete run.
+    verdicts:
+      spec.study && recommendationAllowed
+        ? studyVerdicts(spec, {
+            scores,
+            perArm,
+            pooledPrimary,
+            holmAdjusted,
+            primary,
+            agents,
+          })
+        : undefined,
   };
 }
 
@@ -607,7 +676,7 @@ export function renderReport(input: ReportInput): string {
     '',
     '## Run metrics per arm (complete blocks)',
     '',
-    '| arm | runs | infra_error | wallsHit | wrongSurfaceCalls | --help calls | silentWrong | honest-gap | failureCause | failed calls by kind | tokens | wall (s) |',
+    '| arm | runs | infra_error (recovered) | wallsHit | wrongSurfaceCalls | --help calls | silentWrong | honest-gap | failureCause | failed calls by kind | tokens | wall (s) |',
     '|---|---|---|---|---|---|---|---|---|---|---|---|'
   );
   const num = (value: number | undefined, digits = 2) =>
@@ -618,19 +687,44 @@ export function renderReport(input: ReportInput): string {
       .join(', ') || '—';
   for (const p of a.perArm) {
     out.push(
-      `| ${p.arm} | ${p.runs} | ${p.infraErrors} | ${num(p.wallsHit)} | ${num(p.wrongSurfaceCalls)} | ${num(p.helpCalls)} | ${p.silentWrong} | ${p.honestGap} | ${kv(p.failureCauses)} | ${kv(p.failedCalls)} | ${num(p.tokens, 0)} | ${num(p.wallMs === undefined ? undefined : p.wallMs / 1000, 0)} |`
+      `| ${p.arm} | ${p.runs} | ${p.infraErrors} (${p.recoveredInfra}) | ${num(p.wallsHit)} | ${num(p.wrongSurfaceCalls)} | ${num(p.helpCalls)} | ${p.silentWrong} | ${p.honestGap} | ${kv(p.failureCauses)} | ${kv(p.failedCalls)} | ${num(p.tokens, 0)} | ${num(p.wallMs === undefined ? undefined : p.wallMs / 1000, 0)} |`
+    );
+  }
+
+  out.push(
+    '',
+    '## Tokens and cost per arm',
+    '',
+    'Runs with a result only; an attempt that ended in `infra_error` is not counted. Input includes the cache buckets. Cost is what the agent reported; an agent that reports none shows n/a, and no price table is applied.',
+    '',
+    '| arm | agent | runs | input | cache read | cache write | output | input / run | output / run | cost (USD) | cost / run (USD) |',
+    '|---|---|---|---|---|---|---|---|---|---|---|'
+  );
+  const int = (value: number) => Math.round(value).toLocaleString('en-US');
+  for (const row of a.spend) {
+    const per = (total: number) =>
+      row.runs > 0 ? int(total / row.runs) : 'n/a';
+    const priced =
+      row.pricedRuns === 0
+        ? 'n/a'
+        : `${row.costUsd.toFixed(4)}${row.pricedRuns < row.runs ? ` (${row.pricedRuns} of ${row.runs} runs)` : ''}`;
+    const perPriced =
+      row.pricedRuns === 0 ? 'n/a' : (row.costUsd / row.pricedRuns).toFixed(4);
+    out.push(
+      `| ${row.arm} | ${row.scope} | ${row.runs} | ${int(row.input)} | ${int(row.cacheRead)} | ${int(row.cacheWrite)} | ${int(row.output)} | ${per(row.input)} | ${per(row.output)} | ${priced} | ${perPriced} |`
     );
   }
 
   if (a.verdicts) {
     out.push('', '## Study rules', '');
-    if (!a.recommendationAllowed) {
-      out.push(
-        'The verdicts below are computed for reference only: the run is not complete enough to recommend.',
-        ''
-      );
-    }
     out.push(...a.verdicts.lines.map((line) => `- ${line}`));
+  } else if (input.spec.study) {
+    out.push(
+      '',
+      '## Study rules',
+      '',
+      'Not applied: the run is incomplete, so no arm advances and no question is answered.'
+    );
   }
   return `${out.join('\n')}\n`;
 }

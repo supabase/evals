@@ -147,10 +147,10 @@ pnpm eval:matrix --spec path/to/spec.json
 ```
 
 - Each block is one scenario, agent and repetition; its arms run back to back in a seeded order. Blocks run in a seeded order.
-- No attempt starts after `maxWallMinutes` or `maxRuns` (retries count). A spec whose budget cannot hold one block is rejected before any build.
-- An `infra_error` (setup or scoring threw, the agent was killed by a signal the harness did not send, or it timed out before its first tool call) is retried up to `retries` times. A block with an arm that never finished is incomplete, excluded from the scores, and listed in the report.
+- A block starts only if all its arms fit: `maxRuns` counts planned attempts (one per arm in a block; retries do not count, so set it to the plan's arm-in-block count), and the arms must finish at `attemptTimeoutMinutes` each before `maxWallMinutes`. A block that starts always finishes. A whole attempt (setup, agent turn, scoring, teardown) is capped at `attemptCapMinutes` (default `attemptTimeoutMinutes` + 30) and counts as `infra_error` past it. A spec whose budget cannot hold one block is rejected before any build. A scenario must set `preinstallCli: true` and not pin `cliVersion`, so every arm runs its own CLI.
+- An `infra_error` (setup or scoring threw, the agent was killed by a signal the harness did not send, or it timed out or exited with an error before its first tool call, or the stack's teardown failed) is retried up to `retries` times. A block with an arm that never finished is incomplete, excluded from the scores, and listed in the report.
 - Results go to `results/matrix/<runId>/`. The run id hashes the spec, each arm's resolved CLI and the experiment files, so rerunning the same spec resumes it.
-- `REPORT.md` has each arm's scores, the paired differences with bootstrap intervals, the run metrics from each run's `supabase-calls.jsonl`, and (with `study`) the study's stage rules.
+- `REPORT.md` has each arm's scores, the paired differences with bootstrap intervals, the run metrics from each run's `supabase-calls.jsonl`, tokens and agent-reported USD cost per arm and agent (n/a when an agent reports none), and (with `study`) the study's stage rules. An incomplete run gets numbers only: no study rules, no recommendation.
 - A scenario can carry `arms:` in its frontmatter to run on some arms only, and a `PROMPT.<armId>.md` that replaces the prompt for that arm.
 
 `apps/framework/harness/matrix/fixtures/oracle-aa/` is an A/A spec that runs the `oracle` agent (each scenario's `ORACLE.sh`, no model) on two arms with the same CLI.

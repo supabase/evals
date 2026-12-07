@@ -6,11 +6,21 @@ import {
 } from '@supabase-evals/core/eval-metadata';
 
 const budgetSchema = z.object({
-  /** Attempts across the whole run, retries included. */
+  /**
+   * Planned attempts: one per arm in each block. Retries of an `infra_error`
+   * do not count here (each arm gets up to `retries` of them), so set this to
+   * the number of arm-in-block runs the plan holds.
+   */
   maxRuns: z.number().int().min(1),
-  /** No attempt starts after this many minutes; arm builds count toward it. */
+  /** No block starts unless every arm in it fits before this many minutes; arm builds count toward it. */
   maxWallMinutes: z.number().positive(),
+  /** The agent turn's timeout, and the per-attempt estimate for admitting a block. */
   attemptTimeoutMinutes: z.number().positive().default(30),
+  /**
+   * Hard cap on a whole attempt: setup, agent turn, scoring and teardown.
+   * Defaults to `attemptTimeoutMinutes` plus 30. An attempt past it is an `infra_error`.
+   */
+  attemptCapMinutes: z.number().positive().optional(),
   /** Retries of an `infra_error` attempt. */
   retries: z.number().int().min(0).default(1),
 });
@@ -78,6 +88,11 @@ export function loadMatrixSpec(path: string): {
     );
   }
   return { spec: parsed.data, raw };
+}
+
+/** Minutes a whole attempt may take before the harness gives up on it. */
+export function attemptCapMinutes(budget: MatrixBudget): number {
+  return budget.attemptCapMinutes ?? budget.attemptTimeoutMinutes + 30;
 }
 
 /** Minutes one block can take: every arm's attempt and its retries. */

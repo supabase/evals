@@ -3,13 +3,7 @@
  * Paired comparison of CLI builds: `pnpm eval:matrix --spec <file>`.
  * See "Compare CLI builds" in CONTRIBUTING.md.
  */
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -33,8 +27,16 @@ import type { EvalManifest } from './types.js';
 import {
   classifyAttempt,
   executeBlocks,
+  withAttemptCap,
   type AttemptOutcome,
 } from './matrix/execute.js';
+import {
+  appendAttempt,
+  countAttempts,
+  readJson,
+  scenarioProblem,
+  writeFileAtomic,
+} from './matrix/files.js';
 import {
   blockKey,
   computeRunId,
@@ -45,6 +47,7 @@ import {
 import { renderReport, type MatrixRow } from './matrix/report.js';
 import {
   assertBudgetAdmitsBlock,
+  attemptCapMinutes,
   loadMatrixSpec,
   type MatrixSpec,
 } from './matrix/spec.js';
@@ -58,6 +61,9 @@ type ArmExperiment = {
   path: string;
   config: ExperimentConfig;
 };
+
+/** How long a hard-capped attempt's teardown may run on before the next attempt starts anyway. */
+const ORPHAN_GRACE_MS = 5 * 60_000;
 
 const EXPERIMENT_SUFFIX = '.experiment.ts';
 
@@ -113,11 +119,8 @@ async function loadScenarios(spec: MatrixSpec): Promise<EvalManifest[]> {
       : join(ROOT, 'evals', spec.suite, scenario);
     const manifest = await loadEvalManifest(dir, spec.suite);
     if (!manifest) throw new Error(`scenario ${scenario} has no PROMPT.md`);
-    if (manifest.metadata.cliVersion !== undefined) {
-      throw new Error(
-        `scenario ${scenario} pins cliVersion ${manifest.metadata.cliVersion}, which would override every arm's CLI`
-      );
-    }
+    const problem = scenarioProblem(scenario, manifest.metadata);
+    if (problem) throw new Error(problem);
     out.push(manifest);
   }
   const ids = out.map((ev) => ev.id);
@@ -189,23 +192,17 @@ type StoredResult = {
   passed?: boolean;
   outcome?: 'pass' | 'fail' | 'honest-gap';
   claimedSuccess?: boolean;
-  usage?: Array<{ inputTokens: number; outputTokens: number }>;
+  usage?: Array<{
+    inputTokens: number;
+    cacheReadInputTokens?: number;
+    cacheWriteInputTokens?: number;
+    outputTokens: number;
+  }>;
+  costUsd?: number;
   agentRunStartedAt?: number;
   agentRunEndedAt?: number;
   matrix?: { outcome: AttemptOutcome; attempt: number };
 };
-
-function readJson<T>(path: string): T | undefined {
-  return existsSync(path)
-    ? (JSON.parse(readFileSync(path, 'utf8')) as T)
-    : undefined;
-}
-
-function countLines(path: string): number {
-  return existsSync(path)
-    ? readFileSync(path, 'utf8').split('\n').filter(Boolean).length
-    : 0;
-}
 
 async function main() {
   const args = process.argv.slice(2);
@@ -292,26 +289,17 @@ async function main() {
   };
 
   const timeoutSec = Math.round(spec.budget.attemptTimeoutMinutes * 60);
+  const capMs = attemptCapMinutes(spec.budget) * 60_000;
+  const attemptsFile = (block: Block, armId: string) =>
+    join(runDirFor(block, armId), 'attempts.jsonl');
   const result = await executeBlocks({
     blocks,
     budget: spec.budget,
     startedAt,
-    attemptsUsed: blocks.reduce(
-      (sum, block) =>
-        sum +
-        block.arms.reduce(
-          (armSum, armId) =>
-            armSum +
-            countLines(join(runDirFor(block, armId), 'attempts.jsonl')),
-          0
-        ),
-      0
-    ),
     recorded: (block, armId) =>
       readJson<StoredResult>(join(runDirFor(block, armId), 'result.json'))
         ?.matrix?.outcome,
-    priorAttempts: (block, armId) =>
-      countLines(join(runDirFor(block, armId), 'attempts.jsonl')),
+    priorAttempts: (block, armId) => countAttempts(attemptsFile(block, armId)),
     runAttempt: async (block, armId, attempt) => {
       const experiment = experimentFor(armId, block.agent);
       const ev = byId.get(block.scenario)!;
@@ -320,62 +308,77 @@ async function main() {
       const label = `${blockKey(block)} ${armId} attempt ${attempt}`;
       console.log(`⏳ RUN  ${label}`);
       const started = Date.now();
+      // Written first: a kill mid-attempt still leaves the attempt on the budget.
+      appendAttempt(attemptsFile(block, armId), {
+        attempt,
+        startedAt: started,
+      });
       let outcome: AttemptOutcome;
       let error: string | undefined;
       try {
-        const res = await runOne(
-          experiment.name,
-          experiment.config,
-          ev,
-          block.rep,
-          {
-            runDir,
-            timeoutSec,
-          }
-        );
-        outcome = classifyAttempt({
-          threw: false,
-          passed: res.passed,
-          stoppedReason: res.stoppedReason,
-          agentExitCode: res.agentExitCode,
-          toolCallCount: res.toolCallCount,
-          agentRunMs: res.agentRunEndedAt - res.agentRunStartedAt,
+        const work = runOne(experiment.name, experiment.config, ev, block.rep, {
+          runDir,
           timeoutSec,
         });
-        if (outcome === 'infra_error') {
-          error = `agent stopped: ${res.stoppedReason} (exit ${res.agentExitCode})`;
+        const raced = await withAttemptCap(work, capMs);
+        if (raced.capped) {
+          outcome = 'infra_error';
+          error = `attempt exceeded its ${capMs / 60_000} min hard cap (setup, turn, scoring and teardown)`;
+          // The attempt cannot be cancelled; let its teardown finish before
+          // the next one competes for the same ports and containers.
+          await Promise.race([
+            raced.settled,
+            new Promise((resolve) => setTimeout(resolve, ORPHAN_GRACE_MS)),
+          ]);
         } else {
-          writeFileSync(
-            join(runDir, 'result.json'),
-            JSON.stringify(
-              {
-                ...buildResultRecord(
-                  experiment.name,
-                  experiment.config,
-                  ev,
-                  res
-                ),
-                matrix: { runId, outcome, attempt },
-              },
-              null,
-              2
-            )
-          );
+          const res = raced.value;
+          outcome = classifyAttempt({
+            threw: false,
+            passed: res.passed,
+            stoppedReason: res.stoppedReason,
+            agentExitCode: res.agentExitCode,
+            toolCallCount: res.toolCallCount,
+            agentRunMs: res.agentRunEndedAt - res.agentRunStartedAt,
+            timeoutSec,
+          });
+          if (outcome === 'infra_error') {
+            error = `agent stopped: ${res.stoppedReason} (exit ${res.agentExitCode})`;
+          } else {
+            writeFileAtomic(
+              join(runDir, 'result.json'),
+              JSON.stringify(
+                {
+                  ...buildResultRecord(
+                    experiment.name,
+                    experiment.config,
+                    ev,
+                    res
+                  ),
+                  matrix: { runId, outcome, attempt },
+                },
+                null,
+                2
+              )
+            );
+          }
         }
       } catch (e) {
         outcome = 'infra_error';
         error = e instanceof Error ? e.message : String(e);
       }
       if (error) {
-        writeFileSync(
+        writeFileAtomic(
           join(runDir, 'infra-error.json'),
           JSON.stringify({ attempt, error }, null, 2)
         );
       }
-      appendFileSync(
-        join(runDir, 'attempts.jsonl'),
-        `${JSON.stringify({ attempt, outcome, startedAt: started, endedAt: Date.now(), ...(error ? { error } : {}) })}\n`
-      );
+      appendAttempt(attemptsFile(block, armId), {
+        attempt,
+        outcome,
+        startedAt: started,
+        endedAt: Date.now(),
+        ...(error ? { error } : {}),
+      });
       const icon =
         outcome === 'pass'
           ? '✅ PASS'
@@ -414,6 +417,10 @@ async function main() {
   console.log(`report → ${join(runRoot, 'REPORT.md')}`);
 }
 
+function sumOf<T>(items: readonly T[], pick: (item: T) => number): number {
+  return items.reduce((sum, item) => sum + pick(item), 0);
+}
+
 /** One row per planned arm-in-block, read back from disk so a resumed run reports every session. */
 export function collectRows(
   blocks: readonly Block[],
@@ -430,7 +437,7 @@ export function collectRows(
         rep: block.rep,
         armId,
         experiment: experimentName(armId, block.agent),
-        attempts: countLines(join(dir, 'attempts.jsonl')),
+        attempts: countAttempts(join(dir, 'attempts.jsonl')),
       };
       const stored = readJson<StoredResult>(join(dir, 'result.json'));
       if (!stored?.matrix) {
@@ -464,6 +471,13 @@ export function collectRows(
           (sum, u) => sum + u.inputTokens + u.outputTokens,
           0
         ),
+        usage: stored.usage && {
+          input: sumOf(stored.usage, (u) => u.inputTokens),
+          cacheRead: sumOf(stored.usage, (u) => u.cacheReadInputTokens ?? 0),
+          cacheWrite: sumOf(stored.usage, (u) => u.cacheWriteInputTokens ?? 0),
+          output: sumOf(stored.usage, (u) => u.outputTokens),
+        },
+        costUsd: stored.costUsd,
         wallMs:
           stored.agentRunEndedAt !== undefined &&
           stored.agentRunStartedAt !== undefined

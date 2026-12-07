@@ -407,6 +407,8 @@ export type RunOneResult = ScoreResult & {
    */
   systemPrompt: string;
   usage?: AgentUsage;
+  /** USD the agent itself reported, when it reports one. */
+  costUsd?: number;
   stepCount?: number;
   toolCallCount: number;
   agentRunDurationMs: number;
@@ -587,6 +589,7 @@ export async function runOne(
       stoppedReason: run.stoppedReason,
       systemPrompt,
       usage: run.usage,
+      costUsd: run.costUsd,
       stepCount: run.stepCount,
       toolCallCount: run.toolCalls.length,
       agentRunDurationMs: run.durationMs,
@@ -695,6 +698,7 @@ export async function runOne(
     stoppedReason: run.stoppedReason,
     systemPrompt,
     usage: run.usage,
+    costUsd: run.costUsd,
     stepCount: run.stepCount,
     toolCallCount: run.toolCalls.length,
     agentRunDurationMs: run.durationMs,
