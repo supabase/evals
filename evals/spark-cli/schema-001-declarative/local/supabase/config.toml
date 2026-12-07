@@ -1,0 +1,4 @@
+project_id = "schema-001-declarative"
+
+[db]
+major_version = 17

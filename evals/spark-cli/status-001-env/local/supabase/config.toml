@@ -1,0 +1,4 @@
+project_id = "status-001-env"
+
+[db]
+major_version = 17

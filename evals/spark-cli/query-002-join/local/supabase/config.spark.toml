@@ -1,0 +1,7 @@
+project_id = "query-002-join"
+
+[experimental.spark]
+enabled = true
+
+[studio]
+enabled = false

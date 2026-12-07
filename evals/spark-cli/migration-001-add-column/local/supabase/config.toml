@@ -1,0 +1,4 @@
+project_id = "migration-001-add-column"
+
+[db]
+major_version = 17

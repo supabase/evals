@@ -1,0 +1,4 @@
+project_id = "types-001-regenerate"
+
+[db]
+major_version = 17
