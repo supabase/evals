@@ -1,0 +1,31 @@
+{
+  "name": "oracle-aa",
+  "suite": "cli",
+  "arms": [
+    {
+      "id": "a1",
+      "experiments": [
+        "apps/framework/harness/matrix/fixtures/oracle-aa/experiments/oracle-a1.experiment.ts"
+      ]
+    },
+    {
+      "id": "a2",
+      "experiments": [
+        "apps/framework/harness/matrix/fixtures/oracle-aa/experiments/oracle-a2.experiment.ts"
+      ]
+    }
+  ],
+  "scenarios": [
+    "apps/framework/harness/matrix/fixtures/oracle-aa/scenarios/oracle-migration-new",
+    "apps/framework/harness/matrix/fixtures/oracle-aa/scenarios/oracle-noop"
+  ],
+  "reps": 2,
+  "seed": 42,
+  "budget": {
+    "maxRuns": 16,
+    "maxWallMinutes": 60,
+    "attemptTimeoutMinutes": 3,
+    "retries": 1
+  },
+  "bootstrap": 500
+}

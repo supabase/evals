@@ -1,0 +1,29 @@
+{
+  "name": "oracle-kill",
+  "suite": "cli",
+  "arms": [
+    {
+      "id": "a1",
+      "experiments": [
+        "apps/framework/harness/matrix/fixtures/oracle-aa/experiments/oracle-a1.experiment.ts"
+      ]
+    },
+    {
+      "id": "a2",
+      "experiments": [
+        "apps/framework/harness/matrix/fixtures/oracle-aa/experiments/oracle-a2.experiment.ts"
+      ]
+    }
+  ],
+  "scenarios": [
+    "apps/framework/harness/matrix/fixtures/oracle-aa/scenarios/oracle-killed"
+  ],
+  "reps": 1,
+  "seed": 1,
+  "budget": {
+    "maxRuns": 8,
+    "maxWallMinutes": 30,
+    "attemptTimeoutMinutes": 3,
+    "retries": 1
+  }
+}
