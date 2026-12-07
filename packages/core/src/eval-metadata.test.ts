@@ -192,3 +192,31 @@ describe('customMetadata frontmatter', () => {
     expect(parsed.customMetadata).toEqual({ area: 'local-stacks' });
   });
 });
+
+describe('arms frontmatter', () => {
+  const base = {
+    stage: 'build',
+    product: 'database',
+    topic: 'sql',
+    interface: 'cli',
+    preinstallCli: true,
+    startLocalStack: false,
+  };
+
+  it('defaults to every arm and keeps listed ids verbatim', () => {
+    expect(evalFrontmatterSchema.parse(base).arms).toBeUndefined();
+    expect(
+      evalFrontmatterSchema.parse({ ...base, arms: ['ns-full', ' Flag '] }).arms
+    ).toEqual(['ns-full', 'flag']);
+    expect(
+      evalFrontmatterSchema.parse({ ...base, arms: 'inplace' }).arms
+    ).toEqual(['inplace']);
+  });
+
+  it('rejects an empty list and ids that are not path-safe', () => {
+    expect(() => evalFrontmatterSchema.parse({ ...base, arms: [] })).toThrow();
+    expect(() =>
+      evalFrontmatterSchema.parse({ ...base, arms: ['ns_full/x'] })
+    ).toThrow();
+  });
+});

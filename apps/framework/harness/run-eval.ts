@@ -93,6 +93,22 @@ const CONCURRENCY = positiveInteger(
 );
 const DEBUG = args.has('--debug');
 
+/**
+ * Suites left out of an unfiltered run and of `list`: they run only when
+ * `--suite` names them, or from the matrix runner.
+ */
+export const OPT_IN_SUITES: readonly EvalSuite[] = ['spark-cli'];
+
+/** Whether `--suite` filters (or their absence) select `suite`. */
+export function suiteSelected(
+  suite: EvalSuite,
+  filters: readonly EvalSuite[]
+): boolean {
+  return filters.length === 0
+    ? !OPT_IN_SUITES.includes(suite)
+    : filters.includes(suite);
+}
+
 async function loadExperiments() {
   const dir = join(ROOT, 'experiments');
   const out: Array<{
@@ -652,10 +668,9 @@ function skipEvalReason(ev: EvalManifest, config: ExperimentConfig) {
 async function main() {
   if (rawArgs.filter((a) => a !== '--')[0] === 'list') {
     const experiments = await loadExperiments();
-    let filtered =
-      SUITE_FILTERS.length > 0
-        ? experiments.filter((e) => SUITE_FILTERS.includes(e.suite))
-        : experiments;
+    let filtered = experiments.filter((e) =>
+      suiteSelected(e.suite, SUITE_FILTERS)
+    );
     if (EVAL_FILTERS.length > 0) {
       // Drop experiments that would skip every requested eval, so callers
       // building an experiment x eval matrix (e.g. the eval-refresh workflow)
@@ -685,7 +700,7 @@ async function main() {
   const suiteFiltered = evals.filter(
     (ev) =>
       (EVAL_FILTERS.length === 0 || EVAL_FILTERS.includes(ev.id)) &&
-      (SUITE_FILTERS.length === 0 || SUITE_FILTERS.includes(ev.suite))
+      suiteSelected(ev.suite, SUITE_FILTERS)
   );
 
   if (suiteFiltered.length === 0) {
@@ -695,7 +710,11 @@ async function main() {
     ]
       .filter(Boolean)
       .join(' ');
-    throw new Error(`no evals matched ${filter}`);
+    const optIn =
+      SUITE_FILTERS.length === 0
+        ? ` (opt-in suites need --suite: ${OPT_IN_SUITES.join(', ')})`
+        : '';
+    throw new Error(`no evals matched ${filter}${optIn}`);
   }
 
   const suites = new Set(suiteFiltered.map((ev) => ev.suite));

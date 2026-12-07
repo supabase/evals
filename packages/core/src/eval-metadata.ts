@@ -47,6 +47,7 @@ export const evalSuiteSchema = z.enum([
   'cli',
   'docs-nav',
   'spark',
+  'spark-cli',
 ]);
 export const EVAL_SUITES = evalSuiteSchema.options;
 export type EvalSuite = z.infer<typeof evalSuiteSchema>;
@@ -95,6 +96,9 @@ export type EvalInterface = z.infer<typeof evalInterfaceSchema>;
 // beta version (e.g. "2.118.0-beta.60") round-trips through this schema too.
 const cliVersionSchema = z.string().regex(/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/);
 
+/** An arm id (`postgres`, `ns-full`, `a1`): also a results path segment, so lowercase letters, digits and hyphens. */
+export const armIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
+
 export type EvalMetadata = {
   stage: EvalStage;
   product: EvalProduct[];
@@ -138,6 +142,11 @@ export type EvalMetadata = {
   needsDocker?: boolean;
   /** Suite-owned fields, validated by `evals/<suite>/custom-metadata.ts` when present. */
   customMetadata?: Record<string, unknown>;
+  /**
+   * Arm ids this scenario applies to; omitted means every arm. Only
+   * experiments whose runtime sets an `armId` are filtered by it.
+   */
+  arms?: string[];
 };
 
 /** Shape a suite's `custom-metadata.ts` must export as `customMetadataSchema`. */
@@ -167,6 +176,7 @@ export const evalMetadataSchema = z
     skills: z.array(z.string().min(1)).optional(),
     needsDocker: z.union([z.boolean(), z.stringbool()]).optional(),
     customMetadata: z.record(z.string(), z.unknown()).optional(),
+    arms: z.array(armIdSchema).min(1).optional(),
   })
   .refine(
     (data) => data.interface !== 'cli' || data.preinstallCli !== undefined,
@@ -266,6 +276,7 @@ export const evalFrontmatterSchema = z.preprocess((raw) => {
       : undefined,
     needsDocker: data.needsDocker,
     customMetadata: data.customMetadata,
+    arms: data.arms === undefined ? undefined : toIdentifierList(data.arms),
   };
 }, evalMetadataSchema);
 

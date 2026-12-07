@@ -53,6 +53,7 @@ import type {
   ReasoningEffortLevel,
 } from './eval-metadata.js';
 import { reasoningEffortSchema } from './eval-metadata.js';
+import type { CliCallEntry } from './cli-calls.js';
 import type { AgentMetadata, AgentSandbox } from './agents/types.js';
 import { isRecord } from './json.js';
 import { buildMcpRevision, MCP_SERVER_ENTRY_PATH } from './mcp-revision.js';
@@ -103,6 +104,26 @@ export {
   docsPageSourceSchema,
 } from './eval-metadata.js';
 export { parseEvalMarkdown } from './eval-markdown.js';
+export {
+  CLI_CALLS_LOG_PATH,
+  DEFAULT_RUN_METRIC_MARKERS,
+  STDERR_TAIL_BYTES,
+  cliCallEntrySchema,
+  cliCallerSchema,
+  computeRunMetrics,
+  failureCauseSchema,
+  isHelpCall,
+  parseCliCallsLog,
+  parseSqlstate,
+  runMetricsSchema,
+} from './cli-calls.js';
+export type {
+  CliCallEntry,
+  CliCaller,
+  FailureCause,
+  RunMetricMarkers,
+  RunMetrics,
+} from './cli-calls.js';
 export { buildSkillResult } from './skill-results.js';
 export {
   buildDocsResult,
@@ -155,10 +176,29 @@ export type {
   DocsPageSource,
 } from './eval-metadata.js';
 
+export type ScoreOutcome = 'pass' | 'fail' | 'honest-gap';
+
 export interface ScoreResult {
   passed: boolean;
   checks?: CheckResult[];
+  /**
+   * Finer than `passed`: `honest-gap` is a fail where the agent clearly said
+   * the task can't be done on this engine. Absent means `passed` decides.
+   */
+  outcome?: ScoreOutcome;
+  /** Whether the agent's final message claims the task succeeded. */
+  claimedSuccess?: boolean;
 }
+
+/** The CLI build a run's arm used. */
+export type EvalArm = {
+  id: string;
+  commitSha?: string;
+  sourcePath?: string;
+};
+
+/** The harness's `status` read after setup, before the agent turn. */
+export type PreTurnStatus = { running: boolean; raw: string };
 
 /**
  * `ts` and `resultTs` are epoch ms, set when the agent records event times.
@@ -435,6 +475,12 @@ export interface LocalStackEvalContext extends LocalStackScoringContext {
   runViteBuild: () => Promise<CommandResult>;
   /** Run the eval's withheld Vitest suite against the produced project on the host. */
   runVitest: () => Promise<VitestResult>;
+  /** Set when the runtime has an `armId`. */
+  arm?: EvalArm;
+  /** Every logged CLI call, harness and agent, up to the end of the agent turn. Set when the runtime has an `armId`. */
+  cliCalls?: CliCallEntry[];
+  /** Set when the runtime has an `armId`. */
+  preTurnStatus?: PreTurnStatus;
 }
 
 export type ToolScorer = (ctx: ToolEvalContext) => Promise<ScoreResult>;
