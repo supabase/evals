@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CLI_BUILD_BINARIES } from './cli-build.js';
+import { cliBuildBinaries } from './cli-build.js';
 import {
   SANDBOX_CONTAINER_LABEL,
   assertAgentResolves,
@@ -146,17 +146,19 @@ export async function installSupabaseCli(
 ): Promise<string> {
   if (cliBuildPath) {
     try {
-      for (const binary of CLI_BUILD_BINARIES) {
+      const binaries = cliBuildBinaries(cliBuildPath);
+      for (const binary of binaries) {
         await sandbox.copyFileToContainer(
           join(cliBuildPath, binary),
           `/tmp/${binary}`
         );
       }
 
+      const staged = binaries.map((binary) => `/tmp/${binary}`).join(' ');
       const result = await sandbox.runShellAsRoot(`
-        install -m 0755 /tmp/supabase /tmp/supabase-go /usr/bin/ &&
-        rm /tmp/supabase /tmp/supabase-go &&
-        /usr/bin/supabase-go --help >/dev/null &&
+        install -m 0755 ${staged} /usr/bin/ &&
+        rm ${staged} &&
+        ${binaries.includes('supabase-go') ? '/usr/bin/supabase-go --help >/dev/null &&' : ''}
         /usr/bin/supabase --version
       `);
 
