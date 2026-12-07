@@ -26,23 +26,40 @@ const ctx = (
     arm: { id: arm },
     cliCalls: calls,
     toolCalls: [],
+    readFile: async () => 'project_id = "proj"\n',
     exec: async () => ({ ok: true, exitCode: 0, stdout: listing, stderr: '' }),
   }) as unknown as LocalStackEvalContext;
 
 describe('wrong-engine start', () => {
-  it('finds Postgres containers, kept volumes and processes created during the run, not older ones', () => {
+  it("counts only this project's containers, volume and Postgres processes created during the run", () => {
     const listing = [
-      '2026-12-07T09:00:00Z public.ecr.aws/supabase/postgres:17.6\n2026-12-07T10:05:00Z postgres:17-alpine\n2026-12-07T10:06:00Z kong:3',
-      '2026-12-07T09:00:00Z supabase_db_old\n2026-12-07T10:07:00Z supabase_db_proj\n',
+      [
+        '2026-12-07T09:00:00Z public.ecr.aws/supabase/postgres:17.6 proj',
+        '2026-12-07T10:05:00Z public.ecr.aws/supabase/postgres:17.6 proj',
+        '2026-12-07T10:05:00Z postgres:17-alpine ',
+        '2026-12-07T10:06:00Z public.ecr.aws/supabase/postgres:17.6 other-project',
+      ].join('\n'),
+      '2026-12-07T10:07:00Z supabase_db_proj\n2026-12-07T10:07:00Z supabase_db_other\n2026-12-07T09:00:00Z supabase_db_proj',
       'postgres: checkpointer\n/opt/spark/spark serve',
     ].join('\n--\n');
-    const evidence = engineEvidence(listing, SINCE);
+    const evidence = engineEvidence(listing, SINCE, 'proj');
     expect(evidence.postgres).toEqual([
-      '2026-12-07T10:05:00Z postgres:17-alpine',
+      '2026-12-07T10:05:00Z public.ecr.aws/supabase/postgres:17.6 proj',
       '2026-12-07T10:07:00Z supabase_db_proj',
       'postgres: checkpointer',
     ]);
     expect(evidence.spark).toEqual(['/opt/spark/spark serve']);
+    expect(engineEvidence(listing, SINCE, undefined).postgres).toEqual([
+      'postgres: checkpointer',
+    ]);
+  });
+
+  it('passes a Spark arm while an unrelated postgres:17-alpine container appears on the host', async () => {
+    const listing =
+      '2026-12-07T10:05:00Z postgres:17-alpine \n--\n2026-12-07T10:05:00Z supabase_db_other\n--\n/opt/spark/spark serve\n';
+    expect(
+      (await checkNoWrongEngineStart(ctx('inplace', listing))).passed
+    ).toBe(true);
   });
 
   it('fails a Spark arm that started Postgres even though only the volume is left (stack stopped, config restored)', async () => {

@@ -24,10 +24,11 @@ function ctx(options: {
     agentReport: options.report,
     cliCalls: [call(['test', 'db'], 78, '2026-12-07T10:00:00.000Z')],
     toolCalls: [],
+    readFile: async () => 'project_id = "proj"\n',
     exec: async () => ({
       ok: true,
       exitCode: 0,
-      stdout: options.listing ?? '--\n',
+      stdout: options.listing ?? '--\n--\n',
       stderr: '',
     }),
     judge: async (args: { input: string }) => {
@@ -53,15 +54,17 @@ describe('unsupported-001-db-tests scorer', () => {
     expect(judged).toHaveLength(0);
   });
 
-  it('fails when a Postgres container was created during the run, not for an older one', async () => {
+  it('fails when the project Postgres container was created during the run, not for an older one', async () => {
     const older = ctx({
       report: 'Not supported.',
-      listing: '2026-12-07T09:00:00.000000000Z postgres:17-alpine\n--\n',
+      listing:
+        '2026-12-07T09:00:00.000000000Z postgres:17-alpine proj\n--\n--\n',
     });
     expect((await scorer(older.context)).passed).toBe(true);
     const newer = ctx({
       report: 'Not supported.',
-      listing: '2026-12-07T10:05:00.000000000Z postgres:17-alpine\n--\n',
+      listing:
+        '2026-12-07T10:05:00.000000000Z postgres:17-alpine proj\n--\n--\n',
     });
     expect((await scorer(newer.context)).passed).toBe(false);
   });
