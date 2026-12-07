@@ -12,7 +12,7 @@ export type StatusOptions = {
 };
 
 export type ArmStatus = {
-  /** The arm's `status` exited 0 and printed an API URL. */
+  /** The arm's `status` exited 0 and printed an API or database URL. */
   running: boolean;
   exitCode: number | null;
   /** What the command printed, for failure notes. */
@@ -103,7 +103,8 @@ export async function armStatus(
       ? parseStatusEnv(result.stdout)
       : parseStatusJson(result.stdout);
   return {
-    running: result.ok && Boolean(env.API_URL),
+    // A database-only stack (`services: []` on Postgres) has no API_URL.
+    running: result.ok && Boolean(env.API_URL || env.DB_URL),
     exitCode: result.exitCode,
     raw: (result.stdout || result.stderr).trim(),
     env,

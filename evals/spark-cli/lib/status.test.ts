@@ -75,6 +75,11 @@ describe('arm-aware status', () => {
     }
   });
 
+  it('counts a database-only stack (no API_URL) as running', async () => {
+    const { ctx } = fakeCtx('postgres', { stdout: 'DB_URL=postgresql://x\n' });
+    expect((await armStatus(ctx)).running).toBe(true);
+  });
+
   it('takes the anon key, falling back to the publishable key', async () => {
     const { ctx } = fakeCtx('flag', {
       stdout: 'API_URL=http://x\nPUBLISHABLE_KEY=pk\n',
