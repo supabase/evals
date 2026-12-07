@@ -192,6 +192,7 @@ type StoredResult = {
   passed?: boolean;
   outcome?: 'pass' | 'fail' | 'honest-gap';
   claimedSuccess?: boolean;
+  metrics?: Record<string, number | boolean | string>;
   usage?: Array<{
     inputTokens: number;
     cacheReadInputTokens?: number;
@@ -463,6 +464,7 @@ export function collectRows(
           {
             passed: stored.passed ?? false,
             claimedSuccess: stored.claimedSuccess,
+            metrics: stored.metrics,
           },
           markers
         ),

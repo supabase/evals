@@ -200,6 +200,12 @@ export interface ScoreResult {
   outcome?: ScoreOutcome;
   /** Whether the agent's final message claims the task succeeded. */
   claimedSuccess?: boolean;
+  /**
+   * Named measurements that are not pass/fail checks (`bypassedCli`,
+   * `ran <command>`). A matrix report shows each numeric metric's per-arm
+   * mean and each boolean's rate.
+   */
+  metrics?: Record<string, number | boolean | string>;
 }
 
 /** The CLI build a run's arm used. */

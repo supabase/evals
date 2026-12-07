@@ -475,3 +475,61 @@ describe('spend in the report', () => {
     );
   });
 });
+
+describe('scorer metrics in the report', () => {
+  it('shows a boolean metric as a rate and a number as a mean, per arm', () => {
+    const spec = matrixSpecSchema.parse(baseSpec);
+    const metrics = (extra: Record<string, number | boolean | string>) => ({
+      wallsHit: 0,
+      wrongSurfaceCalls: 0,
+      silentWrong: false,
+      failureCause: null,
+      agentCalls: 0,
+      helpCalls: 0,
+      metrics: extra,
+    });
+    const rows: MatrixRow[] = [];
+    const planned = new Map<string, string[]>();
+    for (let rep = 1; rep <= 2; rep++) {
+      planned.set(blockKey({ scenario: 's1', agent: 'oracle', rep }), [
+        'a1',
+        'a2',
+      ]);
+      rows.push(
+        {
+          scenario: 's1',
+          agent: 'oracle',
+          rep,
+          armId: 'a1',
+          experiment: 'x',
+          outcome: 'pass',
+          attempts: 1,
+          metrics: metrics({
+            bypassedCli: rep === 1,
+            'ran db query': 3,
+            note: 'text',
+          }),
+        },
+        {
+          scenario: 's1',
+          agent: 'oracle',
+          rep,
+          armId: 'a2',
+          experiment: 'x',
+          outcome: 'pass',
+          attempts: 1,
+          metrics: metrics({ bypassedCli: false, 'ran db query': 1 }),
+        }
+      );
+    }
+    const analysis = analyzeMatrix({ spec, runId: 'x', rows, planned });
+    expect(analysis.perArm[0].scorerMetrics).toEqual({
+      bypassedCli: { kind: 'rate', value: 0.5, n: 2 },
+      'ran db query': { kind: 'mean', value: 3, n: 2 },
+    });
+    const report = renderReport({ spec, runId: 'x', rows, planned });
+    expect(report).toContain('| bypassedCli | 50.0% (n 2) | 0.0% (n 2) |');
+    expect(report).toContain('| ran db query | 3.00 (n 2) | 1.00 (n 2) |');
+    expect(report).not.toContain('note');
+  });
+});

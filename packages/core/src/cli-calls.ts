@@ -97,6 +97,10 @@ export const runMetricsSchema = z.object({
   agentCalls: z.number().int(),
   /** Agent `--help`/`-h` calls. */
   helpCalls: z.number().int(),
+  /** The scorer's own `metrics`, copied as they came. */
+  metrics: z
+    .record(z.string(), z.union([z.number(), z.boolean(), z.string()]))
+    .optional(),
 });
 export type RunMetrics = z.infer<typeof runMetricsSchema>;
 
@@ -107,7 +111,11 @@ function hasMarker(entry: CliCallEntry, prefix: string): boolean {
 /** Study metrics for one run, from its call log and score. */
 export function computeRunMetrics(
   calls: readonly CliCallEntry[],
-  score: { passed: boolean; claimedSuccess?: boolean },
+  score: {
+    passed: boolean;
+    claimedSuccess?: boolean;
+    metrics?: Record<string, number | boolean | string>;
+  },
   markers: RunMetricMarkers = DEFAULT_RUN_METRIC_MARKERS
 ): RunMetrics {
   const agent = calls.filter((call) => call.caller === 'agent');
@@ -143,5 +151,6 @@ export function computeRunMetrics(
     failureCause,
     agentCalls: agent.length,
     helpCalls: help.length,
+    ...(score.metrics ? { metrics: { ...score.metrics } } : {}),
   };
 }

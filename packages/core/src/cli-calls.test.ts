@@ -94,3 +94,17 @@ describe('computeRunMetrics', () => {
     ).toBe(false);
   });
 });
+
+describe('computeRunMetrics scorer metrics', () => {
+  it('copies the scorer metrics and omits the field when there are none', () => {
+    const withMetrics = computeRunMetrics([], {
+      passed: true,
+      metrics: { bypassedCli: true, 'ran db query': 2 },
+    });
+    expect(withMetrics.metrics).toEqual({
+      bypassedCli: true,
+      'ran db query': 2,
+    });
+    expect('metrics' in computeRunMetrics([], { passed: true })).toBe(false);
+  });
+});

@@ -208,6 +208,11 @@ export type ArmMetrics = {
   failedCalls: Record<string, number>;
   tokens: number | undefined;
   wallMs: number | undefined;
+  /** The scorer's `metrics`: a boolean's rate or a number's mean over the runs that set it. */
+  scorerMetrics: Record<
+    string,
+    { kind: 'rate' | 'mean'; value: number; n: number }
+  >;
   byAgent: Record<string, { wallsHit: number | undefined }>;
 };
 
@@ -386,6 +391,26 @@ export function analyzeMatrix(input: ReportInput) {
       const cause = row.metrics?.failureCause;
       if (cause) causes[cause] = (causes[cause] ?? 0) + 1;
     }
+    const values = new Map<string, Array<number | boolean | string>>();
+    for (const row of done) {
+      for (const [name, value] of Object.entries(row.metrics?.metrics ?? {})) {
+        values.set(name, [...(values.get(name) ?? []), value]);
+      }
+    }
+    const scorerMetrics: ArmMetrics['scorerMetrics'] = {};
+    for (const [name, list] of [...values].sort(([x], [y]) =>
+      x.localeCompare(y)
+    )) {
+      const allBoolean = list.every((v) => typeof v === 'boolean');
+      const allNumber = list.every((v) => typeof v === 'number');
+      if (!allBoolean && !allNumber) continue;
+      const numbers = list.map(Number);
+      scorerMetrics[name] = {
+        kind: allBoolean ? 'rate' : 'mean',
+        value: numbers.reduce((sum, v) => sum + v, 0) / numbers.length,
+        n: numbers.length,
+      };
+    }
     return {
       arm,
       runs: done.length,
@@ -402,6 +427,7 @@ export function analyzeMatrix(input: ReportInput) {
       honestGap: done.filter((row) => row.scoreOutcome === 'honest-gap').length,
       failureCauses: causes,
       failedCalls,
+      scorerMetrics,
       tokens: mean(done.map((row) => row.tokens)),
       wallMs: mean(done.map((row) => row.wallMs)),
       byAgent: Object.fromEntries(
@@ -689,6 +715,29 @@ export function renderReport(input: ReportInput): string {
     out.push(
       `| ${p.arm} | ${p.runs} | ${p.infraErrors} (${p.recoveredInfra}) | ${num(p.wallsHit)} | ${num(p.wrongSurfaceCalls)} | ${num(p.helpCalls)} | ${p.silentWrong} | ${p.honestGap} | ${kv(p.failureCauses)} | ${kv(p.failedCalls)} | ${num(p.tokens, 0)} | ${num(p.wallMs === undefined ? undefined : p.wallMs / 1000, 0)} |`
     );
+  }
+
+  const metricNames = [
+    ...new Set(a.perArm.flatMap((p) => Object.keys(p.scorerMetrics))),
+  ].sort();
+  if (metricNames.length > 0) {
+    out.push(
+      '',
+      '## Scorer metrics per arm (complete blocks)',
+      '',
+      'A boolean shows its rate over the runs that set it, a number its mean; n is the runs.',
+      '',
+      `| metric | ${a.perArm.map((p) => p.arm).join(' | ')} |`,
+      `|---|${a.perArm.map(() => '---').join('|')}|`
+    );
+    for (const name of metricNames) {
+      const cells = a.perArm.map((p) => {
+        const m = p.scorerMetrics[name];
+        if (!m) return 'n/a';
+        return `${m.kind === 'rate' ? pct(m.value) : m.value.toFixed(2)} (n ${m.n})`;
+      });
+      out.push(`| ${name} | ${cells.join(' | ')} |`);
+    }
   }
 
   out.push(
