@@ -3,9 +3,10 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { LocalStackRuntimeOptions } from '@supabase-evals/sandbox';
+import { AA_BUILD_ARMS } from '../../../evals/spark-cli/lib/aa-arms.js';
 import { ARM_IDS, type ArmId } from '../../../evals/spark-cli/lib/arm-form.js';
 import { EVAL_ENV } from '../../cli/lib/eval-env.js';
-import { sparkLifecycle } from './spark-lifecycle.js';
+import { sparkLifecycle, sparkLifecycleOf } from './spark-lifecycle.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(here, '../../..');
@@ -37,24 +38,36 @@ function readArms(): ArmsFile {
  * Experiments are loaded by listings too, so a missing arms file does not
  * throw here: the clone path then points at a place that does not exist, and
  * the run fails on it by name rather than falling back to another CLI.
+ *
+ * `buildArm` runs another arm's build under this `armId` (an A/A experiment:
+ * `sparkArm('a1', { buildArm: 'inplace' })`). It defaults to `armId`. The
+ * clone, the lifecycle and `excludeServices` follow the build arm; the call
+ * log records `armId`. Only the A/A ids in `AA_BUILD_ARMS` may name a build.
  */
 export function sparkArm(
-  armId: ArmId,
-  options: { oracle?: boolean } = {}
+  armId: string,
+  options: { oracle?: boolean; buildArm?: ArmId } = {}
 ): LocalStackRuntimeOptions {
-  if (!(ARM_IDS as readonly string[]).includes(armId)) {
-    throw new Error(`unknown arm ${JSON.stringify(armId)}`);
+  const build = options.buildArm ?? armId;
+  if (!(ARM_IDS as readonly string[]).includes(build)) {
+    throw new Error(`unknown arm ${JSON.stringify(build)}`);
   }
-  const entry = readArms()[armId];
+  if (build !== armId && AA_BUILD_ARMS[armId] !== build) {
+    throw new Error(
+      `arm ${JSON.stringify(armId)} cannot run the ${build} build: scorers resolve it through AA_BUILD_ARMS`
+    );
+  }
+  const entry = readArms()[build];
   const sparkBin = process.env.SPARK_LINUX_BIN || DEFAULT_SPARK_BIN;
   return {
     armId,
     cliRepoPath:
       entry?.cliRepoPath ??
-      `/nonexistent/${armId}-missing-in-specs-arms.local.json`,
-    lifecycle: sparkLifecycle,
+      `/nonexistent/${build}-missing-in-specs-arms.local.json`,
+    lifecycle:
+      build === armId ? sparkLifecycle : sparkLifecycleOf(build as ArmId),
     // Spark's `start` rejects the Postgres `-x` list a scenario's `services:` becomes.
-    ...(armId === 'postgres' ? {} : { excludeServices: false }),
+    ...(build === 'postgres' ? {} : { excludeServices: false }),
     extraMounts: {
       [sparkBin]: SPARK_SANDBOX_PATH,
       ...(options.oracle

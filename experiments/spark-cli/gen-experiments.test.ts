@@ -3,7 +3,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ARM_IDS } from '../../evals/spark-cli/lib/arm-form.js';
-import { generateExperiments } from './gen-experiments.js';
+import {
+  generateAaExperiments,
+  generateExperiments,
+} from './gen-experiments.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -37,6 +40,26 @@ describe('spark-cli experiments', () => {
         );
         if (prefix !== 'oracle') expect(experiment.controlledTools).toBe(true);
       }
+    }
+  });
+
+  it('has four A/A pilot files under aa/, checked in as generated, on the inplace build', async () => {
+    const generated = generateAaExperiments();
+    expect([...generated.keys()].sort()).toEqual([
+      'claude-code-opus-5.5-a1.experiment.ts',
+      'claude-code-opus-5.5-a2.experiment.ts',
+      'codex-gpt-6-luna-a1.experiment.ts',
+      'codex-gpt-6-luna-a2.experiment.ts',
+    ]);
+    for (const [name, content] of generated) {
+      expect(readFileSync(join(here, 'aa', name), 'utf8'), name).toBe(content);
+      const { default: experiment } = await import(
+        /* @vite-ignore */ join(here, 'aa', name)
+      );
+      expect(experiment.localStack.armId).toBe(
+        name.includes('-a1.') ? 'a1' : 'a2'
+      );
+      expect(experiment.controlledTools).toBe(true);
     }
   });
 });

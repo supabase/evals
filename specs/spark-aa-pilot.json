@@ -1,0 +1,29 @@
+{
+  "name": "spark-aa-pilot",
+  "suite": "spark-cli",
+  "arms": [
+    {
+      "id": "a1",
+      "experiments": [
+        "experiments/spark-cli/aa/claude-code-opus-5.5-a1.experiment.ts",
+        "experiments/spark-cli/aa/codex-gpt-6-luna-a1.experiment.ts"
+      ]
+    },
+    {
+      "id": "a2",
+      "experiments": [
+        "experiments/spark-cli/aa/claude-code-opus-5.5-a2.experiment.ts",
+        "experiments/spark-cli/aa/codex-gpt-6-luna-a2.experiment.ts"
+      ]
+    }
+  ],
+  "scenarios": ["query-002-join", "flow-change-existing"],
+  "reps": 2,
+  "seed": 20261207,
+  "budget": {
+    "maxRuns": 16,
+    "maxWallMinutes": 300,
+    "attemptTimeoutMinutes": 20,
+    "retries": 1
+  }
+}

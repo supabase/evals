@@ -1,5 +1,6 @@
 import type { CheckResult, LocalStackEvalContext } from '@supabase-evals/core';
 import { inProjectDir } from '../../cli/lib/shell.js';
+import { buildArmOf } from './aa-arms.js';
 import { ARM_IDS, type ArmId, armShell } from './arm-form.js';
 
 type StatusContext = Pick<LocalStackEvalContext, 'exec' | 'arm'>;
@@ -30,15 +31,16 @@ export type StackKeys = {
   env: Record<string, string>;
 };
 
-/** The arm a context runs under, checked against the pinned arm ids. */
+/** The build arm a context runs under (an A/A arm id resolves to its build), checked against the pinned arm ids. */
 export function ctxArm(ctx: Pick<LocalStackEvalContext, 'arm'>): ArmId {
   const id = ctx.arm?.id;
-  if (!id || !(ARM_IDS as readonly string[]).includes(id)) {
+  const build = buildArmOf(id);
+  if (!build) {
     throw new Error(
       `status.ts needs a run on one of the arms ${ARM_IDS.join(', ')}; this run's arm is ${JSON.stringify(id)}`
     );
   }
-  return id as ArmId;
+  return build;
 }
 
 /** Parses `status -o env`: `KEY="value"`, `KEY='value'` or `KEY=value` lines. */

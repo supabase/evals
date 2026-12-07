@@ -5,6 +5,7 @@ import {
   type ArmId,
   armArgv,
 } from '../../../evals/spark-cli/lib/arm-form.js';
+import { ctxArm } from '../../../evals/spark-cli/lib/status.js';
 import { sparkArm } from './arm.js';
 import { sparkLifecycle } from './spark-lifecycle.js';
 
@@ -139,6 +140,31 @@ describe('sparkArm', () => {
     ).toContain('/opt/oracle/sb.sh');
     expect(Object.values(sparkArm('flag').extraMounts ?? {})).not.toContain(
       '/opt/oracle/sb.sh'
+    );
+  });
+
+  it('runs the inplace build under an A/A arm id: clone, lifecycle and scorer arm follow the build, the call log keeps the id', async () => {
+    const inplace = sparkArm('inplace');
+    for (const id of ['a1', 'a2']) {
+      const aa = sparkArm(id, { buildArm: 'inplace' });
+      expect(aa.armId).toBe(id);
+      expect(aa.cliRepoPath).toBe(inplace.cliRepoPath);
+      expect(aa.excludeServices).toBe(false);
+      expect(aa.env).toEqual(inplace.env);
+      expect(aa.extraMounts).toEqual(inplace.extraMounts);
+
+      const { ctx, runs } = recorder(id);
+      const hooks = aa.lifecycle?.(ctx);
+      await hooks?.status?.();
+      expect(runs[0].argv).toEqual(
+        armArgv('inplace', 'status').concat('-o', 'json')
+      );
+      expect(ctxArm({ arm: { id } })).toBe('inplace');
+    }
+    expect(() => sparkArm('a1')).toThrow(/unknown arm/);
+    expect(() => sparkArm('a1', { buildArm: 'flag' })).toThrow(/AA_BUILD_ARMS/);
+    expect(() => sparkArm('flag', { buildArm: 'inplace' })).toThrow(
+      /AA_BUILD_ARMS/
     );
   });
 });

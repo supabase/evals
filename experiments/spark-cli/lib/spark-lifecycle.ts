@@ -22,8 +22,19 @@ const CONFIG = 'supabase/config.toml';
  * make no edge-runtime, `--no-backup` or `-x` calls: `ensureReady` is `status`
  * alone, and `teardown` is `stack destroy --yes` after scoring.
  */
-export const sparkLifecycle: LifecycleFactory = (ctx) => {
-  const arm = ctx.armId;
+export const sparkLifecycle: LifecycleFactory = (ctx) =>
+  sparkLifecycleFor(ctx, ctx.armId);
+
+/** `sparkLifecycle` for a run whose arm id is not the build arm (A/A arms). */
+export const sparkLifecycleOf =
+  (buildArm: ArmId): LifecycleFactory =>
+  (ctx) =>
+    sparkLifecycleFor(ctx, buildArm);
+
+function sparkLifecycleFor(
+  ctx: Parameters<LifecycleFactory>[0],
+  arm: string | undefined
+): ReturnType<LifecycleFactory> {
   if (!arm || !(ARM_IDS as readonly string[]).includes(arm)) {
     throw new Error(
       `sparkLifecycle needs an armId from ${ARM_IDS.join(', ')}; got ${JSON.stringify(arm)}`
@@ -96,4 +107,4 @@ export const sparkLifecycle: LifecycleFactory = (ctx) => {
       }
     },
   };
-};
+}
