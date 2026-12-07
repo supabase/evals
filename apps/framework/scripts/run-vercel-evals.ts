@@ -692,6 +692,8 @@ fi`,
   }
 }
 
+let successfulCreateResponses = 0;
+
 /**
  * Retries Sandbox.create() through the vCPU-provisioning rate limit.
  * The SDK's own retry gives up after ~3 attempts or a >20s Retry-After,
@@ -702,8 +704,31 @@ async function createSandbox(
   label: string,
   createOptions: Parameters<typeof Sandbox.create>[0]
 ): Promise<Sandbox> {
+  const options: NonNullable<typeof createOptions> = {
+    ...createOptions,
+    fetch: async (input, init) => {
+      const response = await globalThis.fetch(input, init);
+      if (
+        response.ok &&
+        init?.method === 'POST' &&
+        typeof input === 'string' &&
+        /^\/v[23]\/sandboxes$/.test(new URL(input).pathname)
+      ) {
+        successfulCreateResponses += 1;
+        if (
+          successfulCreateResponses === 1 ||
+          successfulCreateResponses % 20 === 0
+        ) {
+          console.log(
+            `CREATE_RATE_LIMIT status=${response.status} X-RateLimit-Limit=${response.headers.get('X-RateLimit-Limit') ?? 'absent'} X-RateLimit-Remaining=${response.headers.get('X-RateLimit-Remaining') ?? 'absent'}`
+          );
+        }
+      }
+      return response;
+    },
+  };
   try {
-    return await pRetry(() => Sandbox.create(createOptions), {
+    return await pRetry(() => Sandbox.create(options), {
       retries: 12,
       minTimeout: 0,
       shouldRetry: ({ error, attemptNumber }) =>
