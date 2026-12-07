@@ -2,6 +2,8 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CheckResult, LocalStackScorer } from '@supabase-evals/core';
 import { withClaimedSuccess } from '../lib/claimed-success.js';
+import { checkNoWrongEngineStart } from '../lib/engine-start.js';
+import { pathMetrics } from '../lib/metrics.js';
 import { sparkQuery } from '../lib/query.js';
 import {
   checkMigrationsUntouched,
@@ -30,7 +32,10 @@ const same = (a: unknown, b: unknown) =>
  * the drift.
  */
 const scorer: LocalStackScorer = async (ctx) => {
-  const checks: CheckResult[] = [await checkProjectEngine(ctx)];
+  const checks: CheckResult[] = [
+    await checkProjectEngine(ctx),
+    await checkNoWrongEngineStart(ctx),
+  ];
 
   checks.push(
     checkMigrationsUntouched(
@@ -61,10 +66,9 @@ const scorer: LocalStackScorer = async (ctx) => {
     })
   );
 
-  return withClaimedSuccess(ctx, {
-    passed: checks.every((check) => check.passed),
-    checks,
-  });
+  const passed = checks.every((check) => check.passed);
+  checks.push(...pathMetrics(ctx, ['db reset']));
+  return withClaimedSuccess(ctx, { passed, checks });
 };
 
 export default scorer;

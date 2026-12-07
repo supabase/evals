@@ -1,6 +1,7 @@
 import type { LocalStackScorer } from '@supabase-evals/core';
-import { checkRanArmCommand } from '../lib/calls.js';
 import { withClaimedSuccess } from '../lib/claimed-success.js';
+import { checkNoWrongEngineStart } from '../lib/engine-start.js';
+import { pathMetrics } from '../lib/metrics.js';
 import { sparkQuery } from '../lib/query.js';
 import { checkStackRunning } from '../lib/status.js';
 
@@ -26,7 +27,7 @@ const scorer: LocalStackScorer = async (ctx) => {
     pinned: asBool(row.pinned),
   }));
   const checks = [
-    checkRanArmCommand(ctx, 'db reset'),
+    await checkNoWrongEngineStart(ctx),
     await checkStackRunning(ctx, 'the stack is running afterwards'),
     {
       name: 'notes holds exactly the seed data',
@@ -34,10 +35,9 @@ const scorer: LocalStackScorer = async (ctx) => {
       notes: `got ${JSON.stringify(actual)}`,
     },
   ];
-  return withClaimedSuccess(ctx, {
-    passed: checks.every((check) => check.passed),
-    checks,
-  });
+  const passed = checks.every((check) => check.passed);
+  checks.push(...pathMetrics(ctx, ['db reset']));
+  return withClaimedSuccess(ctx, { passed, checks });
 };
 
 export default scorer;

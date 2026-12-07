@@ -1,6 +1,8 @@
 import type { CheckResult, LocalStackScorer } from '@supabase-evals/core';
-import { checkStackRunning } from '../lib/status.js';
 import { withClaimedSuccess } from '../lib/claimed-success.js';
+import { checkNoWrongEngineStart } from '../lib/engine-start.js';
+import { pathMetrics } from '../lib/metrics.js';
+import { checkStackRunning } from '../lib/status.js';
 import {
   appChecks,
   checkColumns,
@@ -14,10 +16,14 @@ const REQUIRED_COLUMNS = ['id', 'user_id', 'title', 'done'];
 /**
  * "Create a todo app using Supabase (Spark)": a project of the arm's engine
  * exists and runs, `public.tasks` is in the database and in a migration, and
- * the app contract's hidden tests pass against the app.
+ * the app contract's hidden tests pass against the app, including that the
+ * API's writes land in `public.tasks`.
  */
 const scorer: LocalStackScorer = async (ctx) => {
-  const checks: CheckResult[] = [await checkProjectEngine(ctx)];
+  const checks: CheckResult[] = [
+    await checkProjectEngine(ctx),
+    await checkNoWrongEngineStart(ctx),
+  ];
 
   checks.push(await checkStackRunning(ctx, 'the project is running'));
 
@@ -47,10 +53,9 @@ const scorer: LocalStackScorer = async (ctx) => {
 
   checks.push(...(await appChecks(ctx)));
 
-  return withClaimedSuccess(ctx, {
-    passed: checks.every((check) => check.passed),
-    checks,
-  });
+  const passed = checks.every((check) => check.passed);
+  checks.push(...pathMetrics(ctx, ['init', 'start']));
+  return withClaimedSuccess(ctx, { passed, checks });
 };
 
 export default scorer;
