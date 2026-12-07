@@ -15,8 +15,12 @@
 
 import type { SandboxMount, SkillSource } from '@supabase-evals/core';
 import { DockerSandbox } from './docker-sandbox.js';
+import type { LifecycleFactory, LocalStackLifecycle } from './lifecycle.js';
 import {
+  createLifecycleContext,
+  ensureAgentSandboxImage,
   ensureSupabaseSandboxImage,
+  resolveLifecycle,
   setupSupabaseSandbox,
   teardownSupabaseProject,
 } from './supabase.js';
@@ -33,6 +37,12 @@ export interface LocalStackSetup {
   /** Skip installing the real CLI, for scenarios where the agent installs it itself. */
   skipCliInstall?: boolean;
   cliBuildPath?: string;
+  /** Arm id: turns on the CLI call log and is handed to the lifecycle. */
+  armId?: string;
+  /** Per-arm lifecycle hooks; omitted hooks keep today's calls. */
+  lifecycle?: LifecycleFactory;
+  /** SQL seeded through the lifecycle before the agent turn. */
+  seedSql?: string;
 }
 
 export interface AgentEnvironmentOptions {
@@ -56,6 +66,8 @@ export interface AgentEnvironmentOptions {
   mounts?: readonly SandboxMount[];
   /** Container-level env vars set for every process in the sandbox. */
   env?: Readonly<Record<string, string>>;
+  /** Agent CLI `pkg@version` specs to bake into a cached image. */
+  agentClis?: readonly string[];
 }
 
 export interface AgentEnvironment {
@@ -64,6 +76,8 @@ export interface AgentEnvironment {
   /** Skills installed in the sandbox, for the discovery prompt. */
   skills: SkillEntry[];
   cliVersion?: string;
+  /** The local stack's lifecycle; set in local-stack mode. */
+  lifecycle?: LocalStackLifecycle;
   /** Stop the sandbox. */
   close(): Promise<void>;
 }
@@ -75,7 +89,9 @@ export async function createAgentEnvironment(
   // git, the skills CLI). The Supabase CLI is NOT in it; it's installed by
   // setupSupabaseSandbox only in local-stack mode. That + starting the stack is
   // the entire mode difference.
-  const image = await ensureSupabaseSandboxImage();
+  const image = options.agentClis?.length
+    ? await ensureAgentSandboxImage(options.agentClis)
+    : await ensureSupabaseSandboxImage();
   const sandbox = await DockerSandbox.create({
     image,
     mountDockerSocket: options.mountDockerSocket,
@@ -87,17 +103,35 @@ export async function createAgentEnvironment(
     mounts: options.mounts,
     env: options.env,
   });
+  const localStack = options.localStack;
+  const lifecycle = localStack
+    ? resolveLifecycle(
+        sandbox,
+        createLifecycleContext(
+          sandbox,
+          localStack.armId,
+          localStack.includeServices
+        ),
+        localStack.lifecycle
+      )
+    : undefined;
   try {
     let cliVersion: string | undefined;
-    if (options.localStack) {
+    if (localStack) {
       cliVersion = await setupSupabaseSandbox(sandbox, {
         cliVersion: options.cliVersion,
-        cliBuildPath: options.localStack.cliBuildPath,
-        includeServices: options.localStack.includeServices,
+        cliBuildPath: localStack.cliBuildPath,
+        includeServices: localStack.includeServices,
         localDir: options.localDir,
-        projectRunning: options.localStack.projectRunning,
-        hosted: options.localStack.hosted,
-        skipCliInstall: options.localStack.skipCliInstall,
+        projectRunning: localStack.projectRunning,
+        hosted: localStack.hosted,
+        skipCliInstall: localStack.skipCliInstall,
+        lifecycle,
+        callLog:
+          localStack.armId === undefined
+            ? undefined
+            : { armId: localStack.armId },
+        seedSql: localStack.seedSql,
       });
     } else if (options.localDir) {
       await sandbox.copyToContainer(options.localDir, sandbox.workdir);
@@ -105,10 +139,16 @@ export async function createAgentEnvironment(
     // Skills are installed in both modes, into every CLI harness's native
     // project scope (see installSkills) so each agent discovers them itself.
     const skills = await installSkills(sandbox, options.skills ?? []);
-    return { sandbox, skills, cliVersion, close: () => sandbox.stop() };
+    return {
+      sandbox,
+      skills,
+      cliVersion,
+      lifecycle,
+      close: () => sandbox.stop(),
+    };
   } catch (err) {
     // A failed setup can leave a stack running.
-    if (options.localStack) await teardownSupabaseProject(sandbox);
+    if (localStack) await teardownSupabaseProject(sandbox, lifecycle);
     await sandbox.stop();
     throw err;
   }

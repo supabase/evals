@@ -11,7 +11,12 @@ import {
   type LocalStackScoringContext,
   type LocalStackStatus,
   type McpServerConfig,
+  type ResolvedCliSource,
+  type SandboxMount,
+  CLI_CALLS_LOG_PATH,
+  pinnedAgentCliSpecs,
 } from '@supabase-evals/core';
+import { armIdSchema } from '@supabase-evals/core/eval-metadata';
 import { isRecord } from '@supabase-evals/core/json';
 import {
   assertAgentResolves,
@@ -20,10 +25,17 @@ import {
 } from './docker-sandbox.js';
 import { createAgentEnvironment } from './agent-environment.js';
 import {
+  HARNESS_CALL_ENV,
+  installCallLogger,
+  withCallLogging,
+} from './call-log.js';
+import type { LifecycleFactory } from './lifecycle.js';
+import {
   computeExcludedServices,
-  ensureEdgeRuntime,
+  createLifecycleContext,
   ensureSupabaseSandboxImage,
   installSupabaseCli,
+  resolveLifecycle,
   SUPABASE_CLI_VERSION,
   teardownSupabaseProject,
 } from './supabase.js';
@@ -63,8 +75,29 @@ export interface LocalStackRuntimeOptions {
    * `cliVersion:` frontmatter pin always wins over this option.
    */
   cliVersion?: CliChannel | (string & {});
-  /** Branch, tag, or full commit SHA. SUPABASE_CLI_REPO_PATH takes precedence. */
+  /** Branch, tag, or full commit SHA. SUPABASE_CLI_REPO_PATH and `cliRepoPath` take precedence. */
   cliRevision?: string;
+  /**
+   * A CLI checkout (a standalone clone) that `pnpm build:cli <path>` has
+   * built. Like SUPABASE_CLI_REPO_PATH, but per experiment. Precedence:
+   * SUPABASE_CLI_REPO_PATH, then `cliRepoPath`, then `cliRevision`.
+   */
+  cliRepoPath?: string;
+  /**
+   * The arm this experiment's CLI stands for (e.g. `ns-full`, `a1`). Turns on
+   * the CLI call log, sets `ctx.arm`, and filters evals by their `arms:`.
+   */
+  armId?: string;
+  /** Per-arm hooks for every harness-side CLI call; omitted hooks keep today's calls. */
+  lifecycle?: LifecycleFactory;
+  /** Host path → sandbox path, mounted read-only in every session. */
+  extraMounts?: Readonly<Record<string, string>>;
+  /**
+   * Run sessions from a cached image with every CLI agent installed at its
+   * pinned version. A runner whose version matches skips only its
+   * `npm install -g`; login and config writes still run each session.
+   */
+  bakedAgentClis?: boolean;
   /**
    * Supabase MCP feature groups to expose to the agent when the eval links to
    * a hosted project (`hostedProject: true`). The MCP server runs host-side and
@@ -159,8 +192,50 @@ export function localStackRuntime(
   options: LocalStackRuntimeOptions = {}
 ): LocalStackRuntime {
   assertValidEnv(options.env);
+  if (
+    options.armId !== undefined &&
+    !armIdSchema.safeParse(options.armId).success
+  ) {
+    throw new Error(
+      `localStackRuntime armId ${JSON.stringify(options.armId)} must be lowercase letters, digits and hyphens`
+    );
+  }
+  const extraMounts: SandboxMount[] = Object.entries(
+    options.extraMounts ?? {}
+  ).map(([hostPath, containerPath]) => ({ hostPath, containerPath }));
+  // The env var wins over the experiment's own source, with a warning.
+  const cliRepoPathFor = () => {
+    const envRepoPath = process.env.SUPABASE_CLI_REPO_PATH?.trim();
+    if (envRepoPath && (options.cliRepoPath || options.cliRevision)) {
+      console.warn(
+        `SUPABASE_CLI_REPO_PATH=${envRepoPath} overrides this experiment's own CLI source`
+      );
+    }
+    return { envRepoPath, cliRepoPath: envRepoPath || options.cliRepoPath };
+  };
   return {
     id: buildRuntimeId(options),
+    armId: options.armId,
+    async resolveCliSource(): Promise<ResolvedCliSource> {
+      const { envRepoPath, cliRepoPath } = cliRepoPathFor();
+      if (cliRepoPath || options.cliRevision) {
+        const build = await resolveCliBuild(cliRepoPath, options.cliRevision);
+        return {
+          kind: envRepoPath ? 'env' : cliRepoPath ? 'path' : 'revision',
+          ...(cliRepoPath
+            ? { sourcePath: cliRepoPath }
+            : { revision: options.cliRevision }),
+          ...(build?.commitSha ? { commitSha: build.commitSha } : {}),
+          ...(build?.dirty ? { dirty: true } : {}),
+        };
+      }
+      return {
+        kind: 'release',
+        cliVersion:
+          (await resolveCliVersionOption(options.cliVersion)) ??
+          SUPABASE_CLI_VERSION,
+      };
+    },
     cliChannel:
       options.cliRevision === undefined &&
       options.cliVersion !== undefined &&
@@ -177,12 +252,13 @@ export function localStackRuntime(
       skills,
       mounts,
       skipCliInstall,
+      seedSql,
     }) {
       // Stamped before setup so it's comparable with the scorer's PID-1 fallback.
       const sessionStartedMs = Date.now();
       const docker = options.docker ?? 'available';
 
-      const cliRepoPath = process.env.SUPABASE_CLI_REPO_PATH?.trim();
+      const { cliRepoPath } = cliRepoPathFor();
       if (cliVersion !== undefined && (cliRepoPath || options.cliRevision)) {
         console.warn(
           `Eval pins cliVersion ${cliVersion} while a CLI source build is configured`
@@ -208,15 +284,30 @@ export function localStackRuntime(
           : await resolveCliVersionOption(options.cliVersion)) ??
         SUPABASE_CLI_VERSION;
 
+      // Recorded only for the experiment's own source, never for the env override.
+      const ownSource = cliRepoPath
+        ? cliRepoPath === options.cliRepoPath
+          ? cliRepoPath
+          : undefined
+        : options.cliRevision;
       const cliRepoSources =
-        cliBuild?.commitSha && options.cliRevision
+        cliBuild?.commitSha && ownSource
           ? {
               'supabase/cli': {
-                revision: options.cliRevision,
+                revision: ownSource,
                 commitSha: cliBuild.commitSha,
               },
             }
           : undefined;
+      const armId = options.armId;
+      const arm = armId
+        ? {
+            id: armId,
+            ...(cliBuild?.commitSha ? { commitSha: cliBuild.commitSha } : {}),
+            ...(cliRepoPath ? { sourcePath: cliRepoPath } : {}),
+          }
+        : undefined;
+      const sessionMounts = [...(mounts ?? []), ...extraMounts];
 
       if (docker === 'available') {
         const mcp = await resolveMcpServers(options, hosted);
@@ -224,8 +315,9 @@ export function localStackRuntime(
           cliVersion: version,
           localDir,
           skills,
-          mounts: [...(mounts ?? []), ...(mcp.mounts ?? [])],
+          mounts: [...sessionMounts, ...(mcp.mounts ?? [])],
           env: options.env,
+          agentClis: options.bakedAgentClis ? pinnedAgentCliSpecs() : undefined,
           localStack: {
             cliBuildPath: cliBuild?.path,
             includeServices,
@@ -239,13 +331,26 @@ export function localStackRuntime(
                 }
               : undefined,
             skipCliInstall,
+            armId,
+            lifecycle: options.lifecycle,
+            seedSql,
           },
         });
         const sandbox = env.sandbox;
+        // Always set in local-stack mode.
+        const lifecycle = env.lifecycle!;
+        const preTurnStatus = arm
+          ? await readPreTurnStatus(lifecycle.status, async () => {
+              await teardownSupabaseProject(sandbox, lifecycle);
+              await env.close();
+            })
+          : undefined;
 
         const session = {
-          tools: buildLocalStackTools(sandbox, docker),
-          sandbox: toAgentSandbox(sandbox),
+          tools: buildLocalStackTools(sandbox, docker, {
+            agentCalls: arm !== undefined,
+          }),
+          sandbox: toAgentSandbox(sandbox, { agentCalls: arm !== undefined }),
           mcpServers: mcp.mcpServers,
           repoSources: cliRepoSources
             ? { ...mcp.repoSources, ...cliRepoSources }
@@ -256,12 +361,23 @@ export function localStackRuntime(
           ]
             .filter(Boolean)
             .join('\n\n'),
-          scoringContext: buildLocalStackScoringContext(sandbox, hosted),
-          ensureReady: () => ensureEdgeRuntime(sandbox, includeServices),
+          scoringContext: buildLocalStackScoringContext(
+            sandbox,
+            hosted,
+            lifecycle.status
+          ),
+          ensureReady: () => lifecycle.ensureReady(),
           exportWorkspace: (hostDir: string) =>
             sandbox.copyToHost(sandbox.workdir, hostDir),
+          ...(arm
+            ? {
+                arm,
+                preTurnStatus,
+                readCliCallsLog: () => readCallsLog(sandbox),
+              }
+            : {}),
           close: async () => {
-            await teardownSupabaseProject(sandbox);
+            await teardownSupabaseProject(sandbox, lifecycle);
             await env.close();
           },
         };
@@ -301,16 +417,27 @@ export function localStackRuntime(
           'docker-less sandbox evals cannot link a hosted project — set hostedProject: false'
         );
       }
+      if (seedSql !== undefined) {
+        throw new Error(
+          'docker-less sandbox evals cannot seed a stack; the harness cannot start a stack without Docker'
+        );
+      }
 
       const mcp = await resolveMcpServers(options, undefined);
       const image = await ensureSupabaseSandboxImage();
       const sandbox = await DockerSandbox.create({
         image,
         network: 'host',
-        mounts: [...(mounts ?? []), ...(mcp.mounts ?? [])],
+        mounts: [...sessionMounts, ...(mcp.mounts ?? [])],
         mountDockerSocket: false,
         env: options.env,
       });
+      const lifecycle = resolveLifecycle(
+        sandbox,
+        createLifecycleContext(sandbox, armId, includeServices),
+        options.lifecycle
+      );
+      const callLog = arm && !skipCliInstall ? { armId: arm.id } : undefined;
 
       try {
         const installedVersion = skipCliInstall
@@ -328,7 +455,17 @@ export function localStackRuntime(
         };
 
         if (!skipCliInstall) {
-          await installSupabaseShim(sandbox, includeServices);
+          await installSupabaseShim(
+            sandbox,
+            includeServices,
+            callLog && {
+              armId: callLog.armId,
+              nodeBin: await installCallLogger(sandbox),
+            }
+          );
+        }
+        if (callLog) {
+          sandbox.extraEnv = { ...sandbox.extraEnv, [HARNESS_CALL_ENV]: '1' };
         }
 
         // Captured before removal: no-daemon's shim echoes this for `docker
@@ -367,6 +504,7 @@ export function localStackRuntime(
         if (localDir) {
           await sandbox.copyToContainer(localDir, sandbox.workdir);
         }
+        await lifecycle.prepare();
         const installedSkills = await installSkills(sandbox, skills ?? []);
 
         // No bind mount means the socket must not exist at all — stronger
@@ -396,9 +534,22 @@ export function localStackRuntime(
           '0444'
         );
 
+        const preTurnStatus = arm
+          ? await readPreTurnStatus(lifecycle.status)
+          : undefined;
+
         return {
-          tools: buildLocalStackTools(sandbox, docker),
-          sandbox: toAgentSandbox(sandbox),
+          tools: buildLocalStackTools(sandbox, docker, {
+            agentCalls: arm !== undefined,
+          }),
+          sandbox: toAgentSandbox(sandbox, { agentCalls: arm !== undefined }),
+          ...(arm
+            ? {
+                arm,
+                preTurnStatus,
+                readCliCallsLog: () => readCallsLog(sandbox),
+              }
+            : {}),
           // Same wiring as the `available` path; `hosted` is always
           // undefined here (guarded above), so this falls back to `docs`.
           mcpServers: mcp.mcpServers,
@@ -411,7 +562,11 @@ export function localStackRuntime(
           ]
             .filter(Boolean)
             .join('\n\n'),
-          scoringContext: buildLocalStackScoringContext(sandbox),
+          scoringContext: buildLocalStackScoringContext(
+            sandbox,
+            undefined,
+            lifecycle.status
+          ),
           exportWorkspace: (hostDir: string) =>
             sandbox.copyToHost(sandbox.workdir, hostDir),
           // Nothing to restore without Docker; the `available` path above
@@ -426,6 +581,29 @@ export function localStackRuntime(
       }
     },
   };
+}
+
+async function readPreTurnStatus(
+  status: () => Promise<{ exitCode: number | null; stdout: string }>,
+  onError?: () => Promise<void>
+) {
+  try {
+    const result = await status();
+    return { running: result.exitCode === 0, raw: result.stdout };
+  } catch (err) {
+    await onError?.();
+    throw err;
+  }
+}
+
+// Read as root in exec form: the log is agent-writable, but the agent's PATH
+// must not decide what `cat` the harness runs.
+async function readCallsLog(sandbox: DockerSandbox): Promise<string> {
+  try {
+    return await sandbox.readRootFile(CLI_CALLS_LOG_PATH);
+  } catch {
+    return '';
+  }
 }
 
 function assertValidEnv(env: LocalStackRuntimeOptions['env']): void {
@@ -499,7 +677,8 @@ async function writeLocalStackMarkerViaExec(
 
 async function installSupabaseShim(
   sandbox: DockerSandbox,
-  includeServices: readonly string[] | undefined
+  includeServices: readonly string[] | undefined,
+  callLog?: { armId: string; nodeBin: string }
 ): Promise<void> {
   const real = (
     await sandbox.runShellAsRoot('command -v supabase')
@@ -510,9 +689,10 @@ async function installSupabaseShim(
     );
   }
   const excluded = computeExcludedServices(includeServices);
+  const script = buildSupabaseShimScript(real, excluded);
   await sandbox.writeRootFile(
     SUPABASE_SHIM_PATH,
-    buildSupabaseShimScript(real, excluded),
+    callLog ? withCallLogging(script, callLog) : script,
     '0755'
   );
   await assertAgentResolves(sandbox, 'supabase', SUPABASE_SHIM_PATH);
@@ -656,10 +836,22 @@ export async function resolveMcpServers(
  * needs: run a command in the workspace and read files back out. CLI agents
  * (Claude Code) use this directly instead of the ai-sdk `tools` above.
  */
-export function toAgentSandbox(sandbox: DockerSandbox): AgentSandbox {
+export function toAgentSandbox(
+  sandbox: DockerSandbox,
+  options: { agentCalls?: boolean } = {}
+): AgentSandbox {
+  // Clears the harness marker the sandbox sets for its own calls, so CLI
+  // calls the agent makes log as `caller: agent`.
+  const exec: AgentSandbox['exec'] = options.agentCalls
+    ? (command, execOptions) =>
+        sandbox.runShell(command, {
+          ...execOptions,
+          env: { ...execOptions?.env, [HARNESS_CALL_ENV]: '' },
+        })
+    : (command, execOptions) => sandbox.runShell(command, execOptions);
   return {
     workspace: sandbox.workdir,
-    exec: (command, options) => sandbox.runShell(command, options),
+    exec,
     readFile: (path) => sandbox.readFile(path),
     copyToHost: (path, hostDir) => sandbox.copyToHost(path, hostDir),
   };
@@ -667,8 +859,10 @@ export function toAgentSandbox(sandbox: DockerSandbox): AgentSandbox {
 
 export function buildLocalStackTools(
   sandbox: DockerSandbox,
-  docker: DockerState = 'available'
+  docker: DockerState = 'available',
+  options: { agentCalls?: boolean } = {}
 ): ToolSet {
+  const agentEnv = options.agentCalls ? { [HARNESS_CALL_ENV]: '' } : undefined;
   return {
     bash: tool({
       description:
@@ -694,6 +888,7 @@ export function buildLocalStackTools(
           : DEFAULT_BASH_TIMEOUT_SEC;
         const result = await sandbox.runShell(command, {
           timeoutMs: timeoutSec * 1000,
+          env: agentEnv,
         });
         return {
           exit_code: result.exitCode,
@@ -797,7 +992,12 @@ export function buildLocalStackTools(
 
 export function buildLocalStackScoringContext(
   sandbox: DockerSandbox,
-  hosted?: HostedLink
+  hosted?: HostedLink,
+  readStatus: () => Promise<{
+    ok: boolean;
+    stdout: string;
+    stderr: string;
+  }> = () => sandbox.runShell('supabase status -o json')
 ): LocalStackScoringContext {
   let stackConfig: LocalStackStatus | undefined;
   let dbUrl: string | undefined;
@@ -833,7 +1033,7 @@ export function buildLocalStackScoringContext(
     if (dbUrl) return dbUrl;
     let lastStatus = '';
     for (let attempt = 0; attempt < STACK_CONFIG_RETRIES; attempt += 1) {
-      const status = await sandbox.runShell('supabase status -o json');
+      const status = await readStatus();
       const url = extractJson(status.stdout)?.DB_URL;
       if (status.ok && typeof url === 'string') {
         dbUrl = url;
@@ -860,7 +1060,7 @@ export function buildLocalStackScoringContext(
     // that calls getClient() right away doesn't false-fail on a transient miss.
     let lastStatus = '';
     for (let attempt = 0; attempt < STACK_CONFIG_RETRIES; attempt += 1) {
-      const status = await sandbox.runShell('supabase status -o json');
+      const status = await readStatus();
       const config = extractJson(status.stdout);
       const apiUrl = readString(config, 'API_URL');
       const publishableKey = readString(config, 'PUBLISHABLE_KEY');

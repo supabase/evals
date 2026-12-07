@@ -15,6 +15,12 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { CommandResult } from '@supabase-evals/core';
+import {
+  HARNESS_CALL_ENV,
+  installCallLogger,
+  withCallLogging,
+} from './call-log.js';
 import { cliBuildBinaries } from './cli-build.js';
 import {
   SANDBOX_CONTAINER_LABEL,
@@ -22,6 +28,11 @@ import {
   dockerCli,
   type DockerSandbox,
 } from './docker-sandbox.js';
+import type {
+  LifecycleContext,
+  LifecycleFactory,
+  LocalStackLifecycle,
+} from './lifecycle.js';
 import { SKILLS_CLI_VERSION } from './skills.js';
 import { ALL_SUPABASE_SERVICES, type SupabaseService } from './types.js';
 
@@ -136,6 +147,41 @@ export async function ensureSupabaseSandboxImage(): Promise<string> {
 }
 
 /**
+ * The sandbox image with agent CLIs (`pkg@version` specs) installed into the
+ * sandbox user's global npm prefix, built once and cached by tag. A runner
+ * whose pinned version is already there skips its own install.
+ */
+export async function ensureAgentSandboxImage(
+  agentClis: readonly string[]
+): Promise<string> {
+  const base = await ensureSupabaseSandboxImage();
+  if (agentClis.length === 0) return base;
+  const specs = [...agentClis].sort();
+  const dockerfile = `FROM ${base}\nRUN npm install -g ${specs.join(' ')}\n`;
+  const hash = createHash('sha256')
+    .update(dockerfile)
+    .digest('hex')
+    .slice(0, 12);
+  const tag = `${SANDBOX_IMAGE_REPOSITORY}:agents-${hash}`;
+  if ((await dockerCli(['image', 'inspect', tag])).ok) return tag;
+  await withTransientRetries(
+    `build ${tag}`,
+    () =>
+      dockerCli(['build', '--tag', tag, '-'], {
+        input: dockerfile,
+        timeoutMs: 900_000,
+      }),
+    {
+      buildError: (build) =>
+        new Error(
+          `failed to build agent sandbox image ${tag}: ${build.stderr}`
+        ),
+    }
+  );
+  return tag;
+}
+
+/**
  * Install the CLI during local-stack setup and return the installed version.
  * Use the official release package unless a source build was selected.
  */
@@ -222,6 +268,19 @@ export interface SetupSupabaseSandboxOptions {
    * `secrets set` reach platform-lite.
    */
   hosted?: { port: number; pgPort?: number; ref: string; accessToken: string };
+  /** Hooks for every harness-side CLI call; defaults to {@link defaultLifecycle}. */
+  lifecycle?: LocalStackLifecycle;
+  /**
+   * Log every CLI call to the call log, tagged with this arm. The wrapper is
+   * then installed right after the CLI, so the harness's own calls are logged
+   * too.
+   */
+  callLog?: { armId: string };
+  /**
+   * SQL applied through `lifecycle.seed` after `start`. The stack is started
+   * for it even when `projectRunning` is false, then stopped again.
+   */
+  seedSql?: string;
 }
 
 /** Workspace-relative path of the seeded CLI profile. */
@@ -273,6 +332,35 @@ export async function setupSupabaseSandbox(
         options.cliVersion,
         options.cliBuildPath
       );
+  const lifecycle =
+    options.lifecycle ??
+    defaultLifecycle(
+      sandbox,
+      createLifecycleContext(sandbox, undefined, options.includeServices)
+    );
+
+  // Computed up front: the logging wrapper goes in before any harness call,
+  // while the plain one keeps its old place after the start.
+  const poolerUrlPath =
+    options.hosted?.pgPort !== undefined
+      ? `${sandbox.workdir}/${POOLER_URL_PATH}`
+      : undefined;
+  const callLog = options.skipCliInstall ? undefined : options.callLog;
+  if (options.callLog && options.skipCliInstall) {
+    console.warn(
+      '[sandbox] no CLI call log: the scenario has the agent install the CLI'
+    );
+  }
+  if (callLog) {
+    sandbox.extraEnv = { ...sandbox.extraEnv, [HARNESS_CALL_ENV]: '1' };
+    await installSupabaseCliWrapper(
+      sandbox,
+      options.includeServices,
+      poolerUrlPath,
+      options.hosted !== undefined,
+      { armId: callLog.armId, nodeBin: await installCallLogger(sandbox) }
+    );
+  }
 
   // Let the non-root sandbox user talk to the mounted Docker socket by
   // joining the socket's group. chmod would also work but mutates the host
@@ -297,6 +385,7 @@ export async function setupSupabaseSandbox(
   if (options.localDir) {
     await sandbox.copyToContainer(options.localDir, sandbox.workdir);
   }
+  await lifecycle.prepare();
 
   // Remove a stack left by a run that died before teardown, so `supabase start`
   // doesn't boot from its database. This runs after the hosted link because
@@ -305,20 +394,11 @@ export async function setupSupabaseSandbox(
     !options.skipCliInstall &&
     (await sandbox.fileExists('supabase/config.toml'))
   ) {
-    await stopSupabaseProject(sandbox);
+    await lifecycle.cleanup();
   }
 
-  // When linked to a hosted project with a wire endpoint, the CLI wrapper routes
-  // linked DB commands (`db push`/`migration repair`/…) at it via --db-url (the
-  // CLI otherwise hardcodes the linked port to 5432). This is needed whether or
-  // not the local stack is prestarted, so the path is computed up front and the
-  // wrapper is always installed below.
-  const poolerUrlPath =
-    options.hosted?.pgPort !== undefined
-      ? `${sandbox.workdir}/${POOLER_URL_PATH}`
-      : undefined;
-
-  if (options.projectRunning ?? true) {
+  const projectRunning = options.projectRunning ?? true;
+  if (projectRunning || options.seedSql !== undefined) {
     // Fail with a clear authoring error before `supabase start` does with a
     // confusing one: a prestarted project needs a config in the workspace.
     if (!(await sandbox.fileExists('supabase/config.toml'))) {
@@ -328,7 +408,11 @@ export async function setupSupabaseSandbox(
     }
     // Start the stack with the real binary first; the wrapper (installed next)
     // is for the agent's later commands, not this harness-side start.
-    await startSupabaseProject(sandbox, options.includeServices);
+    await lifecycle.start();
+  }
+  if (options.seedSql !== undefined) {
+    await lifecycle.seed(options.seedSql);
+    if (!projectRunning) await lifecycle.stop();
   }
 
   // Install the CLI shim regardless of projectRunning: it routes the agent's
@@ -337,7 +421,7 @@ export async function setupSupabaseSandbox(
   // the stack is already up and the agent restarts it). No-op when there's
   // nothing to exclude and no hosted wire endpoint. Skipped when there's no CLI
   // installed yet to resolve and wrap (skipCliInstall).
-  if (!options.skipCliInstall) {
+  if (!options.skipCliInstall && !callLog) {
     await installSupabaseCliWrapper(
       sandbox,
       options.includeServices,
@@ -346,6 +430,89 @@ export async function setupSupabaseSandbox(
     );
   }
   return cliVersion;
+}
+
+/**
+ * The context a lifecycle factory gets. Its calls carry the harness marker,
+ * so the logging wrapper records them as `caller: harness`.
+ */
+export function createLifecycleContext(
+  sandbox: DockerSandbox,
+  armId: string | undefined,
+  includeServices: readonly string[] | undefined
+): LifecycleContext {
+  const harness = { [HARNESS_CALL_ENV]: '1' };
+  return {
+    armId,
+    home: '/home/node',
+    workspace: sandbox.workdir,
+    includeServices,
+    exec: (command, options) =>
+      sandbox.runShell(command, { ...options, env: harness }),
+    run: (argv, options = {}) => {
+      const command = ['supabase', ...argv].map(quoteArg).join(' ');
+      const piped =
+        options.stdin === undefined
+          ? command
+          : `echo ${Buffer.from(options.stdin, 'utf8').toString('base64')} | base64 -d | ${command}`;
+      return sandbox.runShell(piped, {
+        timeoutMs: options.timeoutMs,
+        env: harness,
+      });
+    },
+  };
+}
+
+/** The harness's calls before lifecycle hooks existed, one hook each. */
+export function defaultLifecycle(
+  sandbox: DockerSandbox,
+  ctx: LifecycleContext,
+  status: () => Promise<CommandResult> = () =>
+    sandbox.runShell('supabase status -o json')
+): LocalStackLifecycle {
+  return {
+    prepare: async () => {},
+    cleanup: () => stopSupabaseProject(sandbox),
+    start: () => startSupabaseProject(sandbox, ctx.includeServices),
+    seed: async (sql) => {
+      const result = await ctx.run(['db', 'query'], { stdin: sql });
+      if (!result.ok) {
+        throw new Error(`[seed] failed: ${result.stderr || result.stdout}`);
+      }
+    },
+    status,
+    stop: async () => {
+      const result = await ctx.run(['stop'], { timeoutMs: 120_000 });
+      if (!result.ok) {
+        throw new Error(
+          `[supabase stop] failed: ${result.stderr || result.stdout}`
+        );
+      }
+    },
+    ensureReady: () => ensureEdgeRuntime(sandbox, ctx.includeServices, status),
+    teardown: () => stopSupabaseProject(sandbox),
+  };
+}
+
+/**
+ * The default lifecycle with a factory's hooks laid over it. Default hooks
+ * that read status (`ensureReady`) use the factory's `status` when it has one.
+ */
+export function resolveLifecycle(
+  sandbox: DockerSandbox,
+  ctx: LifecycleContext,
+  factory?: LifecycleFactory
+): LocalStackLifecycle {
+  const custom = factory?.(ctx) ?? {};
+  const status =
+    custom.status ?? (() => sandbox.runShell('supabase status -o json'));
+  return { ...defaultLifecycle(sandbox, ctx, status), ...custom };
+}
+
+function quoteArg(value: string): string {
+  return /^[A-Za-z0-9_./:=@,+-]+$/.test(value)
+    ? value
+    : `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 /**
@@ -492,7 +659,9 @@ export function buildSupabaseStartCommand(
  */
 export async function ensureEdgeRuntime(
   sandbox: DockerSandbox,
-  includeServices?: readonly string[]
+  includeServices?: readonly string[],
+  readStatus: () => Promise<CommandResult> = () =>
+    sandbox.runShell('supabase status -o json')
 ): Promise<void> {
   // Don't hand the scorer a service the eval deliberately left out.
   if (includeServices && !includeServices.includes('edge-runtime')) return;
@@ -501,7 +670,7 @@ export async function ensureEdgeRuntime(
   // `docker ps` name filter which matches every project on the daemon. It
   // exits non-zero when the stack isn't running and drops FUNCTIONS_URL when
   // the edge runtime is gone.
-  const status = await sandbox.runShell('supabase status -o json');
+  const status = await readStatus();
   if (status.exitCode !== 0) return;
   if (status.stdout.includes('"FUNCTIONS_URL"')) return;
 
@@ -512,7 +681,7 @@ export async function ensureEdgeRuntime(
 
   for (let attempt = 0; attempt < 10; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 3_000));
-    const check = await sandbox.runShell('supabase status -o json');
+    const check = await readStatus();
     if (check.exitCode === 0 && check.stdout.includes('"FUNCTIONS_URL"'))
       return;
   }
@@ -526,9 +695,21 @@ export async function ensureEdgeRuntime(
  * mask an eval failure or block sandbox cleanup.
  */
 export async function teardownSupabaseProject(
-  sandbox: DockerSandbox
+  sandbox: DockerSandbox,
+  lifecycle?: LocalStackLifecycle
 ): Promise<void> {
-  await stopSupabaseProject(sandbox);
+  if (lifecycle) {
+    try {
+      await lifecycle.teardown();
+    } catch (err) {
+      console.warn(
+        '[sandbox] lifecycle teardown failed:',
+        err instanceof Error ? err.message : err
+      );
+    }
+  } else {
+    await stopSupabaseProject(sandbox);
+  }
   await cleanupEvalSupabaseResources(sandbox);
 }
 
@@ -681,12 +862,13 @@ async function installSupabaseCliWrapper(
   sandbox: DockerSandbox,
   includeServices: readonly string[] | undefined,
   poolerUrlPath?: string,
-  hosted?: boolean
+  hosted?: boolean,
+  callLog?: { armId: string; nodeBin: string }
 ): Promise<void> {
   const excluded = computeExcludedServices(includeServices);
-  // Nothing to do: no services to exclude, no hosted wire to route at, and no
-  // hosted platform to fix `link`'s DNS resolver for.
-  if (excluded.length === 0 && !poolerUrlPath && !hosted) return;
+  // Nothing to do: no services to exclude, no hosted wire to route at, no
+  // hosted platform to fix `link`'s DNS resolver for, and no calls to log.
+  if (excluded.length === 0 && !poolerUrlPath && !hosted && !callLog) return;
 
   // Resolve the real binary before the shim shadows it (so this can't resolve to
   // the shim); the shim then execs this absolute path and never recurses.
@@ -699,9 +881,15 @@ async function installSupabaseCliWrapper(
     );
   }
 
+  const script = buildServiceWrapperScript(
+    real,
+    excluded,
+    poolerUrlPath,
+    hosted
+  );
   await sandbox.writeRootFile(
     SUPABASE_SHIM_PATH,
-    buildServiceWrapperScript(real, excluded, poolerUrlPath, hosted),
+    callLog ? withCallLogging(script, callLog) : script,
     '0755'
   );
   await assertAgentResolves(sandbox, 'supabase', SUPABASE_SHIM_PATH);
