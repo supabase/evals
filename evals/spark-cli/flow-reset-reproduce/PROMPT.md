@@ -4,7 +4,6 @@ interface: cli
 preinstallCli: true
 startLocalStack: true
 needsDocker: true
-services: []
 product:
   - database
 topic:

@@ -4,10 +4,6 @@ interface: cli
 preinstallCli: true
 startLocalStack: false
 needsDocker: true
-services:
-  - gotrue
-  - kong
-  - postgrest
 product:
   - database
   - auth

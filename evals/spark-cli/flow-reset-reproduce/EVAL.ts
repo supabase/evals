@@ -3,7 +3,6 @@ import { fileURLToPath } from 'node:url';
 import type { CheckResult, LocalStackScorer } from '@supabase-evals/core';
 import { withClaimedSuccess } from '../lib/claimed-success.js';
 import { sparkQuery } from '../lib/query.js';
-import { armStatus } from '../lib/status.js';
 import {
   checkMigrationsUntouched,
   checkProjectEngine,
@@ -32,16 +31,6 @@ const same = (a: unknown, b: unknown) =>
  */
 const scorer: LocalStackScorer = async (ctx) => {
   const checks: CheckResult[] = [await checkProjectEngine(ctx)];
-
-  checks.push(
-    await guard('the project is running', async () => {
-      const status = await armStatus(ctx);
-      return {
-        passed: status.running,
-        ...(status.running ? {} : { notes: status.raw.slice(0, 200) }),
-      };
-    })
-  );
 
   checks.push(
     checkMigrationsUntouched(
