@@ -70,7 +70,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: eval-refresh-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  group: eval-refresh-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}${{ github.ref == 'refs/heads/experiment/vercel-sandbox-sizing' && inputs.suite == 'cli' && '-full-suite' || '' }}
   # Supersede an in-flight run when a new commit is pushed to the same PR, but
   # never cancel a workflow_dispatch run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
