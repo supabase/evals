@@ -14,6 +14,14 @@ const SPARK_CONFIG = 'supabase/config.spark.toml';
 const CONFIG = 'supabase/config.toml';
 
 /**
+ * What `stack destroy` prints when the agent never started a stack. The CLI has
+ * no distinct exit code or machine-readable tag for it (the error's `reason` is
+ * the generic `flags`), so the message is the only signal. The named-stack form
+ * shares this prefix.
+ */
+export const NO_STACK_MESSAGE = 'No managed stack';
+
+/**
  * Every harness-side CLI call on a Spark arm, in the arm's own form (the
  * generated table), so `supabase spark status` is what `status` runs in the
  * namespace arms and `supabase status --spark` is in `flag`.
@@ -101,6 +109,9 @@ function sparkLifecycleFor(
         timeoutMs: 180_000,
       });
       if (!result.ok) {
+        // Nothing to destroy: the agent never started a stack.
+        if (`${result.stderr}\n${result.stdout}`.includes(NO_STACK_MESSAGE))
+          return;
         // A leftover Spark stack would leak into the next attempt; the matrix retries this as infra_error.
         throw new Error(
           `[spark stack destroy] failed: ${(result.stderr || result.stdout).slice(0, 500)}`

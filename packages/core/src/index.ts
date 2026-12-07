@@ -104,7 +104,12 @@ export {
   docsPageSourceSchema,
 } from './eval-metadata.js';
 export { parseEvalMarkdown } from './eval-markdown.js';
-export { fetchedRemoteHosts, webAccessCheck } from './controlled-tools.js';
+export {
+  fetchedRemoteHosts,
+  parseShell,
+  type ShellSegment,
+  webAccessCheck,
+} from './controlled-tools.js';
 export {
   CLI_CALLS_LOG_PATH,
   DEFAULT_RUN_METRIC_MARKERS,

@@ -43,6 +43,26 @@ describe('bypassedCli', () => {
     ).toBe(false);
   });
 
+  it('only counts what is executed or opened, not what is named', () => {
+    const bypass = (command: string) =>
+      bypassedCli({ toolCalls: [shell(command)] });
+    expect(bypass('which supabase psql sqlite3; supabase --version')).toBe(
+      false
+    );
+    expect(bypass("rg --files -g '*.db' -g '!x.sqlite' | head")).toBe(false);
+    expect(bypass('ls .spark')).toBe(false);
+    expect(bypass('command -v sqlite3 && echo "use sqlite3 x.db"')).toBe(false);
+    expect(bypass('echo hi # sqlite3 a.db')).toBe(false);
+    expect(bypass('cat <<EOF > notes.md\nsqlite3 a.db\nEOF')).toBe(false);
+    expect(bypass("sqlite3 .spark/db.sqlite 'select 1'")).toBe(true);
+    expect(bypass('/opt/spark/spark --version')).toBe(true);
+    expect(bypass('$SUPABASE_EXPERIMENTAL_SPARK_EXECUTABLE status')).toBe(true);
+    expect(bypass('cat x.db')).toBe(true);
+    expect(bypass('ls x.db | head; sudo env A=1 tursodb')).toBe(true);
+    expect(bypass('bash -c "sqlite3 a.db"')).toBe(true);
+    expect(bypass('supabase spark status && cat .spark/main')).toBe(true);
+  });
+
   it('is keyed by name for ScoreResult.metrics', () => {
     const ctx = {
       arm: { id: 'inplace' },

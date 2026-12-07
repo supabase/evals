@@ -15,7 +15,7 @@ function isLocal(host: string): boolean {
 }
 
 /** A command word in a shell script, its arguments, and the heredoc bodies it reads. */
-type Segment = { words: string[]; heredocs: string[] };
+export type ShellSegment = { words: string[]; heredocs: string[] };
 
 /**
  * Splits a shell script into commands: quotes are honoured, so text inside a
@@ -23,12 +23,13 @@ type Segment = { words: string[]; heredocs: string[] };
  * backticks are parsed as scripts of their own. Not a full shell grammar; it
  * only has to tell what is run from what is merely written.
  */
-function parseShell(script: string): Segment[] {
-  const segments: Segment[] = [];
-  let current: Segment = { words: [], heredocs: [] };
+export function parseShell(script: string): ShellSegment[] {
+  const segments: ShellSegment[] = [];
+  let current: ShellSegment = { words: [], heredocs: [] };
   let word = '';
   let inWord = false;
-  const pending: Array<{ tag: string; dash: boolean; segment: Segment }> = [];
+  const pending: Array<{ tag: string; dash: boolean; segment: ShellSegment }> =
+    [];
   const endWord = () => {
     if (inWord) current.words.push(word);
     word = '';
@@ -190,7 +191,7 @@ function bareHost(word: string): string | undefined {
     : undefined;
 }
 
-function segmentHosts(segment: Segment, depth: number): string[] {
+function segmentHosts(segment: ShellSegment, depth: number): string[] {
   const words = [...segment.words];
   while (words.length > 0) {
     if (/^\w+=/.test(words[0]) || /^(?:-.*|\d+[smhd]?)$/.test(words[0]))

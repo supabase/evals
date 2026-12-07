@@ -7,7 +7,7 @@ import {
 } from '../../../evals/spark-cli/lib/arm-form.js';
 import { ctxArm } from '../../../evals/spark-cli/lib/status.js';
 import { sparkArm } from './arm.js';
-import { sparkLifecycle } from './spark-lifecycle.js';
+import { NO_STACK_MESSAGE, sparkLifecycle } from './spark-lifecycle.js';
 
 const OK: CommandResult = { ok: true, exitCode: 0, stdout: '', stderr: '' };
 
@@ -81,6 +81,26 @@ describe('sparkLifecycle', () => {
     const ns = recorder('ns-proxy');
     await sparkLifecycle(ns.ctx).teardown?.();
     expect(ns.runs[0].argv).toEqual(['spark', 'stack', 'destroy', '--yes']);
+  });
+
+  it('teardown treats "no stack exists" as success and throws on anything else', async () => {
+    const fail = (stderr: string): CommandResult => ({
+      ok: false,
+      exitCode: 1,
+      stdout: '',
+      stderr,
+    });
+    const none = recorder(
+      'ns-full',
+      fail(`${NO_STACK_MESSAGE} was found for this project.`)
+    );
+    await expect(
+      sparkLifecycle(none.ctx).teardown?.()
+    ).resolves.toBeUndefined();
+    const other = recorder('ns-full', fail('docker daemon not running'));
+    await expect(sparkLifecycle(other.ctx).teardown?.()).rejects.toThrow(
+      /\[spark stack destroy\] failed: docker daemon/
+    );
   });
 
   it('keeps the default lifecycle for postgres and only adds prepare', async () => {
