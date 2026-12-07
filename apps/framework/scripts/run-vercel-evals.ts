@@ -702,9 +702,10 @@ export class VcpuPacer {
   acquire(vcpus: number): Promise<void> {
     return this.#queue(async () => {
       this.#refill(false);
-      // Fixed per request, so a ramp during the wait can't keep moving the target.
-      const reserve = VCPU_RESERVE_FRACTION * this.#rate;
+      // Only shrinks, so a ramp can't keep moving the target but a 429 can lower it.
+      let reserve = VCPU_RESERVE_FRACTION * this.#rate;
       for (;;) {
+        reserve = Math.min(reserve, VCPU_RESERVE_FRACTION * this.#rate);
         // Like the API, a full bucket admits a request bigger than the allowance.
         const needed = Math.min(vcpus + reserve, this.#rate);
         if (this.#tokens >= needed) {
@@ -724,14 +725,17 @@ export class VcpuPacer {
   rateLimited(ratePerMinute?: number): void {
     this.#refill(false);
     this.#tokens = 0;
-    if (ratePerMinute) this.#rate = Math.min(this.#rate, ratePerMinute);
+    // The API reports whole vCPUs per minute; anything else is ignored.
+    if (ratePerMinute !== undefined && Number.isInteger(ratePerMinute))
+      this.#rate = Math.min(this.#rate, ratePerMinute);
     this.#saturatedAt = this.#updatedAt;
   }
 
   /** `saturated` means callers waited the whole interval, so the rate ramps. */
   #refill(saturated: boolean): void {
     const now = Date.now();
-    const minutes = (now - this.#updatedAt) / 60_000;
+    // Clamped so a wall-clock step back can't shrink the bucket or the rate.
+    const minutes = Math.max(0, now - this.#updatedAt) / 60_000;
     this.#updatedAt = now;
     this.#tokens += this.#rate * minutes;
     if (saturated) {

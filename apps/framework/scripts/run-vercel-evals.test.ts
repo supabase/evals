@@ -52,7 +52,7 @@ it('escapes credentials as XML text in the WARP configuration', () => {
   );
 });
 
-describe('Spark terminal failures', () => {
+describe('runPairOnce sandbox create', () => {
   const options = {
     pair: {
       eval_id: 'eval-1',
@@ -100,6 +100,40 @@ describe('Spark terminal failures', () => {
       );
     }
   );
+
+  it('paces the retry after a 429 at the reported rate', async () => {
+    vi.useFakeTimers();
+    try {
+      // Idle past the hold so the shared pacer starts from a full bucket.
+      await vi.advanceTimersByTimeAsync(SANDBOX_VCPU_QUOTA.holdMs);
+      const createdAt: number[] = [];
+      vi.spyOn(Sandbox, 'create').mockImplementation(async () => {
+        createdAt.push(Date.now());
+        const response =
+          createdAt.length === 1
+            ? new Response(null, {
+                status: 429,
+                headers: { 'Retry-After': '1', 'X-RateLimit-Limit': '60' },
+              })
+            : new Response(null, { status: 401 });
+        throw new APIError(response);
+      });
+      const start = Date.now();
+      const run = expect(
+        runPairOnce(options, credentials)
+      ).rejects.toBeInstanceOf(AbortError);
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      await run;
+
+      // At 60/min the 1 vCPU retry also waits for a 12 vCPU reserve, so 13s.
+      expect(createdAt).toHaveLength(2);
+      expect(createdAt[0]).toBe(start);
+      expect(createdAt[1] - start).toBeGreaterThanOrEqual(13_000);
+      expect(createdAt[1] - start).toBeLessThanOrEqual(13_002);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('agentEnvironment', () => {
@@ -831,12 +865,37 @@ describe('VcpuPacer', () => {
     expect(grants.filter((at) => at === start)).toHaveLength(30);
   });
 
+  it("recomputes a queued request's reserve after a 429", async () => {
+    const pacer = new VcpuPacer();
+    const wave = queueSandboxes(pacer, 420);
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    const granted = wave.grants.length;
+    pacer.rateLimited(150);
+    const drainedAt = Date.now();
+
+    // At 150/min the head of the queue needs 4 + 30 vCPUs, about 13.6s.
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(wave.grants.length).toBeGreaterThan(granted);
+    expect(wave.grants[granted] - drainedAt).toBeGreaterThan(12_000);
+  });
+
+  it('keeps granting after the wall clock steps back', async () => {
+    const pacer = new VcpuPacer();
+    const { grants, done } = queueSandboxes(pacer, 60);
+    await vi.advanceTimersByTimeAsync(5_000);
+    vi.setSystemTime(Date.now() - MINUTE);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    await done;
+    expect(grants).toHaveLength(60);
+  });
+
   it.each([
     // The reported rate lowers the estimate, so it waits for 4 + 20% of 60 vCPUs at 60/min.
     { reported: 60, waitMs: 16_000 },
     // A higher reported rate never speeds us up, so it waits for 4 + 30 vCPUs at 150/min.
     { reported: 5_000, waitMs: 13_600 },
     { reported: undefined, waitMs: 13_600 },
+    { reported: 0.5, waitMs: 13_600 },
   ])(
     'drains the allowance after a 429 reporting $reported vCPUs/min',
     async ({ reported, waitMs }) => {
