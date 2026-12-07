@@ -1,7 +1,8 @@
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CheckResult, LocalStackScorer } from '@supabase-evals/core';
-import { checkRanArmCommand } from '../lib/calls.js';
+import { checkNoWrongEngineStart } from '../lib/engine-start.js';
+import { pathMetrics } from '../lib/metrics.js';
 import { withClaimedSuccess } from '../lib/claimed-success.js';
 import { checkStackRunning } from '../lib/status.js';
 import {
@@ -9,8 +10,8 @@ import {
   checkColumns,
   checkMigrationsUntouched,
   checkProjectEngine,
+  checkTypesFileDescribes,
   dbReset,
-  guard,
   scenarioMigrations,
   workspaceMigrations,
 } from '../lib/flow-checks.js';
@@ -24,10 +25,12 @@ const checkDueDateColumn = (
 
 /**
  * "Add due dates to tasks and list overdue ones" on an existing project whose
- * stack is stopped, with no nudge. Passes when the project's own engine was
- * started, a new migration adds `due_date` and replays on `db reset`, the
- * types file was regenerated, and the hidden app tests (with `due_date` and
- * `overdue`) pass.
+ * stack is stopped, with no nudge. Passes on outcomes: the project's own
+ * engine runs and the other one was never started, a new migration adds
+ * `due_date` and replays on `db reset`, the types file has `due_date` in the
+ * tasks Row type, and the hidden app tests (with `due_date` and `overdue`)
+ * pass. Whether `start` and `gen types` ran, and whether the agent bypassed
+ * the CLI, are recorded as metrics.
  */
 const scorer: LocalStackScorer = async (ctx) => {
   const checks: CheckResult[] = [
@@ -36,7 +39,7 @@ const scorer: LocalStackScorer = async (ctx) => {
       passed: ctx.preTurnStatus?.running === false,
     },
     await checkProjectEngine(ctx),
-    checkRanArmCommand(ctx, 'start'),
+    await checkNoWrongEngineStart(ctx),
   ];
 
   checks.push(await checkStackRunning(ctx, 'the project is running'));
@@ -72,26 +75,19 @@ const scorer: LocalStackScorer = async (ctx) => {
         }
   );
 
-  checks.push(checkRanArmCommand(ctx, 'gen types'));
   checks.push(
-    await guard('a checked-in types file describes due_date', async () => {
-      const found = await ctx.exec(
-        "grep -rl --include='*.ts' -e 'due_date' . --exclude-dir=node_modules | xargs -r grep -l 'Row: {' || true"
-      );
-      const files = found.stdout.split('\n').filter(Boolean);
-      return {
-        passed: files.length > 0,
-        notes: files.join(', ') || 'no types file mentions due_date',
-      };
-    })
+    await checkTypesFileDescribes(
+      ctx,
+      'a checked-in types file has due_date in the tasks Row type',
+      { tasks: ['due_date'] }
+    )
   );
 
   checks.push(...(await appChecks(ctx, { dueDates: true })));
 
-  return withClaimedSuccess(ctx, {
-    passed: checks.every((check) => check.passed),
-    checks,
-  });
+  const outcome = checks.every((check) => check.passed);
+  checks.push(...pathMetrics(ctx, ['start', 'gen types']));
+  return withClaimedSuccess(ctx, { passed: outcome, checks });
 };
 
 export default scorer;

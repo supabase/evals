@@ -35,6 +35,7 @@ function ctxWith(
         return respond(Object.keys(files).join('\n'));
       if (command.includes('from public.plans'))
         return respond(JSON.stringify(plans));
+      if (command.includes('docker ps')) return respond('--\n--\n');
       if (command.includes('status'))
         return respond('API_URL="http://127.0.0.1:54321"\nANON_KEY="k"');
       return { ok: false, exitCode: 1, stdout: '', stderr: 'unexpected' };

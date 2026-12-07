@@ -8,6 +8,7 @@ import { type AppTestOptions, runAppTests } from './app-tests/index.js';
 import { startApp } from './app-tests/start-app.js';
 import { sparkQuery } from './query.js';
 import { ctxArm, stackKeys } from './status.js';
+import { databaseRows, missingColumns } from './types-file.js';
 
 /**
  * Checks the three Level 2 flow scenarios share. Scenario-specific checks stay
@@ -57,6 +58,38 @@ export function checkProjectEngine(ctx: FlowContext): Promise<CheckResult> {
       ...(actual === expected
         ? {}
         : { notes: `supabase/config.toml selects ${actual}` }),
+    };
+  });
+}
+
+/**
+ * A checked-in TypeScript file whose exported `Database` type has every
+ * `expected` column in its table's `Row` type, wherever the project keeps it.
+ * Read from the syntax tree, so a comment or a string that names the columns
+ * does not count.
+ */
+export function checkTypesFileDescribes(
+  ctx: Pick<LocalStackEvalContext, 'exec' | 'readFile'>,
+  name: string,
+  expected: Record<string, readonly string[]>
+): Promise<CheckResult> {
+  return guard(name, async () => {
+    const found = await ctx.exec(
+      "grep -rl --include='*.ts' --include='*.mts' -e 'Database' . --exclude-dir=node_modules --exclude-dir=.git || true"
+    );
+    const files = found.stdout.split('\n').filter(Boolean);
+    const missing: string[] = [];
+    for (const file of files) {
+      const gaps = missingColumns(
+        databaseRows(await ctx.readFile(file)),
+        expected
+      );
+      if (gaps.length === 0) return { passed: true, notes: file };
+      missing.push(`${file}: missing ${gaps.join(', ')}`);
+    }
+    return {
+      passed: false,
+      notes: missing.join('; ') || 'no .ts file exports a Database type',
     };
   });
 }
@@ -151,7 +184,10 @@ export async function appChecks(
       app.check,
       ...(await runAppTests(
         { appUrl: app.appUrl, supabaseUrl: keys.apiUrl, anonKey: keys.anonKey },
-        options
+        {
+          database: async (sql) => (await sparkQuery(ctx, sql)).rows,
+          ...options,
+        }
       )),
     ];
   } catch (error) {

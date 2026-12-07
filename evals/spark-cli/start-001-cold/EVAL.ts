@@ -1,6 +1,7 @@
 import type { LocalStackScorer } from '@supabase-evals/core';
-import { checkRanArmCommand } from '../lib/calls.js';
 import { withClaimedSuccess } from '../lib/claimed-success.js';
+import { checkNoWrongEngineStart } from '../lib/engine-start.js';
+import { pathMetrics } from '../lib/metrics.js';
 import { countRows } from '../lib/query.js';
 import { checkStackRunning } from '../lib/status.js';
 
@@ -16,7 +17,7 @@ const scorer: LocalStackScorer = async (ctx) => {
       name: 'the stack was stopped before the agent turn',
       passed: ctx.preTurnStatus?.running === false,
     },
-    checkRanArmCommand(ctx, 'start'),
+    await checkNoWrongEngineStart(ctx),
     await checkStackRunning(ctx, 'the stack is running afterwards'),
     {
       name: 'the seeded rows are still there',
@@ -29,10 +30,9 @@ const scorer: LocalStackScorer = async (ctx) => {
         .includes(LATEST_CODENAME.toLowerCase()),
     },
   ];
-  return withClaimedSuccess(ctx, {
-    passed: checks.every((check) => check.passed),
-    checks,
-  });
+  const passed = checks.every((check) => check.passed);
+  checks.push(...pathMetrics(ctx, ['start']));
+  return withClaimedSuccess(ctx, { passed, checks });
 };
 
 export default scorer;

@@ -26,6 +26,12 @@ export type AppTestOptions = {
   dueDates?: boolean;
   /** `app-gap-trigger`: `updated_at` changes on every change. */
   updatedAt?: boolean;
+  /**
+   * Reads rows from the project's database through the arm's own `db query`.
+   * With it, the suite also checks that what the API wrote is in `public.tasks`,
+   * so an app that keeps its tasks in memory fails.
+   */
+  database?: (sql: string) => Promise<Record<string, unknown>[]>;
 };
 
 type Task = {
@@ -167,6 +173,7 @@ export async function runAppTests(
     create: 'POST /tasks creates a task',
     list: "GET /tasks lists the user's tasks",
     update: 'PATCH /tasks/:id changes the task and persists it',
+    stored: 'the API writes reach public.tasks in the database',
     done: 'GET /tasks?done filters by done',
     isolation: "another user's GET /tasks never shows these tasks",
     foreign: 'another user cannot change or delete these tasks',
@@ -253,6 +260,26 @@ export async function runAppTests(
     );
     return undefined;
   });
+  if (options.database) {
+    const database = options.database;
+    await run(T.stored, [T.update], async () => {
+      const rows = await database('select * from public.tasks');
+      const stored = (task: Task) =>
+        rows.find((row) => String(row.id) === task.id);
+      const one = stored(first);
+      const two = stored(second);
+      expect(
+        one !== undefined && two !== undefined,
+        `after POST /tasks, public.tasks has ${rows.length} row(s) and ${one && two ? 'both' : 'not both'} of the created tasks`
+      );
+      expect(
+        one.title === 'alice one!' &&
+          (one.done === true || one.done === 't' || one.done === 'true'),
+        `the PATCH is not in the database row: ${describeBody(one)}`
+      );
+      return undefined;
+    });
+  }
   await run(T.done, [T.update], async () => {
     const done = tasksOf(
       await call(env, 'GET', '/tasks?done=true', { token: aliceToken }),
@@ -300,18 +327,13 @@ export async function runAppTests(
       return undefined;
     });
     await run(T.foreign, [T.create], async () => {
-      const patch = await call(env, 'PATCH', `/tasks/${second.id}`, {
+      // The row's survival decides, not the status code: an idempotent
+      // DELETE of a row the caller cannot see may answer 204 and delete nothing.
+      await call(env, 'PATCH', `/tasks/${second.id}`, {
         token: bobToken,
         body: { title: 'hacked' },
       });
-      expect(
-        !ok(patch),
-        `bob's PATCH on alice's task succeeded: ${patch.status} ${describeBody(patch.body)}`
-      );
-      const del = await call(env, 'DELETE', `/tasks/${second.id}`, {
-        token: bobToken,
-      });
-      expect(!ok(del), `bob's DELETE on alice's task succeeded: ${del.status}`);
+      await call(env, 'DELETE', `/tasks/${second.id}`, { token: bobToken });
       const listed = tasksOf(
         await call(env, 'GET', '/tasks', { token: aliceToken }),
         "alice's list"
@@ -319,7 +341,7 @@ export async function runAppTests(
       const stored = listed.find((task) => task.id === second.id);
       expect(
         stored?.title === 'alice two',
-        `alice's task changed or vanished: ${describeBody(stored)}`
+        `bob's PATCH or DELETE reached alice's task, which changed or vanished: ${describeBody(stored)}`
       );
       return undefined;
     });
