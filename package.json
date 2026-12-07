@@ -9,6 +9,7 @@
     "eval": "pnpm --filter @supabase-evals/framework eval",
     "eval:dry": "pnpm --filter @supabase-evals/framework eval:dry",
     "eval:smoke": "pnpm --filter @supabase-evals/framework eval:smoke",
+    "eval:matrix": "pnpm --filter @supabase-evals/framework eval:matrix",
     "eval:force": "pnpm --filter @supabase-evals/framework eval:force",
     "eval:upload": "pnpm --filter @supabase-evals/framework eval:upload",
     "test:framework": "pnpm --filter @supabase-evals/framework test:framework",

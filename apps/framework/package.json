@@ -8,6 +8,7 @@
     "eval:upload": "node --import tsx/esm scripts/eval-upload.ts",
     "eval:dry": "node --env-file=../../.env --import tsx/esm harness/run-eval.ts --dry",
     "eval:smoke": "node --env-file=../../.env --import tsx/esm harness/run-eval.ts --smoke",
+    "eval:matrix": "node --env-file-if-exists=../../.env --import tsx/esm harness/run-matrix.ts",
     "eval:vercel": "node --env-file=../../.env --import tsx/esm scripts/run-vercel-evals.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run && pnpm test:framework && pnpm test:cli-lib && pnpm test:spark && pnpm test:docs-nav-lib",
