@@ -321,7 +321,7 @@ jobs:
       - name: Run evals
         env:
           EVAL_PAIRS: ${{ needs.prepare.outputs.pairs }}
-          EVAL_REVISION: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          EVAL_REVISION: ${{ github.ref == 'refs/heads/experiment/vercel-sandbox-sizing' && inputs.suite == 'cli' && '287e5587801970ff706dec3d4be35722828ecc32' || github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           SANDBOX_VCPUS: ${{ inputs.sandbox_vcpus || '4' }}
         shell: bash
         run: |

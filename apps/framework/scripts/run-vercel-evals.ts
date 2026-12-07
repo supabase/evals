@@ -712,7 +712,7 @@ async function createSandbox(
         response.ok &&
         init?.method === 'POST' &&
         typeof input === 'string' &&
-        /^\/v[23]\/sandboxes$/.test(new URL(input).pathname)
+        /^\/api\/v[23]\/sandboxes$/.test(new URL(input).pathname)
       ) {
         successfulCreateResponses += 1;
         if (
