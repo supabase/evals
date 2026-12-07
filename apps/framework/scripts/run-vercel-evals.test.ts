@@ -31,10 +31,12 @@ import {
   resolveChannelPins,
   runBounded,
   runPairOnce,
+  SANDBOX_VCPU_QUOTA,
   tagValue,
   expandJobs,
   type EvalPair,
   sparkWarpMdm,
+  VcpuPacer,
 } from './run-vercel-evals.js';
 
 vi.mock('@supabase-evals/sandbox', () => ({ resolveCliVersion: vi.fn() }));
@@ -50,7 +52,7 @@ it('escapes credentials as XML text in the WARP configuration', () => {
   );
 });
 
-describe('Spark terminal failures', () => {
+describe('runPairOnce sandbox create', () => {
   const options = {
     pair: {
       eval_id: 'eval-1',
@@ -98,6 +100,62 @@ describe('Spark terminal failures', () => {
       );
     }
   );
+
+  it('paces the retry from the quota headers of a 429', async () => {
+    vi.useFakeTimers();
+    try {
+      // Idle past the hold so the shared pacer starts from a full bucket.
+      await vi.advanceTimersByTimeAsync(SANDBOX_VCPU_QUOTA.holdMs);
+      const postedAt: number[] = [];
+      const otherAt: number[] = [];
+      vi.stubGlobal('fetch', async (url: string) => {
+        if (!url.endsWith('/v3/sandboxes')) {
+          otherAt.push(Date.now());
+          return new Response(null, { status: 200 });
+        }
+        postedAt.push(Date.now());
+        return postedAt.length === 1
+          ? new Response(null, {
+              status: 429,
+              headers: {
+                'Retry-After': '1',
+                'X-RateLimit-Limit': '60',
+                'X-RateLimit-Remaining': '-60',
+              },
+            })
+          : new Response(null, { status: 401 });
+      });
+      vi.spyOn(Sandbox, 'create').mockImplementation(async (params) => {
+        // Other API calls share the SDK client's fetch but skip the pacer.
+        await params!.fetch!('https://vercel.com/api/v3/sandboxes/sb_1/cmd', {
+          method: 'POST',
+        });
+        const response = await params!.fetch!(
+          'https://vercel.com/api/v3/sandboxes',
+          { method: 'POST' }
+        );
+        throw new APIError(response);
+      });
+      const start = Date.now();
+      const run = expect(
+        runPairOnce(options, credentials)
+      ).rejects.toBeInstanceOf(AbortError);
+      await vi.advanceTimersByTimeAsync(2 * MINUTE);
+      await run;
+
+      // At 60/min the 1 vCPU retry waits out the 60 vCPU deficit plus a 12 vCPU reserve.
+      expect(postedAt).toHaveLength(2);
+      expect(postedAt[0]).toBe(start);
+      expect(postedAt[1] - start).toBeGreaterThanOrEqual(73_000);
+      expect(postedAt[1] - start).toBeLessThanOrEqual(73_002);
+      // Only the Retry-After wait (1-1.4s) delays the second command call.
+      expect(otherAt).toHaveLength(2);
+      expect(otherAt[1] - start).toBeLessThan(2_000);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('agentEnvironment', () => {
@@ -763,5 +821,147 @@ describe('expandJobs', () => {
 
   it('reduces to one job per pair for a single run', () => {
     expect(expandJobs([pair('eval-1'), pair('eval-2')], 1)).toHaveLength(2);
+  });
+});
+
+const MINUTE = 60_000;
+const SANDBOX_VCPUS = 4;
+
+/** Most vCPUs the API can admit `ms` after idle, from the starting bucket plus a fully ramped refill. */
+function quotaAllowance(ms: number): number {
+  const minutes = ms / MINUTE;
+  const { startPerMinute, rampPerMinute } = SANDBOX_VCPU_QUOTA;
+  return (
+    startPerMinute +
+    startPerMinute * minutes +
+    (rampPerMinute / 2) * minutes ** 2
+  );
+}
+
+/** Queues `count` sandbox-sized acquires, each synced `responseMs` later without quota headers if given. */
+function queueSandboxes(pacer: VcpuPacer, count: number, responseMs?: number) {
+  const grants: number[] = [];
+  const done = Promise.all(
+    Array.from({ length: count }, () =>
+      pacer.acquire(SANDBOX_VCPUS).then(async () => {
+        grants.push(Date.now());
+        if (responseMs === undefined) return;
+        await new Promise((resolve) => setTimeout(resolve, responseMs));
+        pacer.sync(201);
+      })
+    )
+  );
+  return { grants, done };
+}
+
+/** Time of the next sandbox-sized grant, within a minute. */
+async function nextGrantAt(pacer: VcpuPacer): Promise<number> {
+  const { grants, done } = queueSandboxes(pacer, 1);
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  await done;
+  return grants[0];
+}
+
+describe('VcpuPacer', () => {
+  beforeEach(() => vi.useFakeTimers({ now: 0 }));
+  afterEach(() => vi.useRealTimers());
+
+  it('paces a full refresh (420 x 4 vCPU) within the quota ramp', async () => {
+    const pacer = new VcpuPacer();
+    const { grants, done } = queueSandboxes(pacer, 420);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    await done;
+
+    // The first burst leaves 20% of the 150 vCPU starting allowance unspent.
+    expect(grants.filter((at) => at === 0)).toHaveLength(30);
+    const firstMinute = grants.filter((at) => at <= MINUTE).length;
+    expect(firstMinute * SANDBOX_VCPUS).toBeLessThanOrEqual(
+      quotaAllowance(MINUTE)
+    );
+    grants.forEach((at, index) => {
+      expect((index + 1) * SANDBOX_VCPUS).toBeLessThanOrEqual(
+        quotaAllowance(at)
+      );
+    });
+    // The ramp still finishes the whole wave in a few minutes.
+    expect(grants.at(-1)).toBeLessThan(3 * MINUTE);
+  });
+
+  it('keeps the ramp while responses without quota headers arrive mid-wait', async () => {
+    const pacer = new VcpuPacer();
+    const { grants, done } = queueSandboxes(pacer, 420, 1_000);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    await done;
+    expect(grants.at(-1)).toBeLessThan(3 * MINUTE);
+  });
+
+  it('restarts at the starting rate after the quota hold expires', async () => {
+    const pacer = new VcpuPacer();
+    const wave = queueSandboxes(pacer, 420);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    await wave.done;
+
+    await vi.advanceTimersByTimeAsync(SANDBOX_VCPU_QUOTA.holdMs);
+    const start = Date.now();
+    const { grants } = queueSandboxes(pacer, 100);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(grants.filter((at) => at === start)).toHaveLength(30);
+  });
+
+  it("recomputes a queued request's reserve after a 429", async () => {
+    const pacer = new VcpuPacer();
+    const wave = queueSandboxes(pacer, 420);
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    const granted = wave.grants.length;
+    pacer.sync(429, 150, 0);
+    const drainedAt = Date.now();
+
+    // At 150/min the head of the queue needs 4 + 30 vCPUs, about 13.6s.
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(wave.grants.length).toBeGreaterThan(granted);
+    expect(wave.grants[granted] - drainedAt).toBeGreaterThan(12_000);
+  });
+
+  it('keeps granting after the wall clock steps back', async () => {
+    const pacer = new VcpuPacer();
+    const { grants, done } = queueSandboxes(pacer, 60);
+    await vi.advanceTimersByTimeAsync(5_000);
+    vi.setSystemTime(Date.now() - MINUTE);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    await done;
+    expect(grants).toHaveLength(60);
+  });
+
+  it.each([
+    // A 429 without usable headers still drains it: 4 + 30 vCPUs at 150/min.
+    { status: 429, limit: undefined, remaining: undefined, waitMs: 13_600 },
+    { status: 429, limit: 0.5, remaining: undefined, waitMs: 13_600 },
+    // Above the vCPU quota's range, so another quota's headers.
+    { status: 429, limit: 10_000, remaining: 9_000, waitMs: 13_600 },
+    // The reported rate replaces the estimate: 4 + 12 vCPUs at 60/min.
+    { status: 429, limit: 60, remaining: 0, waitMs: 16_000 },
+    // Including on a successful create once the API has ramped: 4 + 1,000 vCPUs at 5,000/min.
+    { status: 201, limit: 5_000, remaining: 0, waitMs: 12_048 },
+    // Other projects' spend shows up on successful creates too.
+    { status: 201, limit: 150, remaining: 0, waitMs: 13_600 },
+    { status: 201, limit: 150, remaining: -34, waitMs: 27_200 },
+  ])(
+    'resyncs from a $status reporting $limit vCPUs/min with $remaining left',
+    async ({ status, limit, remaining, waitMs }) => {
+      const pacer = new VcpuPacer();
+      await pacer.acquire(SANDBOX_VCPUS);
+      pacer.sync(status, limit, remaining);
+      const grantedAt = await nextGrantAt(pacer);
+      expect(grantedAt).toBeGreaterThanOrEqual(waitMs);
+      expect(grantedAt).toBeLessThanOrEqual(waitMs + 2);
+    }
+  );
+
+  it('never raises the allowance from a stale remaining', async () => {
+    const pacer = new VcpuPacer();
+    pacer.sync(429);
+    pacer.sync(201, 150, 1_000);
+    // Still waits for 4 + 30 vCPUs at 150/min after the drain.
+    expect(await nextGrantAt(pacer)).toBeGreaterThanOrEqual(13_600);
   });
 });
