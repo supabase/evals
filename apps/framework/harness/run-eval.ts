@@ -10,7 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { join, dirname, relative } from 'node:path';
+import { basename, join, dirname, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { jsonSchema, tool, type ToolSet } from 'ai';
 import { parseEvalMarkdown } from '@supabase-evals/core/eval-markdown';
@@ -19,6 +19,17 @@ import {
   frontmatterDescription,
   stripFrontmatter,
 } from '@supabase-evals/sandbox';
+import {
+  ORACLE_ANSWER_PATH,
+  ORACLE_SCRIPT_PATH,
+  computeRunMetrics,
+  parseCliCallsLog,
+  webAccessCheck,
+  type CliCallEntry,
+  type EvalArm,
+  type RunMetrics,
+  type SandboxMount,
+} from '@supabase-evals/core';
 import {
   positiveInteger,
   readFlag,
@@ -139,48 +150,60 @@ async function discoverEvals(): Promise<EvalManifest[]> {
     for (const id of readdirSync(dir)) {
       const evalDir = join(dir, id);
       if (!statSync(evalDir).isDirectory()) continue;
-      const relPath = `evals/${suiteDir}/${id}/PROMPT.md`;
-      const localDir = join(evalDir, 'local');
-      const promptPath = join(evalDir, 'PROMPT.md');
-      if (!existsSync(promptPath)) continue;
-      const evalPath = join(evalDir, 'EVAL.ts');
-      const metadata = parseEvalMarkdown(
-        readFileSync(promptPath, 'utf8'),
-        relPath
-      ).metadata;
-      metadata.customMetadata = await validateCustomMetadata(
-        dir,
-        metadata.customMetadata,
-        relPath
-      );
-      const hasLocal = existsSync(localDir) && statSync(localDir).isDirectory();
-      const mode: EvalMode =
-        metadata.interface === 'cli' ? 'local-stack' : 'tools';
-      if (
-        metadata.startLocalStack &&
-        !existsSync(join(localDir, 'supabase/config.toml'))
-      ) {
-        throw new Error(
-          `${relPath}: startLocalStack requires local/supabase/config.toml`
-        );
-      }
-      out.push({
-        id,
-        mode,
-        metadata,
-        stage: metadata.stage,
-        product: metadata.product,
-        suite,
-        topic: metadata.topic,
-        dir: evalDir,
-        localDir: hasLocal ? localDir : undefined,
-        promptPath,
-        evalPath,
-        remoteDir: join(evalDir, 'remote'),
-      });
+      const manifest = await loadEvalManifest(evalDir, suite);
+      if (manifest) out.push(manifest);
     }
   }
   return out;
+}
+
+/**
+ * One eval folder's manifest; undefined when it has no PROMPT.md. Custom
+ * metadata is validated by the suite folder the eval sits in.
+ */
+export async function loadEvalManifest(
+  evalDir: string,
+  suite: EvalSuite
+): Promise<EvalManifest | undefined> {
+  const id = basename(evalDir);
+  const relPath = `${relative(ROOT, evalDir)}/PROMPT.md`;
+  const localDir = join(evalDir, 'local');
+  const promptPath = join(evalDir, 'PROMPT.md');
+  if (!existsSync(promptPath)) return undefined;
+  const evalPath = join(evalDir, 'EVAL.ts');
+  const metadata = parseEvalMarkdown(
+    readFileSync(promptPath, 'utf8'),
+    relPath
+  ).metadata;
+  metadata.customMetadata = await validateCustomMetadata(
+    dirname(evalDir),
+    metadata.customMetadata,
+    relPath
+  );
+  const hasLocal = existsSync(localDir) && statSync(localDir).isDirectory();
+  const mode: EvalMode = metadata.interface === 'cli' ? 'local-stack' : 'tools';
+  if (
+    metadata.startLocalStack &&
+    !existsSync(join(localDir, 'supabase/config.toml'))
+  ) {
+    throw new Error(
+      `${relPath}: startLocalStack requires local/supabase/config.toml`
+    );
+  }
+  return {
+    id,
+    mode,
+    metadata,
+    stage: metadata.stage,
+    product: metadata.product,
+    suite,
+    topic: metadata.topic,
+    dir: evalDir,
+    localDir: hasLocal ? localDir : undefined,
+    promptPath,
+    evalPath,
+    remoteDir: join(evalDir, 'remote'),
+  };
 }
 
 type ToolsSkill = { name: string; description: string; body: string };
@@ -303,12 +326,32 @@ function resultPath(modelName: string, evalId: string, run: number) {
   return join(runDir(modelName, evalId, run), 'result.json');
 }
 
-function sessionArchivePath(modelName: string, evalId: string, run: number) {
-  return join(runDir(modelName, evalId, run), 'session-archive.tar.gz');
+/** Where one run's artifacts go; `pnpm eval` uses `results/<experiment>/<eval>/run-<n>`. */
+export type RunPaths = { runDir: string; timeoutSec: number };
+
+/** The prompt body: `PROMPT.<armId>.md` when it exists, else `PROMPT.md`. Frontmatter only counts in `PROMPT.md`. */
+export function readPromptBody(ev: EvalManifest, armId?: string): string {
+  const variant = armId ? join(ev.dir, `PROMPT.${armId}.md`) : undefined;
+  if (variant && existsSync(variant)) {
+    return stripFrontmatter(readFileSync(variant, 'utf8')).trim();
+  }
+  return parseEvalMarkdown(readFileSync(ev.promptPath, 'utf8'), ev.promptPath)
+    .body;
 }
 
-function workspacePath(modelName: string, evalId: string, run: number) {
-  return join(runDir(modelName, evalId, run), 'workspace');
+/** ORACLE.sh (required) and ORACLE.answer, mounted for oracle runs only. */
+function oracleMounts(ev: EvalManifest): SandboxMount[] {
+  const script = join(ev.dir, 'ORACLE.sh');
+  if (!existsSync(script)) {
+    throw new Error(`eval ${ev.id} has no ORACLE.sh for the oracle agent`);
+  }
+  const answer = join(ev.dir, 'ORACLE.answer');
+  return [
+    { hostPath: script, containerPath: ORACLE_SCRIPT_PATH },
+    ...(existsSync(answer)
+      ? [{ hostPath: answer, containerPath: ORACLE_ANSWER_PATH }]
+      : []),
+  ];
 }
 
 function copyWithheldTests(ev: EvalManifest, workspace: string) {
@@ -349,42 +392,49 @@ function disposable<T extends { close(): Promise<unknown> }>(
   });
 }
 
-async function runOne(
+export type RunOneResult = ScoreResult & {
+  judgeCalls: JudgeCall[];
+  run: number;
+  skills: SkillResult;
+  docs: DocsResult;
+  toolCalls: ToolCallRecord[];
+  transcript: TranscriptPart[];
+  agentReport: string;
+  stoppedReason: string;
+  /**
+   * The system prompt the harness handed the agent, `''` for a CLI agent.
+   * Recorded so a run artifact shows what the agent was told.
+   */
+  systemPrompt: string;
+  usage?: AgentUsage;
+  stepCount?: number;
+  toolCallCount: number;
+  agentRunDurationMs: number;
+  agentRunStartedAt: number;
+  agentPromptAt?: number;
+  agentRunEndedAt: number;
+  scoringEndedAt: number;
+  cliVersion?: string;
+  repoSources?: Record<string, RepoSource>;
+  /** Exit code of the agent process, for telling a crash from a fail. */
+  agentExitCode?: number | null;
+  /** Set when the runtime has an `armId`. */
+  armId?: string;
+  /** Set when the runtime has an `armId`. */
+  runMetrics?: RunMetrics;
+};
+
+export async function runOne(
   expName: string,
   exp: ExperimentConfig,
   ev: EvalManifest,
-  runIndex: number
-): Promise<
-  ScoreResult & {
-    judgeCalls: JudgeCall[];
-    run: number;
-    skills: SkillResult;
-    docs: DocsResult;
-    toolCalls: ToolCallRecord[];
-    transcript: TranscriptPart[];
-    agentReport: string;
-    stoppedReason: string;
-    /**
-     * The system prompt the harness handed the agent, `''` for a CLI agent.
-     * Recorded so a run artifact shows what the agent was told.
-     */
-    systemPrompt: string;
-    usage?: AgentUsage;
-    stepCount?: number;
-    toolCallCount: number;
-    agentRunDurationMs: number;
-    agentRunStartedAt: number;
-    agentPromptAt?: number;
-    agentRunEndedAt: number;
-    scoringEndedAt: number;
-    cliVersion?: string;
-    repoSources?: Record<string, RepoSource>;
-  }
-> {
-  const prompt = parseEvalMarkdown(
-    readFileSync(ev.promptPath, 'utf8'),
-    ev.promptPath
-  ).body;
+  runIndex: number,
+  paths: RunPaths
+): Promise<RunOneResult> {
+  const armId = ev.mode === 'local-stack' ? exp.localStack?.armId : undefined;
+  const prompt = readPromptBody(ev, armId);
+  const controlled = exp.controlledTools ?? false;
+  const isOracle = exp.agent.id === 'oracle';
   // A CLI agent always runs in a sandbox and reads skills from disk with its
   // file tools (both modes). An in-process (ai-sdk) agent has no sandbox, so in
   // tools mode its skills are advertised in the prompt and loaded via the
@@ -393,12 +443,14 @@ async function runOne(
   // A per-eval `skills` override replaces the experiment's own list entirely,
   // so a scenario testing self-installed skills gets an empty list regardless
   // of which experiment runs it.
-  const skillSources = resolveSkillSources(ev.metadata.skills ?? exp.skills);
+  const skillNames = controlled ? [] : (ev.metadata.skills ?? exp.skills);
+  const skillSources = resolveSkillSources(skillNames);
   const availableSkills = skillSources.map((skill) => skill.name);
   const toolsSkills =
     ev.mode === 'tools' && !agentRunsInSandbox
-      ? loadToolsSkills(ev.metadata.skills ?? exp.skills)
+      ? loadToolsSkills(skillNames)
       : [];
+  const sessionArchive = join(paths.runDir, 'session-archive.tar.gz');
   const scorer = (await import(pathToFileURL(ev.evalPath).href)).default as
     | ToolScorer
     | LocalStackScorer;
@@ -424,6 +476,7 @@ async function runOne(
           })
         )
       : undefined;
+    const seedPath = join(ev.dir, 'SEED.sql');
     await using session = disposable(
       await exp.localStack.startSession({
         agent: exp.agent.id,
@@ -431,6 +484,10 @@ async function runOne(
         localDir: ev.localDir,
         includeServices: ev.metadata.services,
         projectRunning: ev.metadata.startLocalStack ?? false,
+        seedSql: existsSync(seedPath)
+          ? readFileSync(seedPath, 'utf8')
+          : undefined,
+        mounts: isOracle ? oracleMounts(ev) : undefined,
         hosted: hostedBackend
           ? {
               port: Number(new URL(hostedBackend.url).port),
@@ -456,15 +513,26 @@ async function runOne(
       userPrompt: prompt,
       tools: session.tools,
       sandbox: session.sandbox,
-      mcpServers: session.mcpServers,
-      timeoutSec: TIMEOUT_SEC,
-      sessionArchivePath: sessionArchivePath(expName, ev.id, runIndex),
+      mcpServers: controlled ? {} : session.mcpServers,
+      timeoutSec: paths.timeoutSec,
+      sessionArchivePath: sessionArchive,
+      arm: session.arm,
+      controlledTools: controlled,
     });
     const agentRunEndedAt = Date.now();
     await session.ensureReady?.();
+    // The log goes next to the result before scoring, so a scorer failure
+    // still leaves it on disk.
+    let cliCalls: CliCallEntry[] | undefined;
+    if (session.readCliCallsLog) {
+      const raw = await session.readCliCallsLog();
+      mkdirSync(paths.runDir, { recursive: true });
+      writeFileSync(join(paths.runDir, 'supabase-calls.jsonl'), raw);
+      cliCalls = parseCliCallsLog(raw);
+    }
     // Exports the workspace so scorers can run host tooling (vite/vitest) against it.
     // Withheld tests are copied in lazily, only if the scorer asks to run Vitest.
-    const hostWorkspace = workspacePath(expName, ev.id, runIndex);
+    const hostWorkspace = join(paths.runDir, 'workspace');
     rmSync(hostWorkspace, { recursive: true, force: true });
     await session.exportWorkspace(hostWorkspace);
     let copiedWithheldTests = false;
@@ -475,7 +543,7 @@ async function runOne(
     };
 
     const judges = createJudgeRecorder();
-    const last = await (scorer as LocalStackScorer)({
+    const scoredResult = await (scorer as LocalStackScorer)({
       ...session.scoringContext,
       toolCalls: run.toolCalls,
       transcript: run.transcript,
@@ -487,7 +555,17 @@ async function runOne(
         ensureWithheldTests();
         return vitestRun(hostWorkspace);
       },
+      ...(session.arm
+        ? {
+            arm: session.arm,
+            cliCalls,
+            preTurnStatus: session.preTurnStatus,
+          }
+        : {}),
     });
+    const scored = controlled
+      ? withWebCheck(scoredResult, run.toolCalls)
+      : scoredResult;
     const scoringEndedAt = Date.now();
 
     // Runs after scoring so the scorer sees what the agent actually saw, not rehydrated content.
@@ -498,7 +576,7 @@ async function runOne(
     const marker = await session.scoringContext.environmentMarker();
 
     return {
-      ...last,
+      ...scored,
       judgeCalls: [...judges.finish()],
       run: runIndex,
       skills: buildSkillResult(availableSkills, run.toolCalls),
@@ -518,6 +596,13 @@ async function runOne(
       scoringEndedAt,
       cliVersion: marker?.cliVersion ?? ev.metadata.cliVersion,
       repoSources: session.repoSources,
+      agentExitCode: run.exitCode,
+      ...(session.arm
+        ? {
+            armId: session.arm.id,
+            runMetrics: computeRunMetrics(cliCalls ?? [], scored),
+          }
+        : {}),
     };
   }
 
@@ -553,14 +638,15 @@ async function runOne(
     systemPrompt,
     userPrompt: prompt,
     tools: agentRunsInSandbox ? undefined : buildLoadSkillTool(toolsSkills),
-    mcpServers: session.mcpServers,
+    mcpServers: controlled ? {} : session.mcpServers,
     sandbox: cliSandbox?.sandbox,
-    timeoutSec: TIMEOUT_SEC,
-    sessionArchivePath: sessionArchivePath(expName, ev.id, runIndex),
+    timeoutSec: paths.timeoutSec,
+    sessionArchivePath: sessionArchive,
+    controlledTools: controlled,
   });
   const agentRunEndedAt = Date.now();
   const hostWorkspace = cliSandbox
-    ? workspacePath(expName, ev.id, runIndex)
+    ? join(paths.runDir, 'workspace')
     : undefined;
   if (cliSandbox && hostWorkspace) {
     rmSync(hostWorkspace, { recursive: true, force: true });
@@ -590,6 +676,7 @@ async function runOne(
     agentReport: run.agentReport,
     judge: judges.judge,
   });
+  const scored = controlled ? withWebCheck(last, run.toolCalls) : last;
   const scoringEndedAt = Date.now();
 
   // Runs after scoring so the scorer sees what the agent actually saw, not rehydrated content.
@@ -597,7 +684,7 @@ async function runOne(
     await rehydrateTruncatedDocsResults(cliSandbox.sandbox, run.toolCalls);
 
   return {
-    ...last,
+    ...scored,
     judgeCalls: [...judges.finish()],
     run: runIndex,
     skills: buildSkillResult(availableSkills, run.toolCalls),
@@ -618,6 +705,40 @@ async function runOne(
     // No sandbox in tools mode, so no marker to read; only the frontmatter pin applies.
     cliVersion: ev.metadata.cliVersion,
     repoSources: session.repoSources,
+    agentExitCode: run.exitCode,
+  };
+}
+
+/** Adds the controlled-tools web check; a run that reached the web fails. */
+function withWebCheck(
+  result: ScoreResult,
+  toolCalls: ToolCallRecord[]
+): ScoreResult {
+  const check = webAccessCheck(toolCalls);
+  return {
+    ...result,
+    passed: result.passed && check.passed,
+    checks: [...(result.checks ?? []), check],
+    ...(check.passed || result.outcome === undefined
+      ? {}
+      : { outcome: 'fail' as const }),
+  };
+}
+
+/** The `result.json` record for one run. */
+export function buildResultRecord(
+  experiment: string,
+  config: ExperimentConfig,
+  ev: EvalManifest,
+  res: RunOneResult
+) {
+  return {
+    experiment,
+    experimentDisplay: getExperimentDisplayMetadata(config),
+    eval: ev.id,
+    ...ev.metadata,
+    suite: ev.suite,
+    ...res,
   };
 }
 
@@ -655,12 +776,21 @@ async function runConcurrent<T>(
   await Promise.all(workers);
 }
 
-function skipEvalReason(ev: EvalManifest, config: ExperimentConfig) {
+export function skipEvalReason(ev: EvalManifest, config: ExperimentConfig) {
   if (ev.mode === 'tools' && ev.localDir && !config.agent.runsInSandbox) {
     return 'starter files require a sandboxed agent';
   }
   if (ev.mode === 'local-stack' && !config.localStack) {
     return 'no local stack runtime. Add localStack: localStackRuntime() from @supabase-evals/sandbox';
+  }
+  const armId = config.localStack?.armId;
+  if (
+    ev.mode === 'local-stack' &&
+    armId !== undefined &&
+    ev.metadata.arms !== undefined &&
+    !ev.metadata.arms.includes(armId)
+  ) {
+    return `arms: ${ev.metadata.arms.join(', ')} excludes ${armId}`;
   }
   if (config.skipEval?.(ev)) return 'skipEval';
 }
@@ -810,20 +940,15 @@ async function main() {
     console.log(`⏳ RUN  ${label}`);
     const run = async () => {
       try {
-        const res = await runOne(experimentPath, config, ev, runIndex);
+        const res = await runOne(experimentPath, config, ev, runIndex, {
+          runDir: runDir(experimentPath, ev.id, runIndex),
+          timeoutSec: TIMEOUT_SEC,
+        });
         mkdirSync(dirname(out), { recursive: true });
-        const experimentDisplay = getExperimentDisplayMetadata(config);
         writeFileSync(
           out,
           JSON.stringify(
-            {
-              experiment,
-              experimentDisplay,
-              eval: ev.id,
-              ...ev.metadata,
-              suite: ev.suite,
-              ...res,
-            },
+            buildResultRecord(experiment, config, ev, res),
             null,
             2
           )
