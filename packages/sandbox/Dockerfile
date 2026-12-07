@@ -5,7 +5,7 @@
 FROM node:22-slim
 
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-    ca-certificates curl git postgresql-client \
+    ca-certificates curl file git postgresql-client python3 \
   && rm -rf /var/lib/apt/lists/*
 
 # Debian's Docker CLI is too old for `supabase stop --no-backup` to delete

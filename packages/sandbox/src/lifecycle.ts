@@ -51,11 +51,43 @@ export type LifecycleFactory = (
   ctx: LifecycleContext
 ) => Partial<LocalStackLifecycle>;
 
+/** Length of the quoted string or identifier at the start of `rest`, with `''` as an escape and `\\x` when `escapes`. */
+function quotedLength(rest: string, escapes: boolean): number {
+  const quote = rest[0];
+  let j = 1;
+  while (j < rest.length) {
+    if (escapes && rest[j] === '\\') j += 2;
+    else if (rest[j] === quote) {
+      if (rest[j + 1] !== quote) return j + 1;
+      j += 2;
+    } else j += 1;
+  }
+  return rest.length;
+}
+
+/** Length of the (nesting) block comment at the start of `rest`. */
+function blockCommentLength(rest: string): number {
+  let depth = 0;
+  let j = 0;
+  while (j < rest.length) {
+    if (rest.startsWith('/*', j)) {
+      depth += 1;
+      j += 2;
+    } else if (rest.startsWith('*/', j)) {
+      depth -= 1;
+      j += 2;
+      if (depth === 0) return j;
+    } else j += 1;
+  }
+  return rest.length;
+}
+
 /**
  * Splits a SQL script on top-level semicolons. Postgres `db query` runs one
  * statement per call, so a multi-statement seed goes one call at a time.
- * Skips semicolons inside quotes, dollar quotes and comments; comment-only
- * and empty chunks are dropped.
+ * Skips semicolons inside quotes (backslash escapes in `E'...'`), dollar
+ * quotes and comments (block comments nest, as in Postgres); comment-only and
+ * empty chunks are dropped.
  */
 export function splitSqlStatements(sql: string): string[] {
   const statements: string[] = [];
@@ -74,15 +106,19 @@ export function splitSqlStatements(sql: string): string[] {
       const eol = rest.indexOf('\n');
       skip = eol === -1 ? rest.length : eol;
     } else if (rest.startsWith('/*')) {
-      const close = rest.indexOf('*/', 2);
-      skip = close === -1 ? rest.length : close + 2;
+      skip = blockCommentLength(rest);
     } else if (rest[0] === "'" || rest[0] === '"') {
-      // A doubled quote is an escape, and re-opens the quote on the next pass.
-      const close = rest.indexOf(rest[0], 1);
-      skip = close === -1 ? rest.length : close + 1;
+      const escapes =
+        rest[0] === "'" &&
+        /[eE]/.test(sql[i - 1] ?? '') &&
+        !/[\w$]/.test(sql[i - 2] ?? '');
+      skip = quotedLength(rest, escapes);
       hasCode = true;
     } else {
-      const tag = /^\$[A-Za-z_]*\$/.exec(rest)?.[0];
+      // `$` inside an identifier (`a$b$`) does not open a dollar quote.
+      const tag = /[\w$]/.test(sql[i - 1] ?? '')
+        ? undefined
+        : /^\$[A-Za-z_][A-Za-z_0-9]*\$|^\$\$/.exec(rest)?.[0];
       if (tag) {
         const close = rest.indexOf(tag, tag.length);
         skip = close === -1 ? rest.length : close + tag.length;

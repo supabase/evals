@@ -88,6 +88,8 @@ export interface LocalStackRuntimeOptions {
    * the CLI call log, sets `ctx.arm`, and filters evals by their `arms:`.
    */
   armId?: string;
+  /** The arm whose build this one runs, when it differs from `armId` (an A/A arm). */
+  buildArm?: string;
   /** Per-arm hooks for every harness-side CLI call; omitted hooks keep today's calls. */
   lifecycle?: LifecycleFactory;
   /**
@@ -311,6 +313,9 @@ export function localStackRuntime(
       const arm = armId
         ? {
             id: armId,
+            ...(options.buildArm && options.buildArm !== armId
+              ? { buildArm: options.buildArm }
+              : {}),
             ...(cliBuild?.commitSha ? { commitSha: cliBuild.commitSha } : {}),
             ...(cliRepoPath ? { sourcePath: cliRepoPath } : {}),
           }
@@ -385,8 +390,13 @@ export function localStackRuntime(
               }
             : {}),
           close: async () => {
-            await teardownSupabaseProject(sandbox, lifecycle);
+            const failures = await teardownSupabaseProject(sandbox, lifecycle);
             await env.close();
+            // A matrix arm's run is only valid if its stack went away; a plain
+            // run keeps teardown best-effort.
+            if (arm && failures.length > 0) {
+              throw new Error(`stack teardown failed: ${failures.join('; ')}`);
+            }
           },
         };
 

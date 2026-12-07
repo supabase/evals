@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import type { CommandResult } from '@supabase-evals/core';
 import { parseEvalMarkdown } from '@supabase-evals/core/eval-markdown';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -8,7 +9,10 @@ import {
   truncateOutput,
   wrapSelectAsJson,
 } from '../src/local-stack-runtime.js';
-import { splitSqlStatements } from '../src/lifecycle.js';
+import {
+  type LocalStackLifecycle,
+  splitSqlStatements,
+} from '../src/lifecycle.js';
 import {
   SANDBOX_DOCKERFILE_PATH,
   SUPABASE_CLI_VERSION,
@@ -16,6 +20,7 @@ import {
   buildSupabaseStartCommand,
   computeExcludedServices,
   startSupabaseProject,
+  teardownSupabaseProject,
 } from '../src/supabase.js';
 import {
   type DockerSandbox,
@@ -41,6 +46,9 @@ describe('sandbox Dockerfile', () => {
     expect(dockerfile).toContain('FROM node:22-slim');
     // Common tooling shared by both eval modes.
     expect(dockerfile).toContain('postgresql-client');
+    // Tools the agents reach for (the A/A pilot hit both missing).
+    expect(dockerfile).toMatch(/\bpython3\b/);
+    expect(dockerfile).toMatch(/\bfile\b/);
     // Docker CLI 23 or newer. The Dockerfile says why.
     expect(dockerfile).toMatch(
       /COPY --from=docker:2[3-9][.\d]*-cli \/usr\/local\/bin\/docker /
@@ -918,11 +926,74 @@ describe('splitSqlStatements', () => {
     ]);
   });
 
+  it('keeps dollar quotes, E-strings and nested comments whole', () => {
+    expect(
+      splitSqlStatements(
+        "create function f() returns int language plpgsql as $body$ begin perform 'a;b'; return 1; end; $body$; select 2"
+      )
+    ).toEqual([
+      "create function f() returns int language plpgsql as $body$ begin perform 'a;b'; return 1; end; $body$;",
+      'select 2',
+    ]);
+    // A tag opens only at a token start, and `$1` is a parameter, not a tag.
+    expect(splitSqlStatements('select a$b$c; select $1; select 2')).toEqual([
+      'select a$b$c;',
+      'select $1;',
+      'select 2',
+    ]);
+    // Backslash escapes only in E'...'; plain strings end at the next quote.
+    expect(
+      splitSqlStatements("select E'it\\'s;'; select 'a\\'; select 3")
+    ).toEqual(["select E'it\\'s;';", "select 'a\\';", 'select 3']);
+    expect(
+      splitSqlStatements('/* a /* b; */ c; */ select 1; select 2')
+    ).toEqual(['/* a /* b; */ c; */ select 1;', 'select 2']);
+  });
+
   it('keeps a script without a trailing semicolon and drops empty chunks', () => {
     expect(splitSqlStatements('select 1;;\n  ;select 2')).toEqual([
       'select 1;',
       'select 2',
     ]);
     expect(splitSqlStatements('-- only a comment\n')).toEqual([]);
+  });
+});
+
+describe('teardownSupabaseProject', () => {
+  const fake = (stop: CommandResult | Error) =>
+    ({
+      id: 'abcdef0123456789',
+      runShell: async () => {
+        if (stop instanceof Error) throw stop;
+        return stop;
+      },
+      runShellAsRoot: async () => ({
+        ok: true,
+        exitCode: 0,
+        stdout: '',
+        stderr: '',
+      }),
+    }) as unknown as DockerSandbox;
+
+  it('reports a failed stop or lifecycle teardown instead of hiding it', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const okResult = { ok: true, exitCode: 0, stdout: '', stderr: '' };
+    expect(await teardownSupabaseProject(fake(okResult))).toEqual([]);
+    expect(
+      await teardownSupabaseProject(
+        fake({ ...okResult, ok: false, exitCode: 1, stderr: 'boom' })
+      )
+    ).toEqual(['supabase stop --no-backup exited 1: boom']);
+    expect(await teardownSupabaseProject(fake(new Error('gone')))).toEqual([
+      'supabase stop --no-backup: gone',
+    ]);
+    expect(
+      await teardownSupabaseProject(fake(okResult), {
+        teardown: async () => {
+          throw new Error('destroy failed');
+        },
+      } as unknown as LocalStackLifecycle)
+    ).toEqual(['lifecycle teardown: destroy failed']);
+    vi.restoreAllMocks();
   });
 });

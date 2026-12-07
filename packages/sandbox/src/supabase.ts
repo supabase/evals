@@ -473,7 +473,9 @@ export function defaultLifecycle(
 ): LocalStackLifecycle {
   return {
     prepare: async () => {},
-    cleanup: () => stopSupabaseProject(sandbox),
+    cleanup: async () => {
+      await stopSupabaseProject(sandbox);
+    },
     start: () => startSupabaseProject(sandbox, ctx.includeServices),
     seed: (sql) =>
       seedByStatement(sql, (statement) =>
@@ -489,7 +491,10 @@ export function defaultLifecycle(
       }
     },
     ensureReady: () => ensureEdgeRuntime(sandbox, ctx.includeServices, status),
-    teardown: () => stopSupabaseProject(sandbox),
+    teardown: async () => {
+      const failure = await stopSupabaseProject(sandbox);
+      if (failure) throw new Error(failure);
+    },
   };
 }
 
@@ -690,48 +695,55 @@ export async function ensureEdgeRuntime(
 
 /**
  * Stop this workspace's local stack and remove any eval-created Supabase
- * containers/volumes/networks. Best-effort: never throws, so teardown cannot
- * mask an eval failure or block sandbox cleanup.
+ * containers/volumes/networks. Never throws, so teardown cannot mask an eval
+ * failure or block sandbox cleanup; it returns what failed instead, for a
+ * caller (a matrix run) that must not count such a run as clean.
  */
 export async function teardownSupabaseProject(
   sandbox: DockerSandbox,
   lifecycle?: LocalStackLifecycle
-): Promise<void> {
+): Promise<string[]> {
+  const failures: string[] = [];
   if (lifecycle) {
     try {
       await lifecycle.teardown();
     } catch (err) {
-      console.warn(
-        '[sandbox] lifecycle teardown failed:',
-        err instanceof Error ? err.message : err
-      );
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn('[sandbox] lifecycle teardown failed:', message);
+      failures.push(`lifecycle teardown: ${message}`);
     }
   } else {
-    await stopSupabaseProject(sandbox);
+    const failure = await stopSupabaseProject(sandbox);
+    if (failure) failures.push(failure);
   }
   await cleanupEvalSupabaseResources(sandbox);
+  return failures;
 }
 
 /**
  * Stop this workspace's stack and delete its volumes, leaving other local
- * stacks alone. Logs a failure instead of throwing.
+ * stacks alone. Logs a failure instead of throwing, and returns it.
  */
-async function stopSupabaseProject(sandbox: DockerSandbox): Promise<void> {
+async function stopSupabaseProject(
+  sandbox: DockerSandbox
+): Promise<string | undefined> {
   try {
     const stop = await sandbox.runShell('supabase stop --no-backup', {
       timeoutMs: 120_000,
     });
     if (!stop.ok) {
+      const detail = (stop.stderr || stop.stdout).trim();
       console.warn(
-        `[sandbox] supabase stop --no-backup exited ${stop.exitCode}: ${(stop.stderr || stop.stdout).trim()}`
+        `[sandbox] supabase stop --no-backup exited ${stop.exitCode}: ${detail}`
       );
+      return `supabase stop --no-backup exited ${stop.exitCode}: ${detail}`;
     }
   } catch (err) {
-    console.warn(
-      '[sandbox] supabase stop --no-backup failed:',
-      err instanceof Error ? err.message : err
-    );
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn('[sandbox] supabase stop --no-backup failed:', message);
+    return `supabase stop --no-backup: ${message}`;
   }
+  return undefined;
 }
 
 /**
