@@ -36,7 +36,11 @@ import { sparkArm } from '${arms}';
 export default defineExperiment({
   ...${preset},
   controlledTools: true,
-  localStack: localStackRuntime(${call}),
+  localStack: localStackRuntime({
+    ...${call},
+    // Agent CLIs come from the cached image, not an install per sandbox.
+    bakedAgentClis: true,
+  }),
 });
 `;
 }

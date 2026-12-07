@@ -7,5 +7,9 @@ import { sparkArm } from './lib/arm.js';
 export default defineExperiment({
   ...claudeCodeOpus55,
   controlledTools: true,
-  localStack: localStackRuntime(sparkArm('flag')),
+  localStack: localStackRuntime({
+    ...sparkArm('flag'),
+    // Agent CLIs come from the cached image, not an install per sandbox.
+    bakedAgentClis: true,
+  }),
 });

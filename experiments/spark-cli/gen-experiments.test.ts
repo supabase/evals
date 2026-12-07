@@ -23,6 +23,16 @@ describe('spark-cli experiments', () => {
     }
   });
 
+  it('run model agents from the baked agent image, and the oracle needs none', () => {
+    for (const files of [generateExperiments(), generateAaExperiments()]) {
+      for (const [name, content] of files) {
+        expect(content.includes('bakedAgentClis: true'), name).toBe(
+          !name.startsWith('oracle-')
+        );
+      }
+    }
+  });
+
   it('load, with the arm id their file name carries', async () => {
     for (const arm of ARM_IDS) {
       for (const prefix of [

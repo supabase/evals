@@ -7,5 +7,9 @@ import { sparkArm } from './lib/arm.js';
 export default defineExperiment({
   ...codexGpt6Luna,
   controlledTools: true,
-  localStack: localStackRuntime(sparkArm('ns-full')),
+  localStack: localStackRuntime({
+    ...sparkArm('ns-full'),
+    // Agent CLIs come from the cached image, not an install per sandbox.
+    bakedAgentClis: true,
+  }),
 });

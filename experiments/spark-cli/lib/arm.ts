@@ -61,6 +61,8 @@ export function sparkArm(
   const sparkBin = process.env.SPARK_LINUX_BIN || DEFAULT_SPARK_BIN;
   return {
     armId,
+    // Lets the oracle pass the build's arm, not the A/A id, to ORACLE.sh.
+    ...(build === armId ? {} : { buildArm: build }),
     cliRepoPath:
       entry?.cliRepoPath ??
       `/nonexistent/${build}-missing-in-specs-arms.local.json`,
