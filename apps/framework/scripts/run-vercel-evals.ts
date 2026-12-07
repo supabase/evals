@@ -15,7 +15,12 @@ import {
 } from '@supabase-evals/core/eval-metadata';
 import { resolveCliVersion, type CliChannel } from '@supabase-evals/sandbox';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import pLimit from 'p-limit';
@@ -319,6 +324,8 @@ async function runPairs(options: RunnerOptions): Promise<void> {
       }
     }
   );
+
+  reportVcpuQuota(sandboxVcpuStats.snapshot());
 
   const failures: string[] = [];
   for (let index = 0; index < results.length; index += 1) {
@@ -772,6 +779,162 @@ export class VcpuPacer {
 
 const sandboxVcpuPacer = new VcpuPacer();
 
+export type VcpuQuotaSnapshot = {
+  /** Create POSTs sent, including the ones rejected with a 429. */
+  requests: number;
+  created: number;
+  rateLimited: number;
+  allocatedVcpus: number;
+  /** Most vCPUs allocated in any 60s window. */
+  peakVcpusPerMinute: number;
+  /** First to last successful create. */
+  allocationSpanMs: number;
+  /** `X-RateLimit-Limit` on the first create response: the rate the run started at. */
+  firstLimit?: number;
+  highestLimit?: number;
+  averagePacerWaitMs: number;
+  longestPacerWaitMs: number;
+};
+
+/** Tracks what a run asked of the vCPU allocation quota, for the end-of-run report. */
+export class VcpuQuotaStats {
+  readonly #allocations: { at: number; vcpus: number }[] = [];
+  #requests = 0;
+  #rateLimited = 0;
+  #pacerWaitMs = 0;
+  #longestPacerWaitMs = 0;
+  #firstLimit: number | undefined;
+  #highestLimit: number | undefined;
+
+  /** Records one create POST: its outcome, its quota limit header, and its pacer wait. */
+  record(event: {
+    status: number;
+    vcpus: number;
+    limit?: number;
+    pacerWaitMs: number;
+  }): void {
+    this.#requests += 1;
+    this.#pacerWaitMs += event.pacerWaitMs;
+    this.#longestPacerWaitMs = Math.max(
+      this.#longestPacerWaitMs,
+      event.pacerWaitMs
+    );
+    if (event.status === 429) this.#rateLimited += 1;
+    if (event.status >= 200 && event.status < 300) {
+      this.#allocations.push({ at: Date.now(), vcpus: event.vcpus });
+    }
+    // Same range check as the pacer: anything else is another quota's header.
+    const { limit } = event;
+    if (
+      limit !== undefined &&
+      limit >= 1 &&
+      limit <= SANDBOX_VCPU_QUOTA.maxPerMinute
+    ) {
+      this.#firstLimit ??= limit;
+      this.#highestLimit = Math.max(this.#highestLimit ?? 0, limit);
+    }
+  }
+
+  snapshot(): VcpuQuotaSnapshot {
+    const allocations = this.#allocations;
+    let peak = 0;
+    let windowVcpus = 0;
+    let oldest = 0;
+    for (const allocation of allocations) {
+      windowVcpus += allocation.vcpus;
+      while (allocation.at - (allocations[oldest]?.at ?? 0) >= 60_000) {
+        windowVcpus -= allocations[oldest]?.vcpus ?? 0;
+        oldest += 1;
+      }
+      peak = Math.max(peak, windowVcpus);
+    }
+    const first = allocations[0];
+    const last = allocations.at(-1);
+    return {
+      requests: this.#requests,
+      created: allocations.length,
+      rateLimited: this.#rateLimited,
+      allocatedVcpus: allocations.reduce((sum, { vcpus }) => sum + vcpus, 0),
+      peakVcpusPerMinute: peak,
+      allocationSpanMs: first && last ? last.at - first.at : 0,
+      firstLimit: this.#firstLimit,
+      highestLimit: this.#highestLimit,
+      averagePacerWaitMs: this.#requests
+        ? this.#pacerWaitMs / this.#requests
+        : 0,
+      longestPacerWaitMs: this.#longestPacerWaitMs,
+    };
+  }
+}
+
+const sandboxVcpuStats = new VcpuQuotaStats();
+
+/** Share of create POSTs rejected with a 429 above which the run gets a warning. */
+const RATE_LIMITED_WARNING_FRACTION = 0.1;
+
+/** True when enough creates were rejected that pacing isn't tracking the real quota. */
+export function isRateLimitedTooOften(snapshot: VcpuQuotaSnapshot): boolean {
+  return (
+    snapshot.rateLimited > RATE_LIMITED_WARNING_FRACTION * snapshot.requests
+  );
+}
+
+/** One row per metric, shared by the log line and the step summary table. */
+export function vcpuQuotaReport(
+  snapshot: VcpuQuotaSnapshot
+): [string, string][] {
+  const seconds = (ms: number) => `${(ms / 1_000).toFixed(1)}s`;
+  const perMinute = (value: number | undefined) =>
+    value === undefined ? 'not reported' : `${value} vCPUs/min`;
+  return [
+    ['Sandboxes created', String(snapshot.created)],
+    ['vCPUs allocated', String(snapshot.allocatedVcpus)],
+    ['First to last create', seconds(snapshot.allocationSpanMs)],
+    ['Peak allocation rate', perMinute(snapshot.peakVcpusPerMinute)],
+    ['Quota limit at start', perMinute(snapshot.firstLimit)],
+    ['Highest quota limit', perMinute(snapshot.highestLimit)],
+    [
+      'Creates rate limited (429)',
+      `${snapshot.rateLimited} of ${snapshot.requests}`,
+    ],
+    ['Average pacer wait', seconds(snapshot.averagePacerWaitMs)],
+    ['Longest pacer wait', seconds(snapshot.longestPacerWaitMs)],
+  ];
+}
+
+/** Logs the run's quota usage, and adds it to the job summary in GitHub Actions. */
+function reportVcpuQuota(snapshot: VcpuQuotaSnapshot): void {
+  if (snapshot.requests === 0) return;
+  const rows = vcpuQuotaReport(snapshot);
+  console.log(
+    `SANDBOX QUOTA ${rows.map(([name, value]) => `${name}: ${value}`).join('; ')}`
+  );
+  if (isRateLimitedTooOften(snapshot)) {
+    const message = `${snapshot.rateLimited} of ${snapshot.requests} sandbox creates were rate limited (429), so pacing isn't tracking Vercel's vCPU quota. Check for other projects using the team's quota or a changed limit.`;
+    console.warn(
+      process.env.GITHUB_ACTIONS ? `::warning::${message}` : message
+    );
+  }
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath) return;
+  try {
+    appendFileSync(
+      summaryPath,
+      [
+        '### Vercel Sandbox vCPU quota',
+        '',
+        '| Metric | Value |',
+        '|---|---|',
+        ...rows.map(([name, value]) => `| ${name} | ${value} |`),
+        '',
+        '',
+      ].join('\n')
+    );
+  } catch (error) {
+    console.warn(`Could not write the job summary: ${errorMessage(error)}`);
+  }
+}
+
 /**
  * Paces Sandbox.create() under the team's vCPU allocation quota and retries
  * through any 429s that still get through, e.g. from other projects' usage.
@@ -788,13 +951,22 @@ async function createSandbox(
   // Sits under the SDK's retry, so its re-POSTs are paced too.
   const fetch: typeof globalThis.fetch = async (input, init) => {
     if (!isSandboxCreateRequest(input, init)) return baseFetch(input, init);
+    const queuedAt = Date.now();
     await sandboxVcpuPacer.acquire(vcpus);
+    const pacerWaitMs = Math.max(0, Date.now() - queuedAt);
     const response = await baseFetch(input, init);
+    const limit = getHeaderNumber(response.headers, 'X-RateLimit-Limit');
     sandboxVcpuPacer.sync(
       response.status,
-      getHeaderNumber(response.headers, 'X-RateLimit-Limit'),
+      limit,
       getHeaderNumber(response.headers, 'X-RateLimit-Remaining')
     );
+    sandboxVcpuStats.record({
+      status: response.status,
+      vcpus,
+      limit,
+      pacerWaitMs,
+    });
     return response;
   };
   const attempt = () => Sandbox.create({ ...createOptions, fetch });

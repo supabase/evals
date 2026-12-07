@@ -37,6 +37,9 @@ import {
   type EvalPair,
   sparkWarpMdm,
   VcpuPacer,
+  VcpuQuotaStats,
+  isRateLimitedTooOften,
+  vcpuQuotaReport,
 } from './run-vercel-evals.js';
 
 vi.mock('@supabase-evals/sandbox', () => ({ resolveCliVersion: vi.fn() }));
@@ -963,5 +966,99 @@ describe('VcpuPacer', () => {
     pacer.sync(201, 150, 1_000);
     // Still waits for 4 + 30 vCPUs at 150/min after the drain.
     expect(await nextGrantAt(pacer)).toBeGreaterThanOrEqual(13_600);
+  });
+});
+
+describe('VcpuQuotaStats', () => {
+  beforeEach(() => vi.useFakeTimers({ now: 0 }));
+  afterEach(() => vi.useRealTimers());
+
+  const created = { status: 201, vcpus: SANDBOX_VCPUS, pacerWaitMs: 0 };
+
+  it('reports the busiest 60s window as the peak allocation rate', () => {
+    const stats = new VcpuQuotaStats();
+    // 10 sandboxes at 0s, 20 at 30s, 5 at 60s: the first batch has left the window by then.
+    for (const [at, count] of [
+      [0, 10],
+      [30_000, 20],
+      [MINUTE, 5],
+    ]) {
+      vi.setSystemTime(at);
+      for (let index = 0; index < count; index += 1) stats.record(created);
+    }
+
+    expect(stats.snapshot()).toMatchObject({
+      requests: 35,
+      created: 35,
+      allocatedVcpus: 140,
+      peakVcpusPerMinute: 120,
+      allocationSpanMs: MINUTE,
+    });
+  });
+
+  it('counts 429s without allocating their vCPUs', () => {
+    const stats = new VcpuQuotaStats();
+    stats.record({ ...created, status: 429 });
+    stats.record({ ...created, status: 500 });
+    stats.record(created);
+
+    expect(stats.snapshot()).toMatchObject({
+      requests: 3,
+      created: 1,
+      rateLimited: 1,
+      allocatedVcpus: 4,
+    });
+  });
+
+  it('keeps the starting and highest quota limit, ignoring other quotas', () => {
+    const stats = new VcpuQuotaStats();
+    // 10,000 is the control-plane request limit, not the vCPU quota.
+    for (const limit of [10_000, 150, 650, undefined, 400]) {
+      stats.record({ ...created, limit });
+    }
+
+    expect(stats.snapshot()).toMatchObject({
+      firstLimit: 150,
+      highestLimit: 650,
+    });
+  });
+
+  it('averages pacer waits over every create request', () => {
+    const stats = new VcpuQuotaStats();
+    stats.record({ ...created, pacerWaitMs: 0 });
+    stats.record({ ...created, status: 429, pacerWaitMs: 3_000 });
+    stats.record({ ...created, pacerWaitMs: 9_000 });
+
+    expect(stats.snapshot()).toMatchObject({
+      averagePacerWaitMs: 4_000,
+      longestPacerWaitMs: 9_000,
+    });
+  });
+
+  it('reports an empty run without limits', () => {
+    const snapshot = new VcpuQuotaStats().snapshot();
+    expect(snapshot).toMatchObject({ requests: 0, peakVcpusPerMinute: 0 });
+    expect(isRateLimitedTooOften(snapshot)).toBe(false);
+    expect(Object.fromEntries(vcpuQuotaReport(snapshot))).toMatchObject({
+      'Quota limit at start': 'not reported',
+      'Creates rate limited (429)': '0 of 0',
+    });
+  });
+
+  it('flags a run only when more than 10% of creates are rate limited', () => {
+    const stats = new VcpuQuotaStats();
+    for (let index = 0; index < 9; index += 1) stats.record(created);
+    stats.record({ ...created, status: 429 });
+    expect(isRateLimitedTooOften(stats.snapshot())).toBe(false);
+
+    stats.record({ ...created, status: 429 });
+    const snapshot = stats.snapshot();
+    expect(isRateLimitedTooOften(snapshot)).toBe(true);
+    expect(Object.fromEntries(vcpuQuotaReport(snapshot))).toMatchObject({
+      'Sandboxes created': '9',
+      'vCPUs allocated': '36',
+      'Peak allocation rate': '36 vCPUs/min',
+      'Creates rate limited (429)': '2 of 11',
+    });
   });
 });
