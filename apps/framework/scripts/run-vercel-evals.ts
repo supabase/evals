@@ -557,8 +557,28 @@ exit 1`,
       label,
       'run eval',
       {
-        cmd: 'pnpm',
+        cmd: 'bash',
         args: [
+          '-c',
+          `usage=$(mktemp)
+          oom_before=$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat)
+          (
+            while true; do
+              awk '/^MemTotal:/ {total=$2} /^MemAvailable:/ {print total-$2}' /proc/meminfo
+              sleep 2
+            done
+          ) > "$usage" &
+          sampler=$!
+          finish() {
+            kill "$sampler" 2>/dev/null || true
+            peak=$(awk 'BEGIN {max=0} $1 > max {max=$1} END {print max}' "$usage")
+            oom_after=$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat)
+            echo "GUEST_USAGE peak_used_kib=$peak oom_kills=$((oom_after - oom_before))"
+            rm -f "$usage"
+          }
+          trap finish EXIT
+          pnpm "$@"`,
+          'eval-with-memory-sampling',
           'eval',
           '--',
           '--experiment',
@@ -584,6 +604,7 @@ exit 1`,
       },
       !spark
     );
+    console.log(`${label} eval finished`);
     await runSandboxCommand(sandbox, label, 'validate result', {
       cmd: 'test',
       args: [
@@ -1116,7 +1137,7 @@ async function main(): Promise<void> {
   };
 
   console.log(
-    `${options.pairs.length} pair(s), concurrency=${options.concurrency}, runs=${options.runs}, timeout=${options.timeoutSec}s, revision=${options.revision.slice(0, 8)}`
+    `${options.pairs.length} pair(s), concurrency=${options.concurrency}, runs=${options.runs}, vcpus=${options.vcpus}, timeout=${options.timeoutSec}s, revision=${options.revision.slice(0, 8)}`
   );
   for (const pair of options.pairs) console.log(`PLAN ${pairLabel(pair)}`);
   if (rawArgs.includes('--dry-run')) return;

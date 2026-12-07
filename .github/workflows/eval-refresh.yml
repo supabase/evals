@@ -30,6 +30,11 @@ on:
         description: "Maximum Vercel Sandboxes running at once"
         type: string
         default: "250"
+      sandbox_vcpus:
+        description: "vCPUs per sandbox"
+        type: choice
+        options: ["4", "2", "1"]
+        default: "4"
       cli_stable_version: &cli_stable_version
         description: "Pin the cli suite's stable CLI version instead of resolving npm's latest dist-tag (blank to resolve)"
         type: string
@@ -317,6 +322,7 @@ jobs:
         env:
           EVAL_PAIRS: ${{ needs.prepare.outputs.pairs }}
           EVAL_REVISION: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          SANDBOX_VCPUS: ${{ inputs.sandbox_vcpus || '4' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -326,7 +332,8 @@ jobs:
             --revision "$EVAL_REVISION" \
             --runs "${{ needs.prepare.outputs.runs }}" \
             --timeout-sec "${{ needs.prepare.outputs.timeout_sec }}" \
-            --concurrency "${{ needs.prepare.outputs.sandbox_concurrency }}"
+            --concurrency "${{ needs.prepare.outputs.sandbox_concurrency }}" \
+            --vcpus "$SANDBOX_VCPUS"
 
       - name: Upload raw results
         if: always()
@@ -341,7 +348,7 @@ jobs:
   publish-results:
     needs: [prepare, run-evals]
     # Publish completed runs even when the eval job fails partway through.
-    if: "always() && needs.run-evals.result != 'skipped' && needs.prepare.outputs.pairs != '[]'"
+    if: "always() && github.ref != 'refs/heads/experiment/vercel-sandbox-sizing' && needs.run-evals.result != 'skipped' && needs.prepare.outputs.pairs != '[]'"
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout
