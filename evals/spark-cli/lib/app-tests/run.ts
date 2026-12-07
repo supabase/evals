@@ -1,7 +1,7 @@
 /**
  * Runs the hidden suite by hand against a running app and stack:
  *   APP_URL=http://127.0.0.1:4000 SUPABASE_URL=… SUPABASE_ANON_KEY=… \
- *     pnpm exec tsx evals/spark-cli/lib/app-tests/run.ts [--due-dates] [--updated-at]
+ *     pnpm exec tsx evals/spark-cli/lib/app-tests/run.ts [--isolation] [--due-dates] [--updated-at]
  */
 import { runAppTests } from './index.js';
 
@@ -18,6 +18,7 @@ const results = await runAppTests(
     anonKey: env('SUPABASE_ANON_KEY'),
   },
   {
+    isolation: process.argv.includes('--isolation'),
     dueDates: process.argv.includes('--due-dates'),
     updatedAt: process.argv.includes('--updated-at'),
   }

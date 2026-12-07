@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks the hidden suite against the reference app on a real local stack:
-# it must pass on the reference app and fail on a copy without row-level security.
+# it must pass on the reference app with and without the isolation checks, and a
+# copy without row-level security must fail only with them on.
 #   ARM=postgres verify-reference.sh
 # Needs `supabase` on PATH (for a Spark arm: that arm's build, with
 # SUPABASE_EXPERIMENTAL_SPARK_EXECUTABLE set), docker for the Postgres arm, and
@@ -57,6 +58,7 @@ quiet() {
 
 serve_and_test() {
   local label="$1" expect="$2"
+  shift 2
   eval "$(sb_status -o env | sed 's/^/export /')"
   # exec keeps the pid ours to kill, and closing fd 3 keeps a lock held by flock from outliving the run.
   (cd app && PORT=4000 SUPABASE_URL="$API_URL" SUPABASE_ANON_KEY="${ANON_KEY:-$PUBLISHABLE_KEY}" exec node server.mjs) >"$work/app.log" 2>&1 3>&- &
@@ -67,7 +69,7 @@ serve_and_test() {
   done
   local status=0
   APP_URL=http://127.0.0.1:4000 SUPABASE_URL="$API_URL" SUPABASE_ANON_KEY="${ANON_KEY:-$PUBLISHABLE_KEY}" \
-    pnpm --dir "$root" exec tsx evals/spark-cli/lib/app-tests/run.ts --due-dates --updated-at || status=$?
+    pnpm --dir "$root" exec tsx evals/spark-cli/lib/app-tests/run.ts --due-dates --updated-at "$@" || status=$?
   kill "$app_pid" 2>/dev/null || true
   app_pid=""
   echo "[$label] app tests exit $status (expected: $expect)"
@@ -78,11 +80,13 @@ serve_and_test() {
 echo "== reference app on arm $ARM"
 "$lib/reference-app/install.sh" "$project" --due-date
 quiet sb_start ${exclude[@]+"${exclude[@]}"}
-serve_and_test reference pass
+serve_and_test reference pass --isolation
+serve_and_test reference-base pass
 
 echo "== reference app without row-level security on arm $ARM"
 rm -f supabase/migrations/*.sql
 "$lib/reference-app/install.sh" "$project" --due-date --without-rls
 quiet sb_db_reset
-serve_and_test no-rls fail
+serve_and_test no-rls fail --isolation
+serve_and_test no-rls-base pass
 echo "verify-reference: ok"

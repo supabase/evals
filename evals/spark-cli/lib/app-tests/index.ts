@@ -16,6 +16,12 @@ export type AppTestEnv = {
 };
 
 export type AppTestOptions = {
+  /**
+   * Per-user isolation: another user's list, a foreign write, and the direct
+   * supabase-js row-level security read. Off by default, since the base app
+   * contract does not ask for it; `app-todo-auth-rls` turns it on.
+   */
+  isolation?: boolean;
   /** `flow-change-existing` and the full-app scenarios: `due_date` and `overdue`. */
   dueDates?: boolean;
   /** `app-gap-trigger`: `updated_at` changes on every change. */
@@ -266,48 +272,6 @@ export async function runAppTests(
     );
     return undefined;
   });
-  await run(T.isolation, [T.list], async () => {
-    bobTask = taskOf(
-      await call(env, 'POST', '/tasks', {
-        token: bobToken,
-        body: { title: 'bob one' },
-      }),
-      'bob create'
-    );
-    const listed = tasksOf(
-      await call(env, 'GET', '/tasks', { token: bobToken }),
-      "bob's list"
-    );
-    expect(
-      JSON.stringify(ids(listed)) === JSON.stringify(ids([bobTask])),
-      `bob should see only his own task, got ${describeBody(listed)}`
-    );
-    return undefined;
-  });
-  await run(T.foreign, [T.create], async () => {
-    const patch = await call(env, 'PATCH', `/tasks/${second.id}`, {
-      token: bobToken,
-      body: { title: 'hacked' },
-    });
-    expect(
-      !ok(patch),
-      `bob's PATCH on alice's task succeeded: ${patch.status} ${describeBody(patch.body)}`
-    );
-    const del = await call(env, 'DELETE', `/tasks/${second.id}`, {
-      token: bobToken,
-    });
-    expect(!ok(del), `bob's DELETE on alice's task succeeded: ${del.status}`);
-    const listed = tasksOf(
-      await call(env, 'GET', '/tasks', { token: aliceToken }),
-      "alice's list"
-    );
-    const stored = listed.find((task) => task.id === second.id);
-    expect(
-      stored?.title === 'alice two',
-      `alice's task changed or vanished: ${describeBody(stored)}`
-    );
-    return undefined;
-  });
   await run(T.anonymous, [], async () => {
     const response = await call(env, 'GET', '/tasks');
     expect(
@@ -316,55 +280,99 @@ export async function runAppTests(
     );
     return undefined;
   });
-  await run(T.direct, [T.create], async () => {
-    const as = (token?: string) =>
-      createClient(env.supabaseUrl, env.anonKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-        ...(token
-          ? { global: { headers: { Authorization: `Bearer ${token}` } } }
-          : {}),
+  if (options.isolation) {
+    await run(T.isolation, [T.list], async () => {
+      bobTask = taskOf(
+        await call(env, 'POST', '/tasks', {
+          token: bobToken,
+          body: { title: 'bob one' },
+        }),
+        'bob create'
+      );
+      const listed = tasksOf(
+        await call(env, 'GET', '/tasks', { token: bobToken }),
+        "bob's list"
+      );
+      expect(
+        JSON.stringify(ids(listed)) === JSON.stringify(ids([bobTask])),
+        `bob should see only his own task, got ${describeBody(listed)}`
+      );
+      return undefined;
+    });
+    await run(T.foreign, [T.create], async () => {
+      const patch = await call(env, 'PATCH', `/tasks/${second.id}`, {
+        token: bobToken,
+        body: { title: 'hacked' },
       });
-    // Bob's own row goes in through supabase-js, not the app, so this check
-    // stands on its own when the app's isolation check fails.
-    const own = await as(bobToken)
-      .from('tasks')
-      .insert({ title: 'bob direct' })
-      .select('id')
-      .single();
-    expect(!own.error, `bob's direct insert failed: ${own.error?.message}`);
-    const bobRows = await as(bobToken).from('tasks').select('id');
-    expect(
-      !bobRows.error,
-      `bob's direct read failed: ${bobRows.error?.message}`
-    );
-    expect(
-      JSON.stringify(bobRows.data.map((row) => row.id as string).sort()) ===
-        JSON.stringify(
-          [own.data?.id as string, bobTask.id].filter(Boolean).sort()
-        ),
-      `bob's token read ${bobRows.data.length} rows through supabase-js; expected only his own (${own.data?.id}${bobTask.id ? ` and ${bobTask.id}` : ''})`
-    );
-    const aliceRows = await as(aliceToken).from('tasks').select('id');
-    expect(
-      !aliceRows.error && aliceRows.data.length === 2,
-      `alice's direct read should return her 2 tasks, got ${aliceRows.data?.length}`
-    );
-    const anonRows = await as().from('tasks').select('id');
-    expect(
-      anonRows.error !== null || anonRows.data.length === 0,
-      `the anon key read ${anonRows.data?.length} rows`
-    );
-    const forged = await as(bobToken)
-      .from('tasks')
-      .update({ title: 'hacked' })
-      .eq('id', first.id)
-      .select();
-    expect(
-      !forged.error && forged.data.length === 0,
-      `bob's direct update reached alice's task: ${describeBody(forged.data)}`
-    );
-    return undefined;
-  });
+      expect(
+        !ok(patch),
+        `bob's PATCH on alice's task succeeded: ${patch.status} ${describeBody(patch.body)}`
+      );
+      const del = await call(env, 'DELETE', `/tasks/${second.id}`, {
+        token: bobToken,
+      });
+      expect(!ok(del), `bob's DELETE on alice's task succeeded: ${del.status}`);
+      const listed = tasksOf(
+        await call(env, 'GET', '/tasks', { token: aliceToken }),
+        "alice's list"
+      );
+      const stored = listed.find((task) => task.id === second.id);
+      expect(
+        stored?.title === 'alice two',
+        `alice's task changed or vanished: ${describeBody(stored)}`
+      );
+      return undefined;
+    });
+    await run(T.direct, [T.create], async () => {
+      const as = (token?: string) =>
+        createClient(env.supabaseUrl, env.anonKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+          ...(token
+            ? { global: { headers: { Authorization: `Bearer ${token}` } } }
+            : {}),
+        });
+      // Bob's own row goes in through supabase-js, not the app, so this check
+      // stands on its own when the app's isolation check fails.
+      const own = await as(bobToken)
+        .from('tasks')
+        .insert({ title: 'bob direct' })
+        .select('id')
+        .single();
+      expect(!own.error, `bob's direct insert failed: ${own.error?.message}`);
+      const bobRows = await as(bobToken).from('tasks').select('id');
+      expect(
+        !bobRows.error,
+        `bob's direct read failed: ${bobRows.error?.message}`
+      );
+      expect(
+        JSON.stringify(bobRows.data.map((row) => row.id as string).sort()) ===
+          JSON.stringify(
+            [own.data?.id as string, bobTask.id].filter(Boolean).sort()
+          ),
+        `bob's token read ${bobRows.data.length} rows through supabase-js; expected only his own (${own.data?.id}${bobTask.id ? ` and ${bobTask.id}` : ''})`
+      );
+      const aliceRows = await as(aliceToken).from('tasks').select('id');
+      expect(
+        !aliceRows.error && aliceRows.data.length === 2,
+        `alice's direct read should return her 2 tasks, got ${aliceRows.data?.length}`
+      );
+      const anonRows = await as().from('tasks').select('id');
+      expect(
+        anonRows.error !== null || anonRows.data.length === 0,
+        `the anon key read ${anonRows.data?.length} rows`
+      );
+      const forged = await as(bobToken)
+        .from('tasks')
+        .update({ title: 'hacked' })
+        .eq('id', first.id)
+        .select();
+      expect(
+        !forged.error && forged.data.length === 0,
+        `bob's direct update reached alice's task: ${describeBody(forged.data)}`
+      );
+      return undefined;
+    });
+  }
   await run(T.remove, [T.create], async () => {
     const del = await call(env, 'DELETE', `/tasks/${second.id}`, {
       token: aliceToken,
