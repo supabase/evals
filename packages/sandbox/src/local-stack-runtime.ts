@@ -90,6 +90,12 @@ export interface LocalStackRuntimeOptions {
   armId?: string;
   /** Per-arm hooks for every harness-side CLI call; omitted hooks keep today's calls. */
   lifecycle?: LifecycleFactory;
+  /**
+   * Set false for an arm whose `start` rejects the Postgres `-x` list (Spark):
+   * the eval's `services` is then ignored, so no `-x` is appended anywhere.
+   * Default true.
+   */
+  excludeServices?: boolean;
   /** Host path → sandbox path, mounted read-only in every session. */
   extraMounts?: Readonly<Record<string, string>>;
   /**
@@ -246,7 +252,7 @@ export function localStackRuntime(
       agent,
       cliVersion,
       localDir,
-      includeServices,
+      includeServices: requestedServices,
       projectRunning,
       hosted,
       skills,
@@ -254,6 +260,8 @@ export function localStackRuntime(
       skipCliInstall,
       seedSql,
     }) {
+      const includeServices =
+        options.excludeServices === false ? undefined : requestedServices;
       // Stamped before setup so it's comparable with the scorer's PID-1 fallback.
       const sessionStartedMs = Date.now();
       const docker = options.docker ?? 'available';

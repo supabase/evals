@@ -53,6 +53,8 @@ export function sparkArm(
       entry?.cliRepoPath ??
       `/nonexistent/${armId}-missing-in-specs-arms.local.json`,
     lifecycle: sparkLifecycle,
+    // Spark's `start` rejects the Postgres `-x` list a scenario's `services:` becomes.
+    ...(armId === 'postgres' ? {} : { excludeServices: false }),
     extraMounts: {
       [sparkBin]: SPARK_SANDBOX_PATH,
       ...(options.oracle
