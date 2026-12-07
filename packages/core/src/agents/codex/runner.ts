@@ -23,6 +23,11 @@ import {
 // ChatModel is a closed union; widen so newer/codex-specific ids still type.
 export type CodexModel = ChatModel | (string & {});
 
+/** `apply_patch PATCH` or `apply_patch <<EOF`, as Codex's prompt teaches it. */
+export const APPLY_PATCH_SHIM = `#!/bin/sh
+[ $# -eq 0 ] && set -- "$(cat)"
+exec "$HOME/.npm-global/bin/codex" --codex-run-as-apply-patch "$@"
+`;
 const CODEX_CONFIG_PATH = '"$HOME/.codex/config.toml"';
 
 export const codexRunner: AgentRunner<CodexModel> = {
@@ -42,6 +47,11 @@ export const codexRunner: AgentRunner<CodexModel> = {
       `${this.cliPackage}@${version}`,
       this.displayName
     );
+    // Codex's prompt tells the model to run `apply_patch`; only the codex
+    // binary itself implements it, and a plain shell has no such command.
+    const shim = npmGlobalBin('apply_patch');
+    await writeSandboxFile(sandbox, shim, APPLY_PATCH_SHIM);
+    await sandbox.exec(`chmod +x ${shim}`);
     // Persist API-key auth to ~/.codex/auth.json (read the key from stdin so it
     // never lands in argv or the process table).
     const codex = npmGlobalBin('codex');

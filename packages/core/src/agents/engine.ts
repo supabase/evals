@@ -175,6 +175,7 @@ export function createCliAgent<M extends string = string>(
           runner.deriveStopReason?.(raw, command) ?? processStopReason(command),
         exitCode: command.exitCode,
         usage: runner.extractUsage?.(raw, options.model),
+        costUsd: runner.extractCostUsd?.(raw),
         stepCount:
           (enriched ? enriched.stepCount : undefined) ??
           runner.extractStepCount?.(raw),

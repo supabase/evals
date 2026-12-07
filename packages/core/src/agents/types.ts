@@ -117,6 +117,8 @@ export interface AgentRunner<M extends string = string> {
    * configured model id, for harnesses that report one aggregate.
    */
   extractUsage?(raw: string | undefined, model: M): AgentUsage | undefined;
+  /** USD cost the CLI reports for the run, when it reports one. Never computed from a price table. */
+  extractCostUsd?(raw: string | undefined): number | undefined;
   /** Model responses in the run. See `stepCount` in eval-metadata.ts for what counts as one. */
   extractStepCount?(raw: string | undefined): number | undefined;
   /** Sandbox dir (shell expression) where the CLI writes its own session files. */

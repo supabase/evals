@@ -205,6 +205,8 @@ export interface ScoreResult {
 /** The CLI build a run's arm used. */
 export type EvalArm = {
   id: string;
+  /** The arm whose build this one runs, when it differs from `id` (an A/A arm). */
+  buildArm?: string;
   commitSha?: string;
   sourcePath?: string;
 };
@@ -519,7 +521,7 @@ export type AgentRunArgs = {
   timeoutSec: number;
   /** Host path to archive the CLI's `sessionDir` to. */
   sessionArchivePath?: string;
-  /** The run's arm, when the runtime has one. The oracle passes its id to ORACLE.sh as `$ARM`. */
+  /** The run's arm, when the runtime has one. The oracle passes its build arm (else its id) to ORACLE.sh as `$ARM`. */
   arm?: EvalArm;
   /** Turn off the agent's own web tools. See `ExperimentConfig.controlledTools`. */
   controlledTools?: boolean;
@@ -531,6 +533,8 @@ export type AgentRunResult = {
   transcript: TranscriptPart[];
   stoppedReason: string;
   usage?: AgentUsage;
+  /** USD cost the agent itself reported, when it reports one (Claude Code does). */
+  costUsd?: number;
   stepCount?: number;
   /** Task time, prompt to last transcript event; see `agentRunDurationMs`. */
   durationMs: number;

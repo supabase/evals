@@ -156,6 +156,21 @@ describe('claudeCodeRunner.extractUsage', () => {
   });
 });
 
+describe('claudeCodeRunner.extractCostUsd', () => {
+  const extract = claudeCodeRunner.extractCostUsd!;
+
+  it('reports the total the result event carries, and nothing else', () => {
+    const result = (fields: object) =>
+      JSON.stringify({ type: 'result', subtype: 'success', ...fields });
+    expect(extract(result({ total_cost_usd: 0.4123 }))).toBe(0.4123);
+    // Never derived from per-model figures or a price table.
+    expect(
+      extract(result({ modelUsage: { m: { costUSD: 0.1 } } }))
+    ).toBeUndefined();
+    expect(extract(undefined)).toBeUndefined();
+  });
+});
+
 describe('claudeCodeRunner.extractStepCount', () => {
   const extract = claudeCodeRunner.extractStepCount!;
 

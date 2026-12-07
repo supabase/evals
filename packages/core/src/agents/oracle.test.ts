@@ -42,6 +42,26 @@ describe('oracleAgent', () => {
     });
   });
 
+  it('passes the build arm, not the A/A id, as $ARM', async () => {
+    const commands: string[] = [];
+    await oracleAgent().run({
+      systemPrompt: '',
+      userPrompt: '',
+      timeoutSec: 1,
+      arm: { id: 'a1', buildArm: 'inplace' },
+      sandbox: {
+        workspace: '/w',
+        exec: async (command) => {
+          commands.push(command);
+          return { ok: true, exitCode: 0, stdout: '', stderr: '' };
+        },
+        readFile: async () => '',
+        copyToHost: async () => {},
+      },
+    });
+    expect(commands[0]).toBe(`ARM='inplace' bash ${ORACLE_SCRIPT_PATH}`);
+  });
+
   it('refuses a system prompt and needs a sandbox', async () => {
     await expect(
       oracleAgent().run({ systemPrompt: '', userPrompt: '', timeoutSec: 1 })

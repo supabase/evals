@@ -1,6 +1,20 @@
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { CommandResult } from '../../index.js';
-import { codexRunner, countModelResponses } from './runner.js';
+import {
+  APPLY_PATCH_SHIM,
+  codexRunner,
+  countModelResponses,
+} from './runner.js';
 
 const ok: CommandResult = { ok: true, exitCode: 0, stdout: '', stderr: '' };
 
@@ -35,6 +49,49 @@ describe('codexRunner.exec', () => {
       true
     );
     expect(command).not.toContain('system-prompt');
+  });
+});
+
+describe('codexRunner.install', () => {
+  it('puts an apply_patch shim next to the codex binary', async () => {
+    const commands: string[] = [];
+    await codexRunner.install(
+      {
+        workspace: '/w',
+        exec: async (cmd) => {
+          commands.push(cmd);
+          return ok;
+        },
+        readFile: async () => '',
+        copyToHost: async () => {},
+      },
+      '0.154.0',
+      'k'
+    );
+    expect(
+      commands.some((cmd) =>
+        cmd.includes('"$HOME/.npm-global"/bin/apply_patch')
+      )
+    ).toBe(true);
+    expect(commands.some((cmd) => cmd.startsWith('chmod +x'))).toBe(true);
+  });
+
+  it('forwards a patch given as an argument or on stdin to the codex binary', () => {
+    const home = mkdtempSync(join(tmpdir(), 'apply-patch-'));
+    const bin = join(home, '.npm-global', 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'codex'), '#!/bin/sh\nprintf "%s|%s" "$1" "$2"\n');
+    writeFileSync(join(bin, 'apply_patch'), APPLY_PATCH_SHIM);
+    chmodSync(join(bin, 'codex'), 0o755);
+    chmodSync(join(bin, 'apply_patch'), 0o755);
+    const run = (args: string[], input?: string) =>
+      execFileSync(join(bin, 'apply_patch'), args, {
+        env: { HOME: home },
+        input,
+      }).toString();
+    expect(run(['PATCH'])).toBe('--codex-run-as-apply-patch|PATCH');
+    expect(run([], 'FROM STDIN')).toBe('--codex-run-as-apply-patch|FROM STDIN');
+    expect(readFileSync(join(bin, 'apply_patch'), 'utf8')).toContain('exec');
   });
 });
 

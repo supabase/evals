@@ -123,6 +123,11 @@ export const claudeCodeRunner: AgentRunner<AnthropicModel> & {
     return processStopReason(command);
   },
 
+  extractCostUsd(raw) {
+    const cost = lastResultEvent(raw)?.total_cost_usd;
+    return typeof cost === 'number' && Number.isFinite(cost) ? cost : undefined;
+  },
+
   extractStepCount(raw) {
     const n = lastResultEvent(raw)?.num_turns;
     return typeof n === 'number' ? n : undefined;

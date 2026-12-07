@@ -35,7 +35,7 @@ export function oracleAgent(): AgentHarness {
         throw new Error('The oracle agent takes no system prompt.');
       }
 
-      const command = `ARM=${shellQuote(args.arm?.id ?? '')} bash ${ORACLE_SCRIPT_PATH}`;
+      const command = `ARM=${shellQuote(args.arm?.buildArm ?? args.arm?.id ?? '')} bash ${ORACLE_SCRIPT_PATH}`;
       const startedAt = Date.now();
       const result = await sandbox.exec(command, {
         timeoutMs: args.timeoutSec * 1000,
