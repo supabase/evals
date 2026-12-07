@@ -88,5 +88,7 @@ rm -f supabase/migrations/*.sql
 "$lib/reference-app/install.sh" "$project" --due-date --without-rls
 quiet sb_db_reset
 serve_and_test no-rls fail --isolation
+# Without row-level security the first run's rows are visible to everyone: start clean.
+quiet sb_db_reset
 serve_and_test no-rls-base pass
 echo "verify-reference: ok"
