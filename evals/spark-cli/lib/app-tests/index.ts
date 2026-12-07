@@ -339,8 +339,10 @@ export async function runAppTests(
     );
     expect(
       JSON.stringify(bobRows.data.map((row) => row.id as string).sort()) ===
-        JSON.stringify([own.data?.id as string]),
-      `bob's token read ${bobRows.data.length} rows through supabase-js; expected only his own`
+        JSON.stringify(
+          [own.data?.id as string, bobTask.id].filter(Boolean).sort()
+        ),
+      `bob's token read ${bobRows.data.length} rows through supabase-js; expected only his own (${own.data?.id}${bobTask.id ? ` and ${bobTask.id}` : ''})`
     );
     const aliceRows = await as(aliceToken).from('tasks').select('id');
     expect(
