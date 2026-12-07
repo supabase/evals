@@ -113,6 +113,48 @@ Dispatch [Refresh eval results](https://github.com/supabase/evals/actions/workfl
 
 `SUPABASE_CLI_REPO_PATH` overrides `cliRevision`. An eval's `cliVersion` pin overrides either source and logs a warning.
 
+### Compare CLI builds
+
+A matrix runs the same scenarios against two or more CLI builds (arms) and reports paired differences. Each arm is one experiment per agent, with its own CLI source and an `armId`.
+
+```ts
+localStackRuntime({ armId: 'a1', cliRepoPath: '../cli-a' }) // a clone built with `pnpm build:cli ../cli-a`
+localStackRuntime({ armId: 'a2', cliRevision: '<full CLI commit SHA>' }) // built once, cached in ~/.cache/evals/cli-builds
+```
+
+Precedence is `SUPABASE_CLI_REPO_PATH` > `cliRepoPath` > `cliRevision`. The matrix refuses to run while `SUPABASE_CLI_REPO_PATH` is set, when an arm's clone has uncommitted changes, or when a scenario pins `cliVersion`.
+
+A spec names the arms, scenarios, repetitions, seed and budget:
+
+```json
+{
+  "name": "my-compare",
+  "suite": "spark-cli",
+  "arms": [
+    { "id": "a1", "experiments": ["experiments/spark-cli/claude-code-a1.experiment.ts"] },
+    { "id": "a2", "experiments": ["experiments/spark-cli/claude-code-a2.experiment.ts"] }
+  ],
+  "scenarios": ["some-eval-id"],
+  "reps": 5,
+  "seed": 1,
+  "weights": { "some-eval-id": 3 },
+  "budget": { "maxRuns": 200, "maxWallMinutes": 600, "attemptTimeoutMinutes": 30, "retries": 1 }
+}
+```
+
+```bash
+pnpm eval:matrix --spec path/to/spec.json
+```
+
+- Each block is one scenario, agent and repetition; its arms run back to back in a seeded order. Blocks run in a seeded order.
+- No attempt starts after `maxWallMinutes` or `maxRuns` (retries count). A spec whose budget cannot hold one block is rejected before any build.
+- An `infra_error` (setup or scoring threw, the agent was killed by a signal the harness did not send, or it timed out before its first tool call) is retried up to `retries` times. A block with an arm that never finished is incomplete, excluded from the scores, and listed in the report.
+- Results go to `results/matrix/<runId>/`. The run id hashes the spec, each arm's resolved CLI and the experiment files, so rerunning the same spec resumes it.
+- `REPORT.md` has each arm's scores, the paired differences with bootstrap intervals, the run metrics from each run's `supabase-calls.jsonl`, and (with `study`) the study's stage rules.
+- A scenario can carry `arms:` in its frontmatter to run on some arms only, and a `PROMPT.<armId>.md` that replaces the prompt for that arm.
+
+`apps/framework/harness/matrix/fixtures/oracle-aa/` is an A/A spec that runs the `oracle` agent (each scenario's `ORACLE.sh`, no model) on two arms with the same CLI.
+
 ## Submitting evals for review
 
 Before submitting an eval for review, try running it locally to sanity check that it can complete without errors. It's okay if agents fail the eval, we just don't want them to be scored unfairly for framework limitations.
