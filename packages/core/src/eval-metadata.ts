@@ -58,6 +58,8 @@ export const agentHarnessIdSchema = z.enum([
   'codex',
   'grok',
   'opencode',
+  // Runs a scenario's ORACLE.sh instead of a model.
+  'oracle',
 ]);
 export type AgentHarnessId = z.infer<typeof agentHarnessIdSchema>;
 
@@ -66,6 +68,8 @@ export const modelProviderSchema = z.enum([
   'openai',
   'moonshotai',
   'spacexai',
+  // The oracle agent calls no model.
+  'none',
 ]);
 export type ModelProvider = z.infer<typeof modelProviderSchema>;
 

@@ -30,6 +30,13 @@ export function supportedParsers(): string[] {
   return [...byId.keys()];
 }
 
+/** `pkg@version` of every CLI agent at its pinned version, for a sandbox image with them baked in. */
+export function pinnedAgentCliSpecs(): string[] {
+  return AGENTS.map(
+    ({ runner }) => `${runner.cliPackage}@${runner.defaultCliVersion}`
+  );
+}
+
 /** Look up a parser by agent id, or throw with the supported list. */
 export function createParser(agent: AgentHarnessId): AgentTranscriptParser {
   const definition = byId.get(agent);

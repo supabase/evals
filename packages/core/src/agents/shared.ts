@@ -55,12 +55,29 @@ export async function writeSandboxFile(
   }
 }
 
-/** `npm install -g` a pinned package into the per-run prefix (outside the workspace). */
+/**
+ * `npm install -g` a pinned package into the per-run prefix (outside the
+ * workspace). Skipped when that exact version is already there, as in a
+ * sandbox image with the agent CLIs baked in.
+ */
 export async function npmInstallGlobal(
   sandbox: AgentSandbox,
   pkgAtVersion: string,
   displayName: string
 ): Promise<void> {
+  const at = pkgAtVersion.lastIndexOf('@');
+  if (at > 0) {
+    const manifest = `${NPM_PREFIX}/lib/node_modules/${pkgAtVersion.slice(0, at)}/package.json`;
+    const installed = await sandbox.exec(
+      `node -p 'require(process.argv[1]).version' ${manifest} 2>/dev/null`
+    );
+    if (
+      installed.ok &&
+      installed.stdout.trim() === pkgAtVersion.slice(at + 1)
+    ) {
+      return;
+    }
+  }
   const result = await sandbox.exec(
     `mkdir -p ${NPM_PREFIX} && npm install -g --prefix ${NPM_PREFIX} ${pkgAtVersion}`,
     { timeoutMs: INSTALL_TIMEOUT_MS }

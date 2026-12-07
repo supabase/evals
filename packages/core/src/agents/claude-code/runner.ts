@@ -59,6 +59,7 @@ export const claudeCodeRunner: AgentRunner<AnthropicModel> & {
     mcpServers,
     reasoningEffort,
     timeoutSec,
+    controlledTools,
   }) {
     const claude = npmGlobalBin('claude');
     const serverNames = Object.keys(mcpServers);
@@ -84,6 +85,10 @@ export const claudeCodeRunner: AgentRunner<AnthropicModel> & {
       ...(reasoningEffort ? [`--effort ${shellQuote(reasoningEffort)}`] : []),
       ...mcpFlags,
       ...(this.tools ? [`--tools ${shellQuote(this.tools.join(','))}`] : []),
+      // Denying is exact whatever the native list is in this version.
+      ...(controlledTools
+        ? [`--disallowedTools ${shellQuote('WebSearch,WebFetch')}`]
+        : []),
       // The sandbox is the isolation boundary, so skip permission prompts and
       // give the agent its native toolset, or the subset in `tools`.
       '--dangerously-skip-permissions',

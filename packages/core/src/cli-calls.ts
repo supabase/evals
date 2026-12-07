@@ -46,7 +46,8 @@ export function parseCliCallsLog(text: string): CliCallEntry[] {
   return entries;
 }
 
-const SQLSTATE_RE = /SQLSTATE[\s:]*([0-9A-Z]{5})\b/;
+/** Matches `SQLSTATE 0A000:` (Spark) and `(SQLSTATE 42P01)` (Postgres via pgx); group 1 is the code. */
+export const SQLSTATE_RE = /SQLSTATE[\s:]*([0-9A-Z]{5})\b/;
 
 /** The first SQLSTATE code in a CLI's error output, if any. */
 export function parseSqlstate(stderr: string): string | undefined {

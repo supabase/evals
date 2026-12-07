@@ -52,6 +52,8 @@ const SKILLS_PATH_BY_AGENT: Record<AgentHarnessId, string | null> = {
   codex: AGENTS_SKILLS_DIR,
   grok: GROK_SKILLS_DIR,
   opencode: AGENTS_SKILLS_DIR,
+  // Runs a fixed script; it reads no skills.
+  oracle: null,
 };
 
 const installAgents: AgentHarnessId[] = [];

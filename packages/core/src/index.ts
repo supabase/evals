@@ -104,9 +104,11 @@ export {
   docsPageSourceSchema,
 } from './eval-metadata.js';
 export { parseEvalMarkdown } from './eval-markdown.js';
+export { fetchedRemoteHosts, webAccessCheck } from './controlled-tools.js';
 export {
   CLI_CALLS_LOG_PATH,
   DEFAULT_RUN_METRIC_MARKERS,
+  SQLSTATE_RE,
   STDERR_TAIL_BYTES,
   cliCallEntrySchema,
   cliCallerSchema,
@@ -136,6 +138,12 @@ export { claudeCodeAgent } from './agents/claude-code/index.js';
 export { codexAgent } from './agents/codex/index.js';
 export { grokAgent } from './agents/grok/index.js';
 export { opencodeAgent } from './agents/opencode/index.js';
+export {
+  ORACLE_ANSWER_PATH,
+  ORACLE_DIR,
+  ORACLE_SCRIPT_PATH,
+  oracleAgent,
+} from './agents/oracle.js';
 export type {
   AgentMetadata,
   AgentSandbox,
@@ -145,7 +153,11 @@ export type {
   AgentDefinition,
 } from './agents/types.js';
 // Generic transcript vocabulary + parser layer used by CLI agents.
-export { createParser, supportedParsers } from './agents/registry.js';
+export {
+  createParser,
+  pinnedAgentCliSpecs,
+  supportedParsers,
+} from './agents/registry.js';
 export { adaptTranscript } from './parsers/adapt.js';
 export type { AdaptedTranscript } from './parsers/adapt.js';
 export type { AgentTranscriptParser } from './parsers/types.js';
@@ -507,6 +519,10 @@ export type AgentRunArgs = {
   timeoutSec: number;
   /** Host path to archive the CLI's `sessionDir` to. */
   sessionArchivePath?: string;
+  /** The run's arm, when the runtime has one. The oracle passes its id to ORACLE.sh as `$ARM`. */
+  arm?: EvalArm;
+  /** Turn off the agent's own web tools. See `ExperimentConfig.controlledTools`. */
+  controlledTools?: boolean;
 };
 
 export type AgentRunResult = {
@@ -522,6 +538,8 @@ export type AgentRunResult = {
   startedAt: number;
   /** Epoch ms the CLI recorded the user prompt, from its session files. */
   promptAt?: number;
+  /** Exit code of the agent process, when it ran as one. */
+  exitCode?: number | null;
 };
 
 export type AgentHarness = {
@@ -613,6 +631,11 @@ export type LocalStackSessionArgs = {
    * `includeServices`, since there's no real binary yet to resolve and wrap.
    */
   skipCliInstall?: boolean;
+  /**
+   * The scenario's `SEED.sql`, read on the host. Applied through the
+   * lifecycle's `seed` before the agent turn; never written into the sandbox.
+   */
+  seedSql?: string;
 };
 
 /** A mocked hosted project (platform-lite) the sandbox CLI is linked to. */
@@ -672,7 +695,24 @@ export type LocalStackSession = {
   exportWorkspace(hostDir: string): Promise<void>;
   /** Repair session state the agent tore down, after it finishes and before scoring. */
   ensureReady?(): Promise<void>;
+  /** Set when the runtime has an `armId`. */
+  arm?: EvalArm;
+  /** The lifecycle's `status` read after setup. Set when the runtime has an `armId`. */
+  preTurnStatus?: PreTurnStatus;
+  /** Raw `supabase-calls.jsonl` text. Set when the runtime has an `armId`. */
+  readCliCallsLog?(): Promise<string>;
   close(): Promise<void>;
+};
+
+/** Where an arm's CLI comes from, as the matrix records it in `arms.lock.json`. */
+export type ResolvedCliSource = {
+  /** `env` is `SUPABASE_CLI_REPO_PATH`, which overrides the experiment's own source. */
+  kind: 'env' | 'path' | 'revision' | 'release';
+  sourcePath?: string;
+  revision?: string;
+  cliVersion?: string;
+  commitSha?: string;
+  dirty?: boolean;
 };
 
 /**
@@ -682,6 +722,10 @@ export type LocalStackSession = {
  */
 export type LocalStackRuntime = {
   id: string;
+  /** The arm this runtime's CLI build stands for; turns on the CLI call log. */
+  armId?: string;
+  /** Resolves (building if needed) the CLI this runtime installs, without starting a session. */
+  resolveCliSource?(): Promise<ResolvedCliSource>;
   startSession(args: LocalStackSessionArgs): Promise<LocalStackSession>;
   /** Channel (e.g. `beta`) this runtime resolves its CLI version against, unset when it's pinned to an exact version. */
   cliChannel?: 'stable' | 'beta' | 'next';
@@ -700,6 +744,12 @@ export type ExperimentConfig = {
    * empty skill list already covers.
    */
   skipEval?: (ev: { id: string; metadata: EvalMetadata }) => boolean;
+  /**
+   * Controlled tools for paired runs: no MCP servers, no skills, and the
+   * agent's own web search/fetch off. A run that still reaches the web (a
+   * web tool call, or a shell fetch of a non-local URL) fails its web check.
+   */
+  controlledTools?: boolean;
 };
 
 export function getExperimentDisplayMetadata(

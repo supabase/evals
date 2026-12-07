@@ -69,6 +69,8 @@ export interface RunnerExecArgs<M extends string = string> {
    */
   reasoningEffort?: string;
   timeoutSec: number;
+  /** Turn off the agent's own web tools (search and fetch). */
+  controlledTools?: boolean;
 }
 
 /** What a runner's `exec` returns: the process result and the raw transcript. */

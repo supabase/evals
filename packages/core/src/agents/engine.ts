@@ -52,6 +52,8 @@ function modelProviderForAgent(id: AgentRunner['id']): ModelProvider {
       );
     case 'ai-sdk':
       throw new Error('ai-sdk agents are not created through createCliAgent');
+    case 'oracle':
+      throw new Error('the oracle agent is not created through createCliAgent');
   }
 }
 
@@ -120,6 +122,7 @@ export function createCliAgent<M extends string = string>(
         mcpServers: rewriteLoopback(args.mcpServers ?? {}),
         reasoningEffort: options.reasoningEffort,
         timeoutSec: args.timeoutSec,
+        controlledTools: args.controlledTools,
       });
       const { events } = raw
         ? parser.parseTranscript(raw, {
@@ -170,6 +173,7 @@ export function createCliAgent<M extends string = string>(
         transcript: adapted.transcript,
         stoppedReason:
           runner.deriveStopReason?.(raw, command) ?? processStopReason(command),
+        exitCode: command.exitCode,
         usage: runner.extractUsage?.(raw, options.model),
         stepCount:
           (enriched ? enriched.stepCount : undefined) ??

@@ -64,6 +64,7 @@ export const codexRunner: AgentRunner<CodexModel> = {
     mcpServers,
     reasoningEffort,
     timeoutSec,
+    controlledTools,
   }) {
     const codex = npmGlobalBin('codex');
     if (Object.keys(mcpServers).length > 0) {
@@ -91,6 +92,8 @@ export const codexRunner: AgentRunner<CodexModel> = {
       ...(reasoningEffort
         ? [`-c ${shellQuote(`model_reasoning_effort="${reasoningEffort}"`)}`]
         : []),
+      // Codex 0.154.0 takes `disabled`, `cached`, `indexed` or `live`.
+      ...(controlledTools ? [`-c ${shellQuote('web_search="disabled"')}`] : []),
       // Read the prompt from stdin.
       '-',
     ].join(' ');

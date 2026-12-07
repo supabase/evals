@@ -8,6 +8,7 @@ export const AGENT_LABELS = {
   codex: "Codex",
   grok: "Grok Build",
   opencode: "OpenCode",
+  oracle: "Oracle",
 } satisfies Record<ExperimentDisplay["agent"], string>
 
 const PRODUCT_LABELS: Record<string, string> = {
@@ -77,6 +78,8 @@ function formatModel(display: ExperimentDisplay) {
       return formatMoonshotaiModel(modelId)
     case "spacexai":
       return formatSpacexaiModel(modelId)
+    case "none":
+      return modelId
   }
 }
 
