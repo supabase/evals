@@ -211,7 +211,10 @@ async function main() {
   const args = process.argv.slice(2);
   const specPath = readFlag(args, 'spec');
   if (!specPath) throw new Error('usage: pnpm eval:matrix --spec <file>');
-  const { spec, raw } = loadMatrixSpec(resolve(process.cwd(), specPath));
+  // pnpm runs the script from apps/framework; INIT_CWD is where it was typed.
+  const { spec, raw } = loadMatrixSpec(
+    resolve(process.env.INIT_CWD ?? process.cwd(), specPath)
+  );
 
   // Before any build: the budget must hold one block at all.
   assertBudgetAdmitsBlock(
