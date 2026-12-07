@@ -688,8 +688,8 @@ export const SANDBOX_VCPU_QUOTA = {
 const VCPU_RESERVE_FRACTION = 0.2;
 
 /**
- * Mirrors the quota client-side so Sandbox.create() calls wait their turn
- * instead of bursting into 429s. Grants are FIFO.
+ * Mirrors the quota client-side so sandbox creates wait their turn instead of
+ * bursting into 429s, resyncing from the API's quota headers. Grants are FIFO.
  */
 export class VcpuPacer {
   readonly #queue = pLimit(1);
@@ -719,16 +719,30 @@ export class VcpuPacer {
   }
 
   /**
-   * Resyncs after a 429, when the shared allowance is spent. The reported rate
-   * only lowers our estimate, since another quota's 429 could report a higher one.
+   * Resyncs from a create response's quota headers:
+   * https://vercel.com/docs/limits#rate-limit-headers
+   * A limit outside the vCPU quota's range belongs to another quota. Remaining
+   * only lowers the allowance, since it doesn't count creates still in flight.
    */
-  rateLimited(ratePerMinute?: number): void {
+  sync(status: number, limit?: number, remaining?: number): void {
     this.#refill(false);
-    this.#tokens = 0;
-    // The API reports whole vCPUs per minute; anything else is ignored.
-    if (ratePerMinute !== undefined && Number.isInteger(ratePerMinute))
-      this.#rate = Math.min(this.#rate, ratePerMinute);
-    this.#saturatedAt = this.#updatedAt;
+    if (
+      limit !== undefined &&
+      limit >= 1 &&
+      limit <= SANDBOX_VCPU_QUOTA.maxPerMinute
+    ) {
+      // Trusted until the hold expires, like a rate we ramped to ourselves.
+      this.#rate = limit;
+      this.#saturatedAt = this.#updatedAt;
+      if (remaining !== undefined)
+        this.#tokens = Math.min(this.#tokens, remaining);
+    }
+    if (status === 429) {
+      // Spent even when the headers are missing or belong to another quota.
+      this.#tokens = Math.min(this.#tokens, 0);
+      this.#saturatedAt = this.#updatedAt;
+    }
+    this.#tokens = Math.min(this.#tokens, this.#rate);
   }
 
   /** `saturated` means callers waited the whole interval, so the rate ramps. */
@@ -766,10 +780,20 @@ async function createSandbox(
   vcpus: number,
   createOptions: Parameters<typeof Sandbox.create>[0]
 ): Promise<Sandbox> {
-  const attempt = async () => {
+  const baseFetch = createOptions?.fetch ?? globalThis.fetch;
+  // Sits under the SDK's retry, so its re-POSTs are paced too.
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (!isSandboxCreateRequest(input, init)) return baseFetch(input, init);
     await sandboxVcpuPacer.acquire(vcpus);
-    return Sandbox.create(createOptions);
+    const response = await baseFetch(input, init);
+    sandboxVcpuPacer.sync(
+      response.status,
+      getHeaderNumber(response.headers, 'X-RateLimit-Limit'),
+      getHeaderNumber(response.headers, 'X-RateLimit-Remaining')
+    );
+    return response;
   };
+  const attempt = () => Sandbox.create({ ...createOptions, fetch });
   try {
     return await pRetry(attempt, {
       retries: 12,
@@ -783,11 +807,6 @@ async function createSandbox(
         if (isUnrecognizedSandboxCreateError(error)) {
           console.warn(
             `${label} sandbox create hit an unrecognized error type (capped at ${UNKNOWN_ERROR_RETRY_LIMIT} attempts) - consider adding it to isRetryableSandboxCreateError: ${errorMessage(error)}`
-          );
-        }
-        if (error instanceof APIError && error.response.status === 429) {
-          sandboxVcpuPacer.rateLimited(
-            getPositiveHeader(error, 'X-RateLimit-Limit')
           );
         }
         const retryAfter = getRetryAfterMs(error);
@@ -866,20 +885,35 @@ export function isTerminalSandboxCreateError(error: unknown): boolean {
   return error instanceof APIError && !isRetryableSandboxCreateError(error, 1);
 }
 
+/** Matches the SDK's `POST {baseUrl}/v2/sandboxes` and `/v3/sandboxes`. */
+function isSandboxCreateRequest(
+  input: Parameters<typeof globalThis.fetch>[0],
+  init: Parameters<typeof globalThis.fetch>[1]
+): boolean {
+  const url = input instanceof Request ? input.url : input.toString();
+  const method = init?.method ?? (input instanceof Request ? input.method : '');
+  return (
+    method.toUpperCase() === 'POST' &&
+    /\/v\d+\/sandboxes$/.test(new URL(url).pathname)
+  );
+}
+
 /**
  * Reads the Sandbox API's Retry-After header (seconds), converted to milliseconds.
  * The SDK's own retry layer reads the same header on 429s:
  * https://github.com/vercel/sandbox/blob/bf2bc66003fc89cf07a1346a7ea63951747cbec6/packages/vercel-sandbox/src/api-client/with-retry.ts#L56
  */
 function getRetryAfterMs(error: unknown): number | undefined {
-  const seconds = getPositiveHeader(error, 'Retry-After');
-  return seconds && seconds * 1_000;
+  if (!(error instanceof APIError)) return undefined;
+  const seconds = getHeaderNumber(error.response.headers, 'Retry-After');
+  return seconds && seconds > 0 ? seconds * 1_000 : undefined;
 }
 
-function getPositiveHeader(error: unknown, name: string): number | undefined {
-  if (!(error instanceof APIError)) return undefined;
-  const value = Number(error.response.headers.get(name));
-  return value > 0 ? value : undefined;
+function getHeaderNumber(headers: Headers, name: string): number | undefined {
+  const value = headers.get(name);
+  if (!value) return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : undefined;
 }
 
 function sleep(ms: number): Promise<void> {
