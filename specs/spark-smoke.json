@@ -1,0 +1,40 @@
+{
+  "name": "spark-smoke",
+  "suite": "spark-cli",
+  "arms": [
+    {
+      "id": "postgres",
+      "experiments": ["experiments/spark-cli/oracle-postgres.experiment.ts"]
+    },
+    {
+      "id": "inplace",
+      "experiments": ["experiments/spark-cli/oracle-inplace.experiment.ts"]
+    },
+    {
+      "id": "ns-full",
+      "experiments": ["experiments/spark-cli/oracle-ns-full.experiment.ts"]
+    },
+    {
+      "id": "ns-partial",
+      "experiments": ["experiments/spark-cli/oracle-ns-partial.experiment.ts"]
+    },
+    {
+      "id": "ns-proxy",
+      "experiments": ["experiments/spark-cli/oracle-ns-proxy.experiment.ts"]
+    },
+    {
+      "id": "flag",
+      "experiments": ["experiments/spark-cli/oracle-flag.experiment.ts"]
+    }
+  ],
+  "scenarios": ["smoke-000", "smoke-001-stopped"],
+  "reps": 2,
+  "seed": 1,
+  "budget": {
+    "maxRuns": 48,
+    "maxWallMinutes": 90,
+    "attemptTimeoutMinutes": 8,
+    "retries": 1
+  },
+  "bootstrap": 200
+}

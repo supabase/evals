@@ -1,0 +1,4 @@
+project_id = "smoke"
+
+[db]
+major_version = 17

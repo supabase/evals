@@ -14,3 +14,5 @@ results/*/
 .sync-tmp/
 
 apps/web/src/data/braintrust-results.json
+
+specs/arms.local.json

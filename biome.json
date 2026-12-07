@@ -12,6 +12,8 @@
       "apps/web",
       "results",
       "submodules",
+      "evals/spark-cli/lib/arm-form.ts",
+      "evals/spark-cli/lib/arm-form.table.json",
       "packages/platform-lite/src/management-api/types.ts",
       "packages/platform-lite/src/management-api/openapi.json"
     ]
