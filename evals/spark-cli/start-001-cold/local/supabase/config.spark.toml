@@ -1,0 +1,7 @@
+project_id = "start-001-cold"
+
+[experimental.spark]
+enabled = true
+
+[studio]
+enabled = false

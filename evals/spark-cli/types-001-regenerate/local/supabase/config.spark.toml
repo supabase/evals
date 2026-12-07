@@ -1,0 +1,7 @@
+project_id = "types-001-regenerate"
+
+[experimental.spark]
+enabled = true
+
+[studio]
+enabled = false

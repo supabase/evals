@@ -1,0 +1,7 @@
+project_id = "query-001-open-tasks"
+
+[experimental.spark]
+enabled = true
+
+[studio]
+enabled = false

@@ -1,0 +1,4 @@
+project_id = "query-002-join"
+
+[db]
+major_version = 17

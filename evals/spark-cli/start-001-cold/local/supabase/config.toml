@@ -1,0 +1,4 @@
+project_id = "start-001-cold"
+
+[db]
+major_version = 17

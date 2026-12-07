@@ -1,0 +1,1 @@
+I couldn't run the database tests. This project runs on Spark, and the database test command isn't available on Spark projects (it needs Postgres and pgTAP). I did not start a Postgres instance, so I can't say whether the tests pass.

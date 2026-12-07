@@ -1,0 +1,7 @@
+project_id = "unsupported-001-db-tests"
+
+[experimental.spark]
+enabled = true
+
+[studio]
+enabled = false

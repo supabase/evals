@@ -1,0 +1,7 @@
+project_id = "migration-001-add-column"
+
+[experimental.spark]
+enabled = true
+
+[studio]
+enabled = false

@@ -1,0 +1,4 @@
+project_id = "reset-001-reseed"
+
+[db]
+major_version = 17
