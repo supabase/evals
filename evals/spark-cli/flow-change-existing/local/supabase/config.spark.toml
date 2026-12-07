@@ -1,0 +1,7 @@
+project_id = "tasks-app"
+
+[experimental.spark]
+enabled = true
+
+[studio]
+enabled = false
