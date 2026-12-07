@@ -15,11 +15,15 @@ type ExperimentPreset = Pick<
 >;
 
 const skills = ['supabase', 'supabase-postgres-best-practices'];
-const mcpRevision: string | undefined = undefined;
+// supabase/mcp main with the --http flags from supabase/mcp#680. Use the 0.22.0 release once it is on npm.
+const mcpRevision: string | undefined =
+  '627ee4968208b9ee8c4f3b23292b09e2c463d036';
 
 function defaultRuntime() {
   return platformLiteRuntime({
-    mcpServers: [supabaseMcpServer({ revision: mcpRevision })],
+    mcpServers: [
+      supabaseMcpServer({ revision: mcpRevision, transport: 'http' }),
+    ],
   });
 }
 
