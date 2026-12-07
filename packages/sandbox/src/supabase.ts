@@ -28,10 +28,11 @@ import {
   dockerCli,
   type DockerSandbox,
 } from './docker-sandbox.js';
-import type {
-  LifecycleContext,
-  LifecycleFactory,
-  LocalStackLifecycle,
+import {
+  seedByStatement,
+  type LifecycleContext,
+  type LifecycleFactory,
+  type LocalStackLifecycle,
 } from './lifecycle.js';
 import { SKILLS_CLI_VERSION } from './skills.js';
 import { ALL_SUPABASE_SERVICES, type SupabaseService } from './types.js';
@@ -474,12 +475,10 @@ export function defaultLifecycle(
     prepare: async () => {},
     cleanup: () => stopSupabaseProject(sandbox),
     start: () => startSupabaseProject(sandbox, ctx.includeServices),
-    seed: async (sql) => {
-      const result = await ctx.run(['db', 'query'], { stdin: sql });
-      if (!result.ok) {
-        throw new Error(`[seed] failed: ${result.stderr || result.stdout}`);
-      }
-    },
+    seed: (sql) =>
+      seedByStatement(sql, (statement) =>
+        ctx.run(['db', 'query'], { stdin: statement })
+      ),
     status,
     stop: async () => {
       const result = await ctx.run(['stop'], { timeoutMs: 120_000 });

@@ -8,6 +8,7 @@ import {
   truncateOutput,
   wrapSelectAsJson,
 } from '../src/local-stack-runtime.js';
+import { splitSqlStatements } from '../src/lifecycle.js';
 import {
   SANDBOX_DOCKERFILE_PATH,
   SUPABASE_CLI_VERSION,
@@ -900,5 +901,28 @@ describe('assertAgentResolves', () => {
     await expect(assertAgentResolves(sandbox, 'docker', null)).rejects.toThrow(
       '`docker` resolves to "/usr/bin/docker" in the agent\'s login shell; expected nothing'
     );
+  });
+});
+
+describe('splitSqlStatements', () => {
+  it('splits on top-level semicolons only', () => {
+    expect(
+      splitSqlStatements(
+        "create table t (n int);\ninsert into t values (1); -- tail; comment\n/* a; b */\ninsert into t values ('x;y'), ('it''s');\ndo $f$ begin perform 1; end $f$;"
+      )
+    ).toEqual([
+      'create table t (n int);',
+      'insert into t values (1);',
+      "-- tail; comment\n/* a; b */\ninsert into t values ('x;y'), ('it''s');",
+      'do $f$ begin perform 1; end $f$;',
+    ]);
+  });
+
+  it('keeps a script without a trailing semicolon and drops empty chunks', () => {
+    expect(splitSqlStatements('select 1;;\n  ;select 2')).toEqual([
+      'select 1;',
+      'select 2',
+    ]);
+    expect(splitSqlStatements('-- only a comment\n')).toEqual([]);
   });
 });

@@ -229,6 +229,21 @@ describe('lifecycle hooks', () => {
     expect(calls[0].env).toEqual({ EVALS_HARNESS_CALL: '1' });
   });
 
+  it('seeds a multi-statement script one `db query` per statement', async () => {
+    const { sandbox, calls } = fakeSandbox();
+    const lifecycle = resolveLifecycle(
+      sandbox,
+      createLifecycleContext(sandbox, undefined, undefined)
+    );
+    await lifecycle.seed(
+      "create table t (n int); -- note; here\ninsert into t values (1), (2);\ninsert into t values ($$a;b$$), ('c;d');\n"
+    );
+    expect(calls).toHaveLength(3);
+    expect(calls.every((c) => /\| supabase db query$/.test(c.command))).toBe(
+      true
+    );
+  });
+
   it('keeps today’s status call without a factory', async () => {
     const { sandbox, calls } = fakeSandbox();
     const lifecycle = resolveLifecycle(

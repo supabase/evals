@@ -62,6 +62,17 @@ describe('sparkLifecycle', () => {
     }
   });
 
+  it('seeds a multi-statement script one `db query` per statement', async () => {
+    const { ctx, runs } = recorder('ns-full');
+    await sparkLifecycle(ctx).seed?.(
+      'create table t (n int);\ninsert into t values (1);\n'
+    );
+    expect(runs.map((r) => r.stdin)).toEqual([
+      'create table t (n int);',
+      'insert into t values (1);',
+    ]);
+  });
+
   it('uses the namespace and flag spellings the study pins', async () => {
     const flag = recorder('flag');
     await sparkLifecycle(flag.ctx).status?.();
@@ -111,6 +122,14 @@ describe('sparkArm', () => {
       expect(Object.values(options.extraMounts ?? {})).toEqual([
         '/opt/spark/spark',
       ]);
+    }
+  });
+
+  it('drops the services exclude for Spark arms, keeps it for postgres', () => {
+    for (const arm of ARM_IDS) {
+      expect(sparkArm(arm).excludeServices).toBe(
+        arm === 'postgres' ? undefined : false
+      );
     }
   });
 

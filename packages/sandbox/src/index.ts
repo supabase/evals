@@ -18,6 +18,7 @@ export {
   teardownSupabaseProject,
 } from './supabase.js';
 export type { SetupSupabaseSandboxOptions } from './supabase.js';
+export { seedByStatement, splitSqlStatements } from './lifecycle.js';
 export {
   buildDockerDaemonShimScript,
   buildLocalStackScoringContext,

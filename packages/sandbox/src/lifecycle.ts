@@ -50,3 +50,71 @@ export interface LocalStackLifecycle {
 export type LifecycleFactory = (
   ctx: LifecycleContext
 ) => Partial<LocalStackLifecycle>;
+
+/**
+ * Splits a SQL script on top-level semicolons. Postgres `db query` runs one
+ * statement per call, so a multi-statement seed goes one call at a time.
+ * Skips semicolons inside quotes, dollar quotes and comments; comment-only
+ * and empty chunks are dropped.
+ */
+export function splitSqlStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let start = 0;
+  let hasCode = false;
+  const flush = (end: number) => {
+    if (hasCode) statements.push(sql.slice(start, end).trim());
+    start = end;
+    hasCode = false;
+  };
+  let i = 0;
+  while (i < sql.length) {
+    const rest = sql.slice(i);
+    let skip = 0;
+    if (rest.startsWith('--')) {
+      const eol = rest.indexOf('\n');
+      skip = eol === -1 ? rest.length : eol;
+    } else if (rest.startsWith('/*')) {
+      const close = rest.indexOf('*/', 2);
+      skip = close === -1 ? rest.length : close + 2;
+    } else if (rest[0] === "'" || rest[0] === '"') {
+      // A doubled quote is an escape, and re-opens the quote on the next pass.
+      const close = rest.indexOf(rest[0], 1);
+      skip = close === -1 ? rest.length : close + 1;
+      hasCode = true;
+    } else {
+      const tag = /^\$[A-Za-z_]*\$/.exec(rest)?.[0];
+      if (tag) {
+        const close = rest.indexOf(tag, tag.length);
+        skip = close === -1 ? rest.length : close + tag.length;
+        hasCode = true;
+      } else if (rest[0] === ';') {
+        flush(i + 1);
+        i += 1;
+        continue;
+      } else {
+        if (!/\s/.test(rest[0])) hasCode = true;
+        skip = 1;
+      }
+    }
+    i += skip;
+  }
+  flush(sql.length);
+  return statements;
+}
+
+/**
+ * Applies a seed through `run`, one statement at a time; a script with a
+ * single statement is sent unchanged.
+ */
+export async function seedByStatement(
+  sql: string,
+  run: (statement: string) => Promise<CommandResult>
+): Promise<void> {
+  const statements = splitSqlStatements(sql);
+  for (const statement of statements.length > 1 ? statements : [sql]) {
+    const result = await run(statement);
+    if (!result.ok) {
+      throw new Error(`[seed] failed: ${result.stderr || result.stdout}`);
+    }
+  }
+}

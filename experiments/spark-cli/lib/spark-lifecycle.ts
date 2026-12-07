@@ -1,4 +1,7 @@
-import type { LocalStackRuntimeOptions } from '@supabase-evals/sandbox';
+import {
+  type LocalStackRuntimeOptions,
+  seedByStatement,
+} from '@supabase-evals/sandbox';
 import {
   ARM_IDS,
   type ArmId,
@@ -66,12 +69,10 @@ export const sparkLifecycle: LifecycleFactory = (ctx) => {
         );
       }
     },
-    seed: async (sql) => {
-      const result = await ctx.run(run('db query'), { stdin: sql });
-      if (!result.ok) {
-        throw new Error(`[seed] failed: ${result.stderr || result.stdout}`);
-      }
-    },
+    seed: (sql) =>
+      seedByStatement(sql, (statement) =>
+        ctx.run(run('db query'), { stdin: statement })
+      ),
     status: () => ctx.run(run('status', '-o', 'json'), { timeoutMs: 60_000 }),
     stop: async () => {
       const result = await ctx.run(run('stop'), { timeoutMs: 120_000 });
