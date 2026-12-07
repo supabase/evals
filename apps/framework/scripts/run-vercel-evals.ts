@@ -705,6 +705,8 @@ export class VcpuPacer {
   #tokens = SANDBOX_VCPU_QUOTA.startPerMinute;
   #updatedAt = Date.now();
   #saturatedAt = Number.NEGATIVE_INFINITY;
+  /** True while the rate is the documented default, not yet one the API reported. */
+  #startAssumed = true;
 
   /** Resolves once `vcpus` fit in the allowance, leaving the reserve unspent. */
   acquire(vcpus: number): Promise<void> {
@@ -733,6 +735,8 @@ export class VcpuPacer {
    * https://vercel.com/docs/limits#rate-limit-headers
    * A limit outside the vCPU quota's range belongs to another quota. Remaining
    * only lowers the allowance, since it doesn't count creates still in flight.
+   * The one raise is the first limit after a cold start: if it's above the
+   * assumed starting rate, the allowance grows by the difference.
    */
   sync(status: number, limit?: number, remaining?: number): void {
     this.#refill(false);
@@ -741,6 +745,12 @@ export class VcpuPacer {
       limit >= 1 &&
       limit <= SANDBOX_VCPU_QUOTA.maxPerMinute
     ) {
+      if (this.#startAssumed && remaining !== undefined && limit > this.#rate) {
+        // The team's starting rate is above the documented default, so the
+        // bucket opened that much fuller than assumed. Remaining caps it below.
+        this.#tokens += limit - this.#rate;
+      }
+      this.#startAssumed = false;
       // Trusted until the hold expires, like a rate we ramped to ourselves.
       this.#rate = limit;
       this.#saturatedAt = this.#updatedAt;
@@ -772,6 +782,7 @@ export class VcpuPacer {
     } else if (now - this.#saturatedAt >= SANDBOX_VCPU_QUOTA.holdMs) {
       // The API decays gradually after the hold; restarting is the safe lower bound.
       this.#rate = SANDBOX_VCPU_QUOTA.startPerMinute;
+      this.#startAssumed = true;
     }
     this.#tokens = Math.min(this.#tokens, this.#rate);
   }

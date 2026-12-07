@@ -967,6 +967,66 @@ describe('VcpuPacer', () => {
     // Still waits for 4 + 30 vCPUs at 150/min after the drain.
     expect(await nextGrantAt(pacer)).toBeGreaterThanOrEqual(13_600);
   });
+
+  it.each([
+    // The default start: only the trickle at 150/min follows the first 30.
+    { limit: 150, min: 30, max: 32 },
+    // A raised start opens the rest of its bucket, less the 20% reserve.
+    { limit: 500, min: 100, max: 104 },
+    { limit: 1_000, min: 200, max: 208 },
+  ])(
+    'opens with the bucket of a $limit vCPUs/min starting rate',
+    async ({ limit, min, max }) => {
+      const pacer = new VcpuPacer();
+      const { grants } = queueSandboxes(pacer, 420);
+      await vi.advanceTimersByTimeAsync(0);
+      // Sized for the documented 150 vCPUs/min until the API says otherwise.
+      expect(grants).toHaveLength(30);
+
+      // The first create's response: only its own 4 vCPUs are counted so far.
+      pacer.sync(201, limit, limit - SANDBOX_VCPUS);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(grants.length).toBeGreaterThanOrEqual(min);
+      expect(grants.length).toBeLessThanOrEqual(max);
+    }
+  );
+
+  it('caps a raised starting bucket at what the API has left', async () => {
+    const pacer = new VcpuPacer();
+    await pacer.acquire(SANDBOX_VCPUS);
+    // Another project already spent most of the 500 vCPU bucket.
+    pacer.sync(201, 500, 50);
+    // Waits for 4 + 100 vCPUs from 50, at 500/min.
+    const grantedAt = await nextGrantAt(pacer);
+    expect(grantedAt).toBeGreaterThanOrEqual(6_480);
+    expect(grantedAt).toBeLessThanOrEqual(6_482);
+  });
+
+  it('raises the allowance only on the first limit after a cold start', async () => {
+    const pacer = new VcpuPacer();
+    await pacer.acquire(SANDBOX_VCPUS);
+    pacer.sync(201, 150, 0);
+    // The rate follows a later, higher limit, but the allowance stays drained.
+    pacer.sync(201, 500, 400);
+    // Waits for 4 + 100 vCPUs at 500/min.
+    const grantedAt = await nextGrantAt(pacer);
+    expect(grantedAt).toBeGreaterThanOrEqual(12_480);
+    expect(grantedAt).toBeLessThanOrEqual(12_482);
+  });
+
+  it('assumes the default start again after the quota hold expires', async () => {
+    const pacer = new VcpuPacer();
+    await pacer.acquire(SANDBOX_VCPUS);
+    pacer.sync(201, 500, 496);
+    await vi.advanceTimersByTimeAsync(SANDBOX_VCPU_QUOTA.holdMs);
+
+    const { grants } = queueSandboxes(pacer, 420);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(grants).toHaveLength(30);
+    pacer.sync(201, 500, 496);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(grants.length).toBeGreaterThanOrEqual(100);
+  });
 });
 
 describe('VcpuQuotaStats', () => {
