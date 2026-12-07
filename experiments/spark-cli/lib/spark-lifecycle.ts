@@ -101,8 +101,9 @@ function sparkLifecycleFor(
         timeoutMs: 180_000,
       });
       if (!result.ok) {
-        console.warn(
-          `[spark] stack destroy failed: ${(result.stderr || result.stdout).slice(0, 200)}`
+        // A leftover Spark stack would leak into the next attempt; the matrix retries this as infra_error.
+        throw new Error(
+          `[spark stack destroy] failed: ${(result.stderr || result.stdout).slice(0, 500)}`
         );
       }
     },
