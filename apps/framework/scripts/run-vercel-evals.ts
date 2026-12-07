@@ -694,6 +694,9 @@ export const SANDBOX_VCPU_QUOTA = {
 /** Share of the allowance left unspent for other projects on the team. */
 const VCPU_RESERVE_FRACTION = 0.2;
 
+/** How long a cold start waits on its first create's reply before assuming the defaults. */
+const VCPU_PROBE_TIMEOUT_MS = 30_000;
+
 /**
  * Mirrors the quota client-side so sandbox creates wait their turn instead of
  * bursting into 429s, resyncing from the API's quota headers. Grants are FIFO.
@@ -705,13 +708,37 @@ export class VcpuPacer {
   #tokens = SANDBOX_VCPU_QUOTA.startPerMinute;
   #updatedAt = Date.now();
   #saturatedAt = Number.NEGATIVE_INFINITY;
-  /** True while the rate is the documented default, not yet one the API reported. */
-  #startAssumed = true;
+  /** True on a cold start, until one create's reply has reported the real quota. */
+  #unprobed = true;
+  /** The cold start's first create, which the rest of the queue waits on. */
+  #probe: { answered: Promise<void>; resolve: () => void } | undefined;
 
-  /** Resolves once `vcpus` fit in the allowance, leaving the reserve unspent. */
+  /**
+   * Resolves once `vcpus` fit in the allowance, leaving the reserve unspent.
+   * On a cold start the first create goes out alone and the rest wait for its
+   * reply, so the allowance starts from what the API reports, not a guess.
+   */
   acquire(vcpus: number): Promise<void> {
     return this.#queue(async () => {
       this.#refill(false);
+      if (this.#unprobed) {
+        if (!this.#probe) {
+          let resolve = () => {};
+          const answered = new Promise<void>((done) => {
+            resolve = done;
+          });
+          this.#probe = { answered, resolve };
+          this.#tokens -= vcpus;
+          return;
+        }
+        // A reply that never comes falls back to the documented defaults.
+        await Promise.race([
+          this.#probe.answered,
+          sleep(VCPU_PROBE_TIMEOUT_MS),
+        ]);
+        this.#settleProbe();
+        this.#refill(false);
+      }
       // Only shrinks, so a ramp can't keep moving the target but a 429 can lower it.
       let reserve = VCPU_RESERVE_FRACTION * this.#rate;
       for (;;) {
@@ -735,27 +762,22 @@ export class VcpuPacer {
    * https://vercel.com/docs/limits#rate-limit-headers
    * A limit outside the vCPU quota's range belongs to another quota. Remaining
    * only lowers the allowance, since it doesn't count creates still in flight.
-   * The one raise is the first limit after a cold start: if it's above the
-   * assumed starting rate, the allowance grows by the difference.
+   * The exception is a cold start's first reply: nothing else is in flight
+   * then, so its remaining becomes the allowance, whatever the starting rate.
    */
   sync(status: number, limit?: number, remaining?: number): void {
     this.#refill(false);
+    const probing = this.#unprobed;
     if (
       limit !== undefined &&
       limit >= 1 &&
       limit <= SANDBOX_VCPU_QUOTA.maxPerMinute
     ) {
-      if (this.#startAssumed && remaining !== undefined && limit > this.#rate) {
-        // The team's starting rate is above the documented default, so the
-        // bucket opened that much fuller than assumed. Remaining caps it below.
-        this.#tokens += limit - this.#rate;
-      }
-      this.#startAssumed = false;
       // Trusted until the hold expires, like a rate we ramped to ourselves.
       this.#rate = limit;
       this.#saturatedAt = this.#updatedAt;
       if (remaining !== undefined)
-        this.#tokens = Math.min(this.#tokens, remaining);
+        this.#tokens = probing ? remaining : Math.min(this.#tokens, remaining);
     }
     if (status === 429) {
       // Spent even when the headers are missing or belong to another quota.
@@ -763,6 +785,22 @@ export class VcpuPacer {
       this.#saturatedAt = this.#updatedAt;
     }
     this.#tokens = Math.min(this.#tokens, this.#rate);
+    this.#settleProbe();
+  }
+
+  /** For a create that failed without a response, so a cold start isn't left waiting on it. */
+  abandon(): void {
+    this.#settleProbe();
+  }
+
+  /** Ends the cold start and lets the queued creates through. */
+  #settleProbe(): void {
+    if (!this.#unprobed) return;
+    this.#unprobed = false;
+    // Holds off the next cold start even when the reply carried no quota headers.
+    this.#saturatedAt = Date.now();
+    this.#probe?.resolve();
+    this.#probe = undefined;
   }
 
   /** `saturated` means callers waited the whole interval, so the rate ramps. */
@@ -782,7 +820,7 @@ export class VcpuPacer {
     } else if (now - this.#saturatedAt >= SANDBOX_VCPU_QUOTA.holdMs) {
       // The API decays gradually after the hold; restarting is the safe lower bound.
       this.#rate = SANDBOX_VCPU_QUOTA.startPerMinute;
-      this.#startAssumed = true;
+      this.#unprobed = true;
     }
     this.#tokens = Math.min(this.#tokens, this.#rate);
   }
@@ -965,7 +1003,13 @@ async function createSandbox(
     const queuedAt = Date.now();
     await sandboxVcpuPacer.acquire(vcpus);
     const pacerWaitMs = Math.max(0, Date.now() - queuedAt);
-    const response = await baseFetch(input, init);
+    let response: Response;
+    try {
+      response = await baseFetch(input, init);
+    } catch (error) {
+      sandboxVcpuPacer.abandon();
+      throw error;
+    }
     const limit = getHeaderNumber(response.headers, 'X-RateLimit-Limit');
     sandboxVcpuPacer.sync(
       response.status,

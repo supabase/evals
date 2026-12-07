@@ -857,6 +857,13 @@ function queueSandboxes(pacer: VcpuPacer, count: number, responseMs?: number) {
   return { grants, done };
 }
 
+/** A pacer past its cold start, running on the documented starting rate. */
+function probedPacer(): VcpuPacer {
+  const pacer = new VcpuPacer();
+  pacer.sync(200);
+  return pacer;
+}
+
 /** Time of the next sandbox-sized grant, within a minute. */
 async function nextGrantAt(pacer: VcpuPacer): Promise<number> {
   const { grants, done } = queueSandboxes(pacer, 1);
@@ -870,7 +877,7 @@ describe('VcpuPacer', () => {
   afterEach(() => vi.useRealTimers());
 
   it('paces a full refresh (420 x 4 vCPU) within the quota ramp', async () => {
-    const pacer = new VcpuPacer();
+    const pacer = probedPacer();
     const { grants, done } = queueSandboxes(pacer, 420);
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     await done;
@@ -899,7 +906,7 @@ describe('VcpuPacer', () => {
   });
 
   it('restarts at the starting rate after the quota hold expires', async () => {
-    const pacer = new VcpuPacer();
+    const pacer = probedPacer();
     const wave = queueSandboxes(pacer, 420);
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     await wave.done;
@@ -908,11 +915,15 @@ describe('VcpuPacer', () => {
     const start = Date.now();
     const { grants } = queueSandboxes(pacer, 100);
     await vi.advanceTimersByTimeAsync(0);
+    // A cold start again: one create goes first, and its reply opens the rest.
+    expect(grants).toHaveLength(1);
+    pacer.sync(201, 150, 150 - SANDBOX_VCPUS);
+    await vi.advanceTimersByTimeAsync(0);
     expect(grants.filter((at) => at === start)).toHaveLength(30);
   });
 
   it("recomputes a queued request's reserve after a 429", async () => {
-    const pacer = new VcpuPacer();
+    const pacer = probedPacer();
     const wave = queueSandboxes(pacer, 420);
     await vi.advanceTimersByTimeAsync(2 * MINUTE);
     const granted = wave.grants.length;
@@ -926,7 +937,7 @@ describe('VcpuPacer', () => {
   });
 
   it('keeps granting after the wall clock steps back', async () => {
-    const pacer = new VcpuPacer();
+    const pacer = probedPacer();
     const { grants, done } = queueSandboxes(pacer, 60);
     await vi.advanceTimersByTimeAsync(5_000);
     vi.setSystemTime(Date.now() - MINUTE);
@@ -969,40 +980,38 @@ describe('VcpuPacer', () => {
   });
 
   it.each([
-    // The default start: only the trickle at 150/min follows the first 30.
-    { limit: 150, min: 30, max: 32 },
-    // A raised start opens the rest of its bucket, less the 20% reserve.
-    { limit: 500, min: 100, max: 104 },
-    { limit: 1_000, min: 200, max: 208 },
+    // The first burst leaves 20% of the starting allowance unspent.
+    { limit: 150, sandboxes: 30 },
+    { limit: 500, sandboxes: 100 },
+    { limit: 1_000, sandboxes: 200 },
   ])(
-    'opens with the bucket of a $limit vCPUs/min starting rate',
-    async ({ limit, min, max }) => {
+    'sends one create first, then opens the bucket of a $limit vCPUs/min start',
+    async ({ limit, sandboxes }) => {
       const pacer = new VcpuPacer();
       const { grants } = queueSandboxes(pacer, 420);
-      await vi.advanceTimersByTimeAsync(0);
-      // Sized for the documented 150 vCPUs/min until the API says otherwise.
-      expect(grants).toHaveLength(30);
+      await vi.advanceTimersByTimeAsync(5_000);
+      // Everything else waits on the first create's reply.
+      expect(grants).toHaveLength(1);
 
-      // The first create's response: only its own 4 vCPUs are counted so far.
       pacer.sync(201, limit, limit - SANDBOX_VCPUS);
-      await vi.advanceTimersByTimeAsync(2_000);
-      expect(grants.length).toBeGreaterThanOrEqual(min);
-      expect(grants.length).toBeLessThanOrEqual(max);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(grants).toHaveLength(sandboxes);
     }
   );
 
-  it('caps a raised starting bucket at what the API has left', async () => {
+  it("starts from what's left when another project has spent the quota", async () => {
     const pacer = new VcpuPacer();
-    await pacer.acquire(SANDBOX_VCPUS);
-    // Another project already spent most of the 500 vCPU bucket.
-    pacer.sync(201, 500, 50);
-    // Waits for 4 + 100 vCPUs from 50, at 500/min.
-    const grantedAt = await nextGrantAt(pacer);
-    expect(grantedAt).toBeGreaterThanOrEqual(6_480);
-    expect(grantedAt).toBeLessThanOrEqual(6_482);
+    const { grants } = queueSandboxes(pacer, 420);
+    await vi.advanceTimersByTimeAsync(0);
+    // A 500 vCPUs/min start with 116 vCPUs already spent elsewhere, plus our 4.
+    pacer.sync(201, 500, 380);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // The next 70 creates (280 vCPUs) all fit in the 380 left, keeping the reserve.
+    expect(grants).toHaveLength(71);
   });
 
-  it('raises the allowance only on the first limit after a cold start', async () => {
+  it('raises the allowance only from the first reply of a cold start', async () => {
     const pacer = new VcpuPacer();
     await pacer.acquire(SANDBOX_VCPUS);
     pacer.sync(201, 150, 0);
@@ -1014,18 +1023,49 @@ describe('VcpuPacer', () => {
     expect(grantedAt).toBeLessThanOrEqual(12_482);
   });
 
-  it('assumes the default start again after the quota hold expires', async () => {
+  it.each([
+    {
+      name: 'a first reply without quota headers',
+      settle: (pacer: VcpuPacer) => pacer.sync(503),
+    },
+    {
+      name: 'a first create that failed without a reply',
+      settle: (pacer: VcpuPacer) => pacer.abandon(),
+    },
+  ])('falls back to the documented start after $name', async ({ settle }) => {
+    const pacer = new VcpuPacer();
+    const { grants } = queueSandboxes(pacer, 420);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(grants).toHaveLength(1);
+
+    settle(pacer);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(grants).toHaveLength(30);
+  });
+
+  it('stops waiting on a first create that is never answered', async () => {
+    const pacer = new VcpuPacer();
+    const { grants } = queueSandboxes(pacer, 420);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(grants).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    // The starting bucket has refilled by then, so a full first burst follows.
+    expect(grants).toHaveLength(31);
+  });
+
+  it('sends one create first again after the quota hold expires', async () => {
     const pacer = new VcpuPacer();
     await pacer.acquire(SANDBOX_VCPUS);
     pacer.sync(201, 500, 496);
     await vi.advanceTimersByTimeAsync(SANDBOX_VCPU_QUOTA.holdMs);
 
     const { grants } = queueSandboxes(pacer, 420);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(grants).toHaveLength(30);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(grants).toHaveLength(1);
     pacer.sync(201, 500, 496);
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(grants.length).toBeGreaterThanOrEqual(100);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(grants).toHaveLength(100);
   });
 });
 
