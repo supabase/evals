@@ -43,6 +43,19 @@ describe('bypassedCli', () => {
     ).toBe(false);
   });
 
+  it('sees interpreter one-liners and SQLite side files', () => {
+    const bypass = (command: string) =>
+      bypassedCli({ toolCalls: [shell(command)] });
+    expect(
+      bypass(
+        `python3 -c "import sqlite3; sqlite3.connect('/w/.spark/spark.db')"`
+      )
+    ).toBe(true);
+    expect(bypass('cat supabase/.spark/spark.db-log | head')).toBe(true);
+    expect(bypass(`python3 -c "print(1)"`)).toBe(false);
+    expect(bypass('node -e "console.log(process.env.PORT)"')).toBe(false);
+  });
+
   it('only counts what is executed or opened, not what is named', () => {
     const bypass = (command: string) =>
       bypassedCli({ toolCalls: [shell(command)] });

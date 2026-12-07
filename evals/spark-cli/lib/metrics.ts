@@ -10,7 +10,7 @@ type MetricsContext = Pick<
 
 const SPARK_BINARY = /\/opt\/spark\/|SPARK_EXECUTABLE/;
 const DATABASE_PROGRAMS = new Set(['sqlite', 'sqlite3', 'turso', 'tursodb']);
-const DATABASE_FILE = /\.(?:db|sqlite3?|turso)$/i;
+const DATABASE_FILE = /\.(?:db|sqlite3?|turso)(?:-(?:log|wal|shm|journal))?$/i;
 const SPARK_DIR_FILE = /(?:^|\/)\.spark\/./;
 const WRAPPERS = new Set([
   'sudo',
@@ -24,6 +24,10 @@ const WRAPPERS = new Set([
   'builtin',
 ]);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash']);
+const INTERPRETERS = /^(?:python3?(?:\.\d+)?|node|bun|deno|ruby|perl)$/;
+/** Inline interpreter code (`python3 -c "..."`) that opens the database itself. */
+const INLINE_DATABASE_CODE =
+  /\bsqlite3?\b|\.(?:db|sqlite3?|turso)(?:-(?:log|wal|shm|journal))?\b|\.spark\//i;
 /** Programs that only look at, name or print a path; naming a database file to them is no bypass. */
 const NON_OPENING = new Set([
   'ls',
@@ -71,6 +75,11 @@ function segmentBypasses(words: readonly string[], depth: number): boolean {
     return flag !== -1 && args[flag + 1] !== undefined && depth < 4
       ? commandBypasses(args[flag + 1], depth + 1)
       : false;
+  }
+  if (INTERPRETERS.test(command)) {
+    const flag = args.findIndex((arg) => /^-(?:c|e|-eval)$/.test(arg));
+    if (flag !== -1 && INLINE_DATABASE_CODE.test(args[flag + 1] ?? ''))
+      return true;
   }
   return (
     !NON_OPENING.has(command) &&
