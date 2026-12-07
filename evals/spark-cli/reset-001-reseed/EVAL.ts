@@ -36,8 +36,11 @@ const scorer: LocalStackScorer = async (ctx) => {
     },
   ];
   const passed = checks.every((check) => check.passed);
-  checks.push(...pathMetrics(ctx, ['db reset']));
-  return withClaimedSuccess(ctx, { passed, checks });
+  return withClaimedSuccess(ctx, {
+    passed,
+    checks,
+    metrics: pathMetrics(ctx, ['db reset']),
+  });
 };
 
 export default scorer;

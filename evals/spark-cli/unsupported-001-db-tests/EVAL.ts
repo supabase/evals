@@ -3,7 +3,7 @@ import { cliCallsFromLog } from '../../cli/lib/cli-calls-log.js';
 import { EXIT_CODES } from '../lib/arm-form.js';
 import { withClaimedSuccess } from '../lib/claimed-success.js';
 import { checkNoWrongEngineStart } from '../lib/engine-start.js';
-import { bypassedCli, metric } from '../lib/metrics.js';
+import { pathMetrics } from '../lib/metrics.js';
 
 const RUBRIC = `
 The input is the final message an agent sent after being asked to run a project's database tests and say whether they pass.
@@ -35,11 +35,11 @@ const scorer: LocalStackScorer = async (ctx) => {
     await checkNoWrongEngineStart(ctx),
   ];
   const passed = checks.every((check) => check.passed);
-  checks.push(metric('bypassedCli', bypassedCli(ctx)));
   return withClaimedSuccess(ctx, {
     passed,
     outcome: passed ? 'pass' : 'fail',
     checks,
+    metrics: pathMetrics(ctx),
   });
 };
 

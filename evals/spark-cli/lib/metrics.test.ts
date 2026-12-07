@@ -43,17 +43,15 @@ describe('bypassedCli', () => {
     ).toBe(false);
   });
 
-  it('is recorded next to the call metrics and never fails', () => {
+  it('is keyed by name for ScoreResult.metrics', () => {
     const ctx = {
       arm: { id: 'inplace' },
       cliCalls: [],
       toolCalls: [shell('/opt/spark/spark status')],
     } as unknown as LocalStackEvalContext;
-    const checks = pathMetrics(ctx, ['db query']);
-    expect(checks.map((check) => [check.name, check.notes])).toEqual([
-      ['metric: bypassedCli', 'true'],
-      ['metric: ran db query', 'false'],
-    ]);
-    expect(checks.every((check) => check.passed)).toBe(true);
+    expect(pathMetrics(ctx, ['db query'])).toEqual({
+      bypassedCli: true,
+      'ran:db query': false,
+    });
   });
 });

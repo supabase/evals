@@ -1,4 +1,4 @@
-import type { CheckResult, LocalStackEvalContext } from '@supabase-evals/core';
+import type { LocalStackEvalContext } from '@supabase-evals/core';
 import { extractCommands } from '../../cli/lib/detours.js';
 import { type ArmCommand } from './arm-form.js';
 import { ranArmCommand } from './calls.js';
@@ -35,27 +35,22 @@ export function bypassedCli(
   );
 }
 
-/** A recorded value: shown with the checks and never failing the run. */
-export function metric(
-  name: string,
-  value: boolean | number | string
-): CheckResult {
-  return { name: `metric: ${name}`, passed: true, notes: String(value) };
-}
-
 /**
- * How the agent got there, recorded next to the outcome checks: whether it
- * bypassed the CLI, and whether it ran each of `commands` in the arm's form
- * (and succeeded). None of these decide pass or fail.
+ * How the agent got there, for `ScoreResult.metrics`: whether it bypassed the
+ * CLI (`bypassedCli`), and whether it ran each of `commands` in the arm's form
+ * and succeeded (`ran:<command>`). None of these decide pass or fail.
  */
 export function pathMetrics(
   ctx: MetricsContext,
   commands: readonly ArmCommand[] = []
-): CheckResult[] {
-  return [
-    metric('bypassedCli', bypassedCli(ctx)),
-    ...commands.map((command) =>
-      metric(`ran ${command}`, ranArmCommand(ctx, command, { succeeded: true }))
+): Record<string, boolean> {
+  return {
+    bypassedCli: bypassedCli(ctx),
+    ...Object.fromEntries(
+      commands.map((command) => [
+        `ran:${command}`,
+        ranArmCommand(ctx, command, { succeeded: true }),
+      ])
     ),
-  ];
+  };
 }

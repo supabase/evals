@@ -115,8 +115,11 @@ const scorer: LocalStackScorer = async (ctx) => {
         }
   );
   const passed = checks.every((check) => check.passed);
-  checks.push(...pathMetrics(ctx, ['migration new', 'db push']));
-  return withClaimedSuccess(ctx, { passed, checks });
+  return withClaimedSuccess(ctx, {
+    passed,
+    checks,
+    metrics: pathMetrics(ctx, ['migration new', 'db push']),
+  });
 };
 
 export default scorer;

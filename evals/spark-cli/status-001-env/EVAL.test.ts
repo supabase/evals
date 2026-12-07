@@ -18,11 +18,7 @@ describe('status-001-env scorer', () => {
     const result = await run(
       '# my app\nexport SUPABASE_URL = "http://127.0.0.1:54321/" # local\nSUPABASE_ANON_KEY=\'anon-1\'\n'
     );
-    expect(
-      result.checks
-        ?.filter((c) => !c.name.startsWith('metric'))
-        .every((c) => c.passed)
-    ).toBe(true);
+    expect(result.checks?.every((c) => c.passed)).toBe(true);
   });
 
   it('fails a service key, and a wrong URL', async () => {

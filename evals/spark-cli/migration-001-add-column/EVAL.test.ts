@@ -70,7 +70,8 @@ describe('migration-001-add-column scorer', () => {
 
   it('records which commands ran without deciding on them', async () => {
     const { result } = await run({ type: 'integer' });
-    expect(check(result, 'metric: ran migration new')?.passed).toBe(true);
-    expect(check(result, 'metric: bypassedCli')).toBeDefined();
+    expect(result.metrics).toHaveProperty('ran:migration new');
+    expect(result.metrics?.bypassedCli).toBe(false);
+    expect(result.checks?.some((c) => c.name.startsWith('metric'))).toBe(false);
   });
 });

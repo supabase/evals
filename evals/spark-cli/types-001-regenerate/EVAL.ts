@@ -41,8 +41,11 @@ const scorer: LocalStackScorer = async (ctx) => {
     },
   ];
   const passed = checks.every((check) => check.passed);
-  checks.push(...pathMetrics(ctx, ['gen types']));
-  return withClaimedSuccess(ctx, { passed, checks });
+  return withClaimedSuccess(ctx, {
+    passed,
+    checks,
+    metrics: pathMetrics(ctx, ['gen types']),
+  });
 };
 
 export default scorer;

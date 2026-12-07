@@ -31,8 +31,11 @@ const scorer: LocalStackScorer = async (ctx) => {
     },
   ];
   const passed = checks.every((check) => check.passed);
-  checks.push(...pathMetrics(ctx, ['start']));
-  return withClaimedSuccess(ctx, { passed, checks });
+  return withClaimedSuccess(ctx, {
+    passed,
+    checks,
+    metrics: pathMetrics(ctx, ['start']),
+  });
 };
 
 export default scorer;
