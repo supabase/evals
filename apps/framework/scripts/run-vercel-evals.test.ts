@@ -838,12 +838,17 @@ function quotaAllowance(ms: number): number {
   );
 }
 
-/** Queues `count` sandbox-sized acquires and records each grant time. */
-function queueSandboxes(pacer: VcpuPacer, count: number) {
+/** Queues `count` sandbox-sized acquires, each synced `responseMs` later without quota headers if given. */
+function queueSandboxes(pacer: VcpuPacer, count: number, responseMs?: number) {
   const grants: number[] = [];
   const done = Promise.all(
     Array.from({ length: count }, () =>
-      pacer.acquire(SANDBOX_VCPUS).then(() => grants.push(Date.now()))
+      pacer.acquire(SANDBOX_VCPUS).then(async () => {
+        grants.push(Date.now());
+        if (responseMs === undefined) return;
+        await new Promise((resolve) => setTimeout(resolve, responseMs));
+        pacer.sync(201);
+      })
     )
   );
   return { grants, done };
@@ -879,6 +884,14 @@ describe('VcpuPacer', () => {
       );
     });
     // The ramp still finishes the whole wave in a few minutes.
+    expect(grants.at(-1)).toBeLessThan(3 * MINUTE);
+  });
+
+  it('keeps the ramp while responses without quota headers arrive mid-wait', async () => {
+    const pacer = new VcpuPacer();
+    const { grants, done } = queueSandboxes(pacer, 420, 1_000);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    await done;
     expect(grants.at(-1)).toBeLessThan(3 * MINUTE);
   });
 

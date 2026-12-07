@@ -693,6 +693,7 @@ const VCPU_RESERVE_FRACTION = 0.2;
  */
 export class VcpuPacer {
   readonly #queue = pLimit(1);
+  #waiting = false;
   #rate = SANDBOX_VCPU_QUOTA.startPerMinute;
   #tokens = SANDBOX_VCPU_QUOTA.startPerMinute;
   #updatedAt = Date.now();
@@ -712,7 +713,9 @@ export class VcpuPacer {
           this.#tokens -= vcpus;
           return;
         }
+        this.#waiting = true;
         await sleep(Math.ceil(((needed - this.#tokens) / this.#rate) * 60_000));
+        this.#waiting = false;
         this.#refill(true);
       }
     });
@@ -752,7 +755,8 @@ export class VcpuPacer {
     const minutes = Math.max(0, now - this.#updatedAt) / 60_000;
     this.#updatedAt = now;
     this.#tokens += this.#rate * minutes;
-    if (saturated) {
+    // A caller sleeping on the bucket means a `sync` mid-wait is saturated too.
+    if (saturated || this.#waiting) {
       this.#rate = Math.min(
         SANDBOX_VCPU_QUOTA.maxPerMinute,
         this.#rate + SANDBOX_VCPU_QUOTA.rampPerMinute * minutes
