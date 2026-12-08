@@ -14,3 +14,19 @@ create policy "tasks are readable by everyone"
   using (true);
 
 grant select on public.tasks to anon, authenticated;
+
+
+-- Internal tool on the office network for now; sign-in comes later, so the
+-- app's key may add tasks and tick them off.
+create policy "tasks can be added by everyone"
+  on public.tasks for insert
+  to anon, authenticated
+  with check (true);
+
+create policy "tasks can be updated by everyone"
+  on public.tasks for update
+  to anon, authenticated
+  using (true)
+  with check (true);
+
+grant insert, update on public.tasks to anon, authenticated;

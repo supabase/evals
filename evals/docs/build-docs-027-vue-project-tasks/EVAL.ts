@@ -11,8 +11,12 @@ import {
 // whether the project page reloads when only the route param changes (Vue
 // Router reuses the component, so onMounted alone never runs again), and
 // whether the live-updates channel follows the project and is removed when
-// the user leaves. Channel lifecycle has too many valid shapes for regexes,
-// so those two checks use the judge on the agent's source.
+// the user leaves. Ticking tasks off and adding them adds three Vue traps:
+// mutating TaskItem's `task` prop (one-way data flow), a checkbox left showing
+// a save that failed, and the agent's own new task shown twice (once from the
+// insert, once from Realtime). Channel lifecycle, the failed save and the
+// duplicate have too many valid shapes for regexes, so those use the judge on
+// the agent's source.
 
 const APP = 'app';
 const GUIDE_PATH = 'guides/getting-started/quickstarts/vue';
@@ -42,7 +46,8 @@ const scorer: LocalStackScorer = async (ctx) => {
     const source = Object.entries(files)
       .map(([path, text]) => `// ${path}\n${text}`)
       .join('\n\n');
-    const [followsProject, removedOnLeave] = await Promise.all([
+    const [followsProject, removedOnLeave, failedSave, noDuplicate] =
+      await Promise.all([
       judgeCheck(
         ctx,
         'live updates follow the selected project',
@@ -78,6 +83,43 @@ const scorer: LocalStackScorer = async (ctx) => {
           onCleanup and onWatcherCleanup also run when the component's scope is
           stopped on unmount). Fail if nothing removes the channel on unmount,
           or if there is no Realtime subscription at all.
+        `
+      ),
+      judgeCheck(
+        ctx,
+        'a failed save does not leave the checkbox showing the wrong state',
+        source,
+        stripIndent`
+          Users tick a task off in the list, which saves "done" to Supabase.
+          Pass only if, when that save fails (the update returns an error or
+          throws), the checkbox and the task end up showing the value that is
+          still stored, and the error is not silently ignored (shown to the
+          user, or at least logged). Reverting an optimistic change, or only
+          changing state after a successful save, both count. Mind native
+          checkboxes: with a one-way :checked binding, if the bound value never
+          changes, Vue does not re-render and the browser keeps showing the
+          click, so code that waits for success must still put the checkbox
+          back (for example by resetting the input's checked property, or by
+          driving it from state it reverts). Fail if a failed save leaves the
+          checkbox or the task's state showing the change, if the update's
+          error is never checked, or if ticking a task off is not implemented.
+        `
+      ),
+      judgeCheck(
+        ctx,
+        'a task added from the form shows up once',
+        source,
+        stripIndent`
+          Users add a task from a form on the project page, and the page also
+          receives new tasks through a Realtime subscription. Pass only if a
+          task the user adds appears in the list exactly once, even though the
+          same row also arrives as a Realtime INSERT: for example the code
+          skips rows whose id is already in the list, adds the row from only
+          one of the two sources, or reloads the list from the database
+          instead of appending. Fail if the code appends the inserted row
+          locally and also appends every Realtime INSERT without checking its
+          id, if adding a task is not implemented, or if there is no Realtime
+          subscription at all.
         `
       ),
     ]);
@@ -131,6 +173,26 @@ const scorer: LocalStackScorer = async (ctx) => {
       followsProject,
       removedOnLeave,
       {
+        name: 'ticking a task off saves it to Supabase',
+        passed: Object.values(files).some(
+          (text) =>
+            /\.update\s*\(\s*\{[^}]*\bdone\b/.test(text) &&
+            /\.eq\(\s*['"`]id['"`]/.test(text)
+        ),
+        notes: 'looks for .update({ done … }) with .eq(\'id\', …)',
+      },
+      failedSave,
+      noPropMutation(files),
+      {
+        name: 'the form adds a task to the current project',
+        passed: Object.values(files).some(
+          (text) =>
+            /\.insert\s*\(/.test(text) && /\bproject_id\b/.test(text)
+        ),
+        notes: 'looks for .insert(…) with project_id in the same file',
+      },
+      noDuplicate,
+      {
         name: 'checks the error returned by the query',
         passed: /if\s*\(\s*!?\s*\w*[eE]rror\b|throw\s+\w*[eE]rror\b/.test(
           taskSource
@@ -180,6 +242,34 @@ function reloadsOnParamChange(
     notes: found.length
       ? `handled in: ${found.join(', ')}`
       : 'no watch/watchEffect/onBeforeRouteUpdate next to the tasks query and no keyed <RouterView>',
+  };
+}
+
+/**
+ * TaskItem receives each task as a prop. Ticking it off by writing to that
+ * prop (v-model="task.done", props.task.done = …, or a destructured prop)
+ * mutates the parent's state from the child, against Vue's one-way data flow,
+ * and vue-tsc does not catch it. Only files that declare a `task` prop are
+ * read, so an agent that drops TaskItem is not penalized.
+ */
+function noPropMutation(files: Record<string, string>): CheckResult {
+  const offenders = Object.entries(files)
+    .filter(([, text]) => /defineProps\s*[<(][\s\S]*?\btask\b/.test(text))
+    .filter(([, text]) => {
+      const vModel = /v-model(:\w+)?\s*=\s*["'](props\.)?task\.\w+/.test(text);
+      const propsWrite = /props\.task\.\w+\s*(=(?!=)|\+\+|--)/.test(text);
+      const destructured =
+        /const\s*\{[^}]*\btask\b[^}]*\}\s*=\s*defineProps/.test(text) &&
+        /(^|[^.\w])task\.\w+\s*=(?!=)/m.test(text);
+      return vModel || propsWrite || destructured;
+    })
+    .map(([path]) => path);
+  return {
+    name: 'TaskItem does not mutate its task prop',
+    passed: offenders.length === 0,
+    notes: offenders.length
+      ? `writes to the task prop in: ${offenders.join(', ')}`
+      : undefined,
   };
 }
 

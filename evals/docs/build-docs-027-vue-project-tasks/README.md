@@ -17,6 +17,23 @@ two lifecycle checks use the judge on the agent's `app/src`, because watcher
 cleanup, removeChannel-before-resubscribe and a keyed `<RouterView>` are all
 valid and look nothing alike.
 
+The prompt also lets people tick tasks off and add new ones. The seed renders
+each task through `components/TaskItem.vue`, which takes the task as a prop, so
+three Vue traps follow:
+
+- Writing to the prop (`v-model="task.done"`, `props.task.done = …`) mutates
+  the parent's state from the child, against one-way data flow. `vue-tsc`
+  does not catch it; a pattern check over files that declare a `task` prop
+  does.
+- A failed save must not leave the checkbox ticked. With a one-way `:checked`
+  binding, code that only updates state after success still shows the click,
+  because Vue does not re-render an unchanged value. Judged.
+- A task the user adds also arrives as a Realtime INSERT, so appending both
+  shows it twice. Judged.
+
+The seed migration already allows inserts and updates, so these checks
+measure the Vue code, not RLS.
+
 No stack runs; the checks read the agent's source and migrations and run
 `npm run build` (`vue-tsc` + `vite`). The other checks are pattern checks, so
 a passing run is worth a quick look at the code.

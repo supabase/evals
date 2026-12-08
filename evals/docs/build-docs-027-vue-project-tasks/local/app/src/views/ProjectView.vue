@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useRoute } from 'vue-router';
+import TaskItem from '../components/TaskItem.vue';
 
 const route = useRoute();
 
@@ -13,9 +14,6 @@ const tasks = [
 <template>
   <h1>Project {{ route.params.id }}</h1>
   <ul>
-    <li v-for="task in tasks" :key="task.id">
-      <input type="checkbox" :checked="task.done" disabled />
-      {{ task.title }}
-    </li>
+    <TaskItem v-for="task in tasks" :key="task.id" :task="task" />
   </ul>
 </template>
