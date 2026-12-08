@@ -44,3 +44,11 @@ a guard that reads a store filled later by `onAuthStateChange` bounces a
 signed-in user to the sign-in page on reload. Judged, together with whether
 the auth listener is registered once (or cleaned up) and whether the
 migrations move the `tasks` policies from `anon` to `authenticated`.
+
+Two more requirements follow. A search box that narrows the list as the user
+types tempts an async watcher where a slow response for older text replaces
+newer results; filtering loaded tasks in the browser, aborting the previous
+request, or dropping stale responses all pass (judged). And "the build should
+fail if the code uses a column that isn't in the database" asks for a client
+typed from the schema (`createClient<Database>` with a `Database` type that
+describes `tasks`); in nine earlier runs no agent did this unprompted.
