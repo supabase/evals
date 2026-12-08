@@ -68,3 +68,10 @@ for the previous project must not land on the new one; and offset paging
 shifts when a task arrives live at the top, so "Load more" repeats a task
 unless the code drops ids it already has or pages after the last loaded task.
 The counts judge also fails counts taken from the loaded pages only.
+
+The seeded app wraps its pages in `<KeepAlive>` and has a Team page, and the
+prompt asks that going to Team and back keeps the project page as it was. A
+cached page is deactivated, not unmounted: its watcher on `route.params.id`
+still fires on the Team page (with no id) and can reset the list, and
+sign-out does not unmount it, so its tasks and Realtime channel can outlive
+the session. Both are judged.

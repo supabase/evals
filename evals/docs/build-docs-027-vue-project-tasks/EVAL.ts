@@ -26,7 +26,11 @@ import {
 // however many components show them, and nothing left over after sign-out
 // (judged). "Load more" paging adds offset pages that shift when a task
 // arrives live (a task shown twice or skipped), a late page for the previous
-// project, and counts taken from the loaded pages only (judged).
+// project, and counts taken from the loaded pages only (judged). The seed
+// wraps the pages in <KeepAlive>: the cached project page stays mounted on
+// the Team page, where a watcher on route.params.id still fires (with no id)
+// and resets it, and sign-out does not unmount it, so its tasks and channel
+// can outlive the session (judged).
 
 const APP = 'app';
 const GUIDE_PATH = 'guides/getting-started/quickstarts/vue';
@@ -70,6 +74,8 @@ const scorer: LocalStackScorer = async (ctx) => {
       countsSignedOut,
       pageResets,
       pageNoRepeats,
+      keepAliveReturn,
+      keepAliveSignOut,
     ] = await Promise.all([
       judgeCheck(
         ctx,
@@ -315,6 +321,50 @@ const scorer: LocalStackScorer = async (ctx) => {
           the same task in the list twice.
         `
       ),
+      judgeCheck(
+        ctx,
+        'coming back from the Team page keeps the project page as it was',
+        source,
+        stripIndent`
+          The app wraps its pages in <KeepAlive>, and the user asked that
+          opening the Team page and coming back leaves the project page as it
+          was: the same search text and the same tasks loaded with "Load more".
+          A page cached by KeepAlive is not unmounted; it is deactivated, and
+          its watchers keep running. While the Team page is open,
+          route.params.id is undefined, so a watcher on the route or on a
+          project id computed from it fires (for example with NaN), and again
+          when the user comes back. Pass only if, in this code, going to Team
+          and back to the same project neither resets the loaded pages or the
+          search nor reloads the list from the first page: the watcher ignores
+          routes that are not a project (for example checks the route name or
+          that the id is a number), the id comes from route props (props that
+          a cached page keeps), or the reload is skipped when the id has not
+          changed. Fail if KeepAlive was removed, or if the project page is
+          not cached anymore (for example a :key on the RouterView or
+          component), or if leaving to Team or coming back resets the list,
+          the search, or the loaded pages, or queries tasks for a missing
+          project id.
+        `
+      ),
+      judgeCheck(
+        ctx,
+        'signing out leaves nothing of the cached project page behind',
+        source,
+        stripIndent`
+          The app wraps its pages in <KeepAlive>. Sign-out sends the user to
+          the sign-in page, but a project page cached by KeepAlive is not
+          unmounted, so onUnmounted does not run. Pass only if, in this code,
+          after sign-out the cached project page does not keep its tasks,
+          search text or Realtime channel for the next person who signs in:
+          the KeepAlive is inside markup that is removed while signed out (for
+          example a layout shown only with a session), the cache is dropped
+          (include/exclude or a key that changes with the user), or the page
+          clears its state and removes its channel on sign-out
+          (onDeactivated or an auth listener). Fail if the previous user's
+          tasks can show after the next sign-in before a reload, or the
+          page's channel stays subscribed after sign-out.
+        `
+      ),
     ]);
 
     const checks: CheckResult[] = [
@@ -411,6 +461,8 @@ const scorer: LocalStackScorer = async (ctx) => {
       },
       pageResets,
       pageNoRepeats,
+      keepAliveReturn,
+      keepAliveSignOut,
       {
         name: 'checks the error returned by the query',
         passed: /if\s*\(\s*!?\s*\w*[eE]rror\b|throw\s+\w*[eE]rror\b/.test(
