@@ -8,7 +8,8 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 ## False green: the check passes broken work
 
 - **A static scan cannot close a class.** Six key-name patterns missed two more, and `export`, a computed
-  `envPrefix`, a renamed variable, or a wrapper function slipped past a literal read. #168, #212
+  `envPrefix`, a renamed variable, a wrapper function, or a compose setting outside `environment:` slipped past a
+  literal read. #168, #212, #591
   **Fix.** Whitelist what the project was given and fail the rest, or probe behavior instead.
 - **A check reads one place and claims all of them.** It read `sites[0]`, one of five email templates, one
   marked column, the one refreshed column, tables without materialized views and argument defaults, or the
@@ -48,7 +49,8 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 ## False red: the check fails correct work
 
 - **The check scores the route, not the result.** It red a client factory, a sign-in gate, pagination, and an
-  edit to the init migration, all of which the prompt allowed. #212, #257, #523
+  edit to the init migration, and keys inlined where a variable was expected, all of which the prompt allowed. #212,
+  #257, #523, #591
   **Fix.** Score the end state, or say in the prompt which route is wanted.
 - **Scorer setup depends on what the agent may change.** `ON CONFLICT` pinned the schema, `signUp` failed with
   sign-ups off, a guard trigger refused the scorer's insert, and a JWT `sub` had no user. #168, #555, #556, #559
@@ -62,7 +64,7 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 - **An unapplied migration reds every database check.** Correct migrations that never ran scored 1 of 13. #292
   **Fix.** Run `supabase migration up --local` first, as a check of its own.
 - **The environment cannot support the correct behavior.** A database with no TLS refused `ssl: 'require'`, and
-  the image could not `npm install -g`. #108, #257
+  the image could not `npm install -g` or run `openssl`. #108, #257, #591
   **Fix.** Fix the environment and lock it in with a test, or declare the claim unscored.
 - **The pinned CLI decides the verdict.** Checks scored the keys a runtime hands a function, or the CLI's default
   email subjects. #212, #218, #528
