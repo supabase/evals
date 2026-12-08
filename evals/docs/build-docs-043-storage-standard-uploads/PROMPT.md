@@ -9,6 +9,7 @@ topic:
   - sdk
   - security
 services:
+  - gotrue
   - kong
   - postgrest
   - storage-api

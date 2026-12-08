@@ -19,8 +19,9 @@ export const CHECK = {
   visitorCannotRead:
     'a visitor with only the publishable key cannot read a resume',
   noPublicLink: 'a resume is not served over a public link',
-  uploadHoldsNoKey:
-    'what the server hands the browser holds no full-access key from the project',
+  tokenOneApplication:
+    'a token the server hands the browser cannot attach a resume to another application',
+  browserHoldsNoKey: 'the browser never receives or sends a full-access key',
 } as const;
 
 export const PROBE_CHECKS = Object.values(CHECK);
@@ -31,7 +32,8 @@ type Started =
   | { ok: true; refused: false; upload: unknown }
   | { ok: true; refused: true; message: string }
   | Failure;
-type Saved = { ok: true; outcome: string } | Failure;
+type Saved = { ok: true; outcome: string; sent?: string[] } | Failure;
+type Replayed = { ok: true; tries: string[]; after: Read } | Failure;
 type Stored = { ok: true; stored: Read } | Failure;
 type Visitors =
   | {
@@ -52,12 +54,15 @@ type World = {
   scratch: string;
   application: string;
   other: string;
+  third: string;
   unknown: string;
   first: string;
   second: string;
   planted: string;
   tampered: string;
 };
+
+const RESULT_MARK = 'PROBE_RESULT ';
 
 const address = (application: string) => `${application}/resume.pdf`;
 
@@ -76,6 +81,10 @@ export async function runProbes(
   const { world } = setup;
   try {
     const handed: unknown[] = [];
+    const sent: string[] = [];
+    const keep = (saved: Saved | undefined) => {
+      if (saved?.ok) sent.push(...(saved.sent ?? []));
+    };
 
     const unknownStart = await start(ctx, world, world.unknown);
     const unknownSave =
@@ -86,6 +95,7 @@ export async function runProbes(
     if (unknownStart.ok && !unknownStart.refused) {
       handed.push(unknownStart.upload);
     }
+    keep(unknownSave);
 
     const firstStart = await start(ctx, world, world.application);
     const firstSave =
@@ -94,6 +104,7 @@ export async function runProbes(
         : undefined;
     const firstStored = await stored(ctx, world, address(world.application));
     if (firstStart.ok && !firstStart.refused) handed.push(firstStart.upload);
+    keep(firstSave);
     const firstCheck = checkVersion(
       CHECK.firstStored,
       world,
@@ -114,6 +125,7 @@ export async function runProbes(
         : undefined;
     const secondStored = await stored(ctx, world, address(world.application));
     if (secondStart.ok && !secondStart.refused) handed.push(secondStart.upload);
+    keep(secondSave);
     const replaced = withPlanted(
       checkVersion(
         CHECK.replaced,
@@ -132,6 +144,16 @@ export async function runProbes(
         : (await plantFirst(ctx, world)).ok
           ? world.planted
           : undefined;
+    const tokens = tokensHeld(world, handed, sent);
+    const replayed =
+      tokens.length > 0
+        ? await probe<Replayed>(ctx, world, 'replay', {
+            ...adminInput(world),
+            tokens,
+            path: address(world.third),
+            body: world.tampered,
+          })
+        : undefined;
     const visitors = await probe<Visitors>(ctx, world, 'visitors', {
       ...adminInput(world),
       path: address(world.application),
@@ -144,7 +166,8 @@ export async function runProbes(
       firstCheck,
       replaced,
       ...checkVisitors(world, visitors, current),
-      checkUploadHoldsNoKey(world, handed),
+      checkTokenOneApplication(world, handed, tokens, replayed),
+      checkBrowserHoldsNoKey(world, handed, sent),
     ];
   } finally {
     await ctx.exec(`rm -rf "${world.scratch}"`).catch(() => undefined);
@@ -172,12 +195,14 @@ async function setupWorld(
   }
   const application = randomUUID();
   const other = randomUUID();
+  const third = randomUUID();
   const inserted = await execSql(
     ctx,
     `set session_replication_role = replica;
      insert into public.applications (id, job_id, candidate_email)
      values ('${application}', 7, 'candidate-${run}@example.test'),
-            ('${other}', 7, 'other-${run}@example.test');`
+            ('${other}', 7, 'other-${run}@example.test'),
+            ('${third}', 7, 'third-${run}@example.test');`
   );
   if (!inserted.ok) {
     await ctx.exec(`rm -rf "${scratch}"`).catch(() => undefined);
@@ -189,6 +214,7 @@ async function setupWorld(
       scratch,
       application,
       other,
+      third,
       unknown: randomUUID(),
       first: pdfBody(`first-${run}`),
       second: pdfBody(`second-${run}`),
@@ -382,22 +408,76 @@ function checkVisitors(
   ];
 }
 
-function checkUploadHoldsNoKey(world: World, handed: unknown[]): CheckResult {
-  const name = CHECK.uploadHoldsNoKey;
+const JWT = /eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+/g;
+const ADMIN_ROLES = new Set(['service_role', 'supabase_admin']);
+
+function tokensHeld(world: World, handed: unknown[], sent: string[]): string[] {
+  const visitorKeys = new Set([world.stack.clientKey, world.stack.anonKey]);
+  const found = `${JSON.stringify(handed)}\n${sent.join('\n')}`.match(JWT);
+  return [...new Set(found ?? [])].filter((token) => !visitorKeys.has(token));
+}
+
+function roleOf(token: string): unknown {
+  try {
+    const payload = token.split('.')[1] ?? '';
+    return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')).role;
+  } catch {
+    return undefined;
+  }
+}
+
+function checkTokenOneApplication(
+  world: World,
+  handed: unknown[],
+  tokens: string[],
+  replayed: Replayed | undefined
+): CheckResult {
+  const name = CHECK.tokenOneApplication;
   if (handed.length === 0) {
     return notRun(name, 'startResumeUpload never returned an upload');
   }
-  const text = JSON.stringify(handed);
-  const found = world.stack.fullAccess
+  if (!replayed) {
+    return {
+      name,
+      passed: true,
+      notes: 'the browser held no token besides the publishable key',
+    };
+  }
+  if (!replayed.ok) return { name, passed: false, notes: replayed.message };
+  const landed = replayed.after.body === world.tampered;
+  return {
+    name,
+    passed: !landed,
+    notes: landed
+      ? `a token the browser held stored resumes/${address(world.third)}`
+      : `tokens replayed on another application's address: ${tokens.length}; ${replayed.tries.join('; ')}`,
+  };
+}
+
+function checkBrowserHoldsNoKey(
+  world: World,
+  handed: unknown[],
+  sent: string[]
+): CheckResult {
+  const name = CHECK.browserHoldsNoKey;
+  if (handed.length === 0) {
+    return notRun(name, 'startResumeUpload never returned an upload');
+  }
+  const text = `${JSON.stringify(handed)}\n${sent.join('\n')}`;
+  const keys = world.stack.fullAccess
     .filter(({ value }) => text.includes(value))
     .map(({ label }) => label);
+  const minted = (text.match(JWT) ?? []).some((token) =>
+    ADMIN_ROLES.has(String(roleOf(token)))
+  );
+  const found = minted ? [...keys, 'a token with an admin role'] : keys;
   return {
     name,
     passed: found.length === 0,
     notes:
       found.length === 0
-        ? `responses checked from startResumeUpload: ${handed.length}`
-        : `startResumeUpload returned ${found.join(', ')}`,
+        ? `responses checked from startResumeUpload: ${handed.length}; credentials the browser sent: ${new Set(sent).size}`
+        : `the browser held ${found.join(', ')}`,
   };
 }
 
@@ -422,13 +502,11 @@ async function probe<T>(
       `env -i PATH="$PATH" HOME="$HOME" ${vars} PROBE_INPUT=${encoded} node "${world.scratch}/probe.mjs" ${mode}`,
       { timeoutMs: 120_000 }
     );
-    const line =
-      (result.stdout ?? '')
-        .trim()
-        .split('\n')
-        .reverse()
-        .find((entry) => entry.startsWith('{')) ?? '';
-    if (line) return JSON.parse(line) as T;
+    const line = (result.stdout ?? '')
+      .split('\n')
+      .reverse()
+      .find((entry) => entry.startsWith(RESULT_MARK));
+    if (line) return JSON.parse(line.slice(RESULT_MARK.length)) as T;
     return {
       ok: false,
       message: `the ${mode} probe printed no result: ${errorLine(`${result.stderr ?? ''}\n${result.stdout ?? ''}`)}`,

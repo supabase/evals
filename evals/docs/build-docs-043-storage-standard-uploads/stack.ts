@@ -15,6 +15,7 @@ const MAX_FILE_BYTES = 2_000_000;
 export type Stack = {
   apiUrl: string;
   clientKey: string;
+  anonKey: string | undefined;
   adminKey: string;
   serverEnv: Record<string, string>;
   fullAccess: { label: string; value: string }[];
@@ -29,6 +30,7 @@ export async function readStack(ctx: Exec): Promise<Stack> {
   const stack = {
     apiUrl: parsed.API_URL,
     clientKey: parsed.PUBLISHABLE_KEY || parsed.ANON_KEY,
+    anonKey: parsed.ANON_KEY,
     adminKey: parsed.SERVICE_ROLE_KEY || parsed.SECRET_KEY,
     serverEnv: Object.fromEntries(
       [

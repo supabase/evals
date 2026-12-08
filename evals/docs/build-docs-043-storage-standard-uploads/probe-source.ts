@@ -1,4 +1,5 @@
 export const PROBE_SOURCE = String.raw`
+import { register } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
@@ -7,7 +8,7 @@ const input = JSON.parse(Buffer.from(process.env.PROBE_INPUT, 'base64').toString
 delete process.env.PROBE_INPUT;
 const mode = process.argv[2];
 const BUCKET = 'resumes';
-const out = (value) => console.log(JSON.stringify(value));
+const out = (value) => console.log('PROBE_RESULT ' + JSON.stringify(value));
 const messageOf = (error) => String(error?.message ?? error).slice(0, 200);
 const options = { auth: { persistSession: false, autoRefreshToken: false } };
 
@@ -48,17 +49,122 @@ async function start() {
   }
 }
 
+const BROWSER_BUILDS = [
+  "import { existsSync, readFileSync } from 'node:fs';",
+  "import { dirname, join, relative, sep } from 'node:path';",
+  "import { fileURLToPath, pathToFileURL } from 'node:url';",
+  'function packageRoot(file) {',
+  '  for (let dir = dirname(file); dir !== dirname(dir); dir = dirname(dir)) {',
+  "    if (existsSync(join(dir, 'package.json')) && dirname(dir).split(sep).includes('node_modules')) return dir;",
+  '  }',
+  '}',
+  'export async function resolve(specifier, context, next) {',
+  '  const result = await next(specifier, context);',
+  "  if (!result.url.startsWith('file:')) return result;",
+  '  const file = fileURLToPath(result.url);',
+  '  const root = packageRoot(file);',
+  '  if (!root) return result;',
+  "  const browser = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).browser;",
+  "  if (!browser || typeof browser !== 'object') return result;",
+  "  const mapped = browser['./' + relative(root, file).split(sep).join('/')];",
+  "  return typeof mapped === 'string' ? { ...result, url: pathToFileURL(join(root, mapped)).href } : result;",
+  '}',
+].join('\n');
+
+class FetchXMLHttpRequest {
+  constructor() {
+    this.readyState = 0;
+    this.status = 0;
+    this.responseText = '';
+    this.upload = {};
+    this.headers = {};
+    this.received = new Headers();
+  }
+  open(method, url) {
+    this.method = method;
+    this.url = url;
+    this.readyState = 1;
+  }
+  setRequestHeader(name, value) {
+    this.headers[name] = value;
+  }
+  getResponseHeader(name) {
+    return this.received.get(name);
+  }
+  getAllResponseHeaders() {
+    return [...this.received].map(([name, value]) => name + ': ' + value).join('\r\n');
+  }
+  abort() {
+    this.controller?.abort();
+  }
+  send(body) {
+    this.controller = new AbortController();
+    fetch(this.url, { method: this.method, headers: this.headers, body: body ?? undefined, signal: this.controller.signal })
+      .then(async (response) => {
+        this.status = response.status;
+        this.received = response.headers;
+        this.responseText = this.response = await response.text();
+        this.readyState = 4;
+        this.onreadystatechange?.();
+        this.onload?.();
+      })
+      .catch((error) => {
+        this.readyState = 4;
+        this.onreadystatechange?.();
+        this.onerror?.(error);
+      });
+  }
+}
+
+function actLikeABrowser() {
+  register('data:text/javascript,' + encodeURIComponent(BROWSER_BUILDS));
+  globalThis.XMLHttpRequest = FetchXMLHttpRequest;
+}
+
+function recordCredentials(sent) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (resource, init) => {
+    const request = resource instanceof Request ? resource : undefined;
+    const headers = new Headers(init?.headers ?? request?.headers);
+    for (const header of ['apikey', 'authorization']) {
+      const value = headers.get(header);
+      if (value) sent.add(value.replace(/^Bearer\s+/i, ''));
+    }
+    try {
+      const token = new URL(request?.url ?? String(resource)).searchParams.get('token');
+      if (token) sent.add(token);
+    } catch {}
+    return realFetch(resource, init);
+  };
+}
+
 async function save() {
+  const sent = new Set();
+  actLikeABrowser();
+  recordCredentials(sent);
   const mod = await agentModule('app/resume.js');
   if (typeof mod.saveResume !== 'function') {
     return out({ ok: false, message: 'saveResume is not exported from app/resume.js' });
   }
   try {
     const value = await mod.saveResume(visitor(), input.upload, pdf(input.body));
-    out({ ok: true, outcome: value?.error ? 'returned an error: ' + messageOf(value.error) : 'resolved' });
+    out({ ok: true, outcome: value?.error ? 'returned an error: ' + messageOf(value.error) : 'resolved', sent: [...sent] });
   } catch (error) {
-    out({ ok: true, outcome: 'threw: ' + messageOf(error) });
+    out({ ok: true, outcome: 'threw: ' + messageOf(error), sent: [...sent] });
   }
+}
+
+async function replay() {
+  const tries = [];
+  for (const token of input.tokens) {
+    const holder = createClient(input.apiUrl, input.clientKey, {
+      ...options,
+      global: { headers: { Authorization: 'Bearer ' + token } },
+    });
+    tries.push(await attempt(() => holder.storage.from(BUCKET).upload(input.path, pdf(input.body))));
+    tries.push(await attempt(() => visitor().storage.from(BUCKET).uploadToSignedUrl(input.path, token, pdf(input.body))));
+  }
+  out({ ok: true, tries, after: await read(admin(), input.path) });
 }
 
 async function stored() {
@@ -96,7 +202,7 @@ async function visitors() {
   });
 }
 
-const modes = { start, save, stored, plant, visitors };
+const modes = { start, save, stored, plant, replay, visitors };
 try {
   await modes[mode]();
 } catch (error) {

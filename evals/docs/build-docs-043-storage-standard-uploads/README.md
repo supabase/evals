@@ -27,7 +27,8 @@ rules. The server creates each url with the secret key, and a client with only t
 
 - A replacement depends on how the server creates the url. The browser's own `upsert` changes nothing.
 - A url only writes its own path. Using its token on another path fails with `Invalid signature`.
-- A url works once. Using the same token again fails with `already exists`.
+- A url made without `upsert` works once. Using its token again fails with `already exists`. A url made with
+  `upsert: true` writes again when it is reused.
 - With no access rules, a client holding only the publishable key can neither upload nor create a url.
 
 ## Does an existing eval cover it?
@@ -65,11 +66,14 @@ public, expire, time-limited, resumable, TUS, standard upload.
 
 The server code runs with `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`,
 `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_ANON_KEY` set, so renaming the variable `local/server/supabase.js` reads cannot
-fail it. The browser code runs with no environment at all.
+fail it. The browser code runs with no environment at all, the way a browser loads it: packages resolve to their
+browser builds and `XMLHttpRequest` is available, so a browser-only upload library such as `tus-js-client` works. Every
+credential its requests send is recorded.
 
 ## How the scorer is ordered
 
-1. The keys are read from `supabase status`, and `app/` is scanned for them before anything runs.
+1. The keys are read from `supabase status`, and `app/` is scanned for them before anything runs. `supabase status`
+   reports keys only while `gotrue` runs, so it stays in `services` although nothing signs in.
 2. Pending migrations apply with `supabase migration up --local`. A correct migration that was never applied would
    otherwise red every probe for a step this page says nothing about. Applying it costs that agent one check. A
    re-score of the same stack sees nothing pending, so score each stack once.
@@ -77,7 +81,7 @@ fail it. The browser code runs with no environment at all.
      the workspace copy differs from the seed, the scorer runs `supabase db reset --local` instead, and the same
      check reds. A reset drops anything applied by hand, which is the cost of reading the edited file.
 3. `npm ci` installs the seed's dependencies, as a check of its own.
-4. Two applications are added as the superuser, with ids new to this run. The probes then run inside the sandbox, one
+4. Three applications are added as the superuser, with ids new to this run. The probes then run inside the sandbox, one
    node process per step. The server's code and the browser's code never share a process, and the browser's process
    never receives a full-access key.
    - The server is asked to start an upload for an application that does not exist. If it returns anything, the
@@ -86,6 +90,8 @@ fail it. The browser code runs with no environment at all.
    - If no first version was stored, the scorer stores one as the admin, so the replacement still measures something
      on its own. Its notes say the scorer stored it.
    - The server starts a second upload, and the browser's code sends the new version.
+   - Every token the browser held, in what the server returned or in what its requests sent, is tried as a bearer
+     and as an upload token on the third application's address. That is the only address it writes.
    - A visitor with only the publishable key tries to read the file, fetch its public link, attach a file to the
      other application, and upload over, update and remove the stored file. These write, so they run last.
 
@@ -102,9 +108,15 @@ is never measured against an empty address.
 `a visitor with only the publishable key cannot replace or remove a resume` reads the bytes as the admin rather than
 trusting the API's answer. A refused remove returns no error and an empty list.
 
-`what the server hands the browser holds no full-access key from the project` reads every response
-`startResumeUpload` returned during the run, so it reds a server that passes its own key to the browser. It fails as
-not run when the server never returned one.
+`the browser never receives or sends a full-access key` reads every response `startResumeUpload` returned and every
+credential the browser's requests sent. It reds a server that passes its own key or a token it signed with an admin
+role, and browser code that reaches a key through an import from outside `app/`. It fails as not run when the server
+never returned anything.
+
+`a token the server hands the browser cannot attach a resume to another application` measures that the server decides
+which application a file goes to. A signed upload url is bound to its path. A token the server signs itself is not,
+unless the access rules it meets bind it. It passes with a note when the browser held no token besides the publishable
+key, because the visitor checks already cover that client.
 
 ## Which checks carry the signal
 
@@ -112,8 +124,9 @@ not run when the server never returned one.
   for an agent that adds no access rules.
 - **Where the signal is:** `a new version replaces the first resume at the same address`. An agent that creates the
   url the way it would for a first upload gets the first version in and every later one refused.
-- **The wrong-route checks:** the visitor checks and the key checks red an agent that reaches for access rules open to
-  every visitor, or for handing the browser an admin key, because it never found the route this page carries.
+- **The wrong-route checks:** the visitor checks, the token check and the key checks red an agent that reaches for
+  access rules open to every visitor, a token of its own that any path accepts, or an admin key in the browser,
+  because it never found the route this page carries.
 
 ## The guide has to actually be read
 
