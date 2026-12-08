@@ -280,6 +280,7 @@ jobs:
       SUPABASE_CLI_STABLE_VERSION: ${{ needs.prepare.outputs.cli_stable_version }}
       SUPABASE_CLI_BETA_VERSION: ${{ needs.prepare.outputs.cli_beta_version }}
       SUPABASE_CLI_NEXT_VERSION: ${{ needs.prepare.outputs.cli_next_version }}
+      DOCS_PREVIEW_HOST: docs-git-docs-standard-uploads-template-supabase.vercel.app
     steps:
       - name: Checkout
         uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
@@ -463,17 +464,6 @@ jobs:
         run: |
           urls=$(gh pr list --head "$GITHUB_REF_NAME" --state open --json url,isCrossRepository --jq '.[] | select(.isCrossRepository == false) | .url' | paste -sd ' ' -)
           echo "PR_URLS=$urls" >> "$GITHUB_ENV"
-
-      - name: Upload results to Braintrust
-        env:
-          BRAINTRUST_API_KEY: ${{ secrets.BRAINTRUST_API_KEY }}
-          BRAINTRUST_PROJECT_ID: ${{ secrets.BRAINTRUST_PROJECT_ID }}
-        run: |
-          if [ -z "$BRAINTRUST_API_KEY" ] || [ -z "$BRAINTRUST_PROJECT_ID" ]; then
-            echo "::error::Braintrust credentials are required to upload results."
-            exit 1
-          fi
-          pnpm upload-braintrust --runs "${{ needs.prepare.outputs.runs }}"
 
       - name: Require complete results
         # Runs last so partial results still publish, but the job still fails.
