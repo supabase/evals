@@ -25,7 +25,7 @@ say it. `supabase-project/` is the folder the seed already shows.
 ## The seed carries the contract
 
 - `local/supabase-project/` is the `docker/` folder of `supabase/supabase` at `self-hosted/v0.8.6`, the tag the page
-  pins. The agent does not clone.
+  pins, with its function files formatted to this repo's Biome settings. The agent does not clone.
 - `local/supabase-project/.env` is `.env.example` after `generate-keys.sh --update-env`, so every secret already has a
   generated value. The sandbox image has no `openssl`, and `generate-keys.sh` stops without it. Seeding its output keeps
   the run on the step this eval measures, instead of scoring the image. The cost is that the first script and its flag
