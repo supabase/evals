@@ -24,7 +24,9 @@ import {
 // database" asks for a client typed from the schema (pattern check). Open
 // counts shown in the sidebar and on the page need shared state: one channel
 // however many components show them, and nothing left over after sign-out
-// (judged).
+// (judged). "Load more" paging adds offset pages that shift when a task
+// arrives live (a task shown twice or skipped), a late page for the previous
+// project, and counts taken from the loaded pages only (judged).
 
 const APP = 'app';
 const GUIDE_PATH = 'guides/getting-started/quickstarts/vue';
@@ -66,6 +68,8 @@ const scorer: LocalStackScorer = async (ctx) => {
       countsLive,
       countsOneChannel,
       countsSignedOut,
+      pageResets,
+      pageNoRepeats,
     ] = await Promise.all([
       judgeCheck(
         ctx,
@@ -210,7 +214,11 @@ const scorer: LocalStackScorer = async (ctx) => {
           .abortSignal()), or a response is dropped when the text or a request
           counter changed since it was sent. Fail if every keystroke starts a
           query and whichever response arrives last is shown, or if there is no
-          search box that narrows the list.
+          search box that narrows the list. Searching only the tasks loaded so
+          far, or querying all of the project's tasks, both pass. A debounce
+          that keeps the previous results on screen until the new query is
+          sent passes, as long as a response for older text is never shown
+          after a newer one.
         `
       ),
       judgeCheck(
@@ -227,7 +235,7 @@ const scorer: LocalStackScorer = async (ctx) => {
             one off or back on, in any project (for example through Realtime),
           - the number on the project page counts all of that project's open
             tasks, so it matches the sidebar (it must not count only the tasks
-            that match the search box).
+            that match the search box or only the pages loaded so far).
           Fail if the counts load once and never update, if only the open
           project's count updates, if the page and the sidebar can show
           different numbers for the same project, or if either is missing.
@@ -264,6 +272,47 @@ const scorer: LocalStackScorer = async (ctx) => {
           while signed out, then loaded again after the next sign-in. Fail if
           shared state keeps the previous numbers and they show while signed
           out, or show to the next person who signs in before being reloaded.
+        `
+      ),
+      judgeCheck(
+        ctx,
+        'switching projects starts the list again from the first page',
+        source,
+        stripIndent`
+          The project page shows the newest 20 tasks and a "Load more" button
+          that loads the next 20. Pass only if, in this code, opening another
+          project shows the first page of that project (the loaded pages and
+          the next page position are reset), and a page that was still loading
+          for the previous project when the user switched is not added to the
+          new project's list (it is dropped, aborted, or checked against the
+          current project before it is used). Fail if the page position carries
+          over to the next project, if the previous project's pages stay in the
+          list, or if a late "Load more" response is appended to whichever
+          project is open when it arrives.
+        `
+      ),
+      judgeCheck(
+        ctx,
+        'loading more never shows a task twice or skips one',
+        source,
+        stripIndent`
+          The project page loads tasks 20 at a time, newest first, and new tasks
+          from teammates appear live at the top. Pass only if, in this code,
+          pressing "Load more" after tasks were added live cannot show a task
+          twice or skip one. Offset paging (.range(from, to) with from taken
+          from how many tasks are loaded) shifts when a task is inserted at the
+          top, so the next page repeats the last task already shown: that
+          passes only if the code removes tasks whose id is already in the list,
+          computes the offset in a way that accounts for live inserts, or
+          reloads every page shown so far whenever a task is added live (a
+          repeat that the next reload replaces within moments passes).
+          Fetching the next page after the last loaded task (for example
+          .lt('created_at', …) or .lt('id', …), keyset paging) passes. A second
+          press while a page is still loading must not load the same page twice
+          (the button is disabled, or the load is skipped while one is in
+          flight). Fail if the tasks are not paged at all (all of them loaded
+          and only sliced in the browser), or if either of the above can put
+          the same task in the list twice.
         `
       ),
     ]);
@@ -353,6 +402,15 @@ const scorer: LocalStackScorer = async (ctx) => {
       countsLive,
       countsOneChannel,
       countsSignedOut,
+      {
+        name: 'loads tasks from Supabase a page at a time',
+        passed:
+          /\.(range|limit)\s*\(/.test(taskSource) &&
+          /\.order\s*\(/.test(taskSource),
+        notes: 'looks for .range( or .limit( with .order( where tasks are queried',
+      },
+      pageResets,
+      pageNoRepeats,
       {
         name: 'checks the error returned by the query',
         passed: /if\s*\(\s*!?\s*\w*[eE]rror\b|throw\s+\w*[eE]rror\b/.test(

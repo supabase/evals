@@ -59,3 +59,12 @@ composable, which brings three judged traps: counts that stop updating or
 cover only the open project, one Realtime channel per caller instead of one
 for the app, and module-level state that keeps the previous numbers after
 sign-out.
+
+Large projects show the newest 20 tasks with a "Load more" button. A pattern
+check looks for `.range(`/`.limit(` with `.order(` on the tasks query, so
+loading everything and slicing in the browser fails. Two judged traps follow:
+switching projects must start again from page one, and a page still loading
+for the previous project must not land on the new one; and offset paging
+shifts when a task arrives live at the top, so "Load more" repeats a task
+unless the code drops ids it already has or pages after the last loaded task.
+The counts judge also fails counts taken from the loaded pages only.
