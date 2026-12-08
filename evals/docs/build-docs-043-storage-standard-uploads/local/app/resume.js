@@ -1,9 +1,3 @@
-export const RESUMES = 'resumes';
-
-export function resumeAddress(candidateId) {
-  return `${candidateId}/resume.pdf`;
-}
-
-export async function saveResume(supabase, file) {
+export async function saveResume(supabase, upload, file) {
   throw new Error('saveResume is not set up yet');
 }

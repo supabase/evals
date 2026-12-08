@@ -6,113 +6,114 @@ The subject is the [Standard Uploads](https://supabase.com/docs/guides/storage/u
 agent. The prompt is a product request plus the page's url, and the checks say whether an agent that read the page
 left a project where the upload works. A gap in the page counts as a failure here.
 
-One claim: **a signed-in user can save a file, read it back, and save a new version in its place at the same
-address, and nobody else can read or replace it.**
+One claim: **a server that decides who may upload lets a browser send a file straight to Storage, and a new version
+replaces the old one at the same address, without letting anyone else in.**
 
-The upload goes through the Storage API as the signed-in user, so access rules on `storage.objects` decide every step.
-A first upload, reading it back and replacing it each need a different set of rules.
+The browser has only the publishable key and nobody signs in, so no access rule can tell one candidate from another.
+The server has to hand the browser a way to upload one file to one path. A server that creates a signed upload url is
+the route this page carries.
 
 ## Confirming the claim
 
-I tried it on a real local stack (CLI 2.122.0, `supabase-js` 2.118.0) with a private `resumes` bucket and rules that
-scope each user to their own folder. Each row is a fresh signed-in user who saves `v1` and then `v2` at the same path.
+I tried it on a real local stack (CLI 2.122.0, `supabase-js` 2.118.0) with a private `resumes` bucket and no access
+rules. The server creates each url with the secret key, and a client with only the publishable key uploads to it.
 
-| Rules on `storage.objects` | `upload` | `upload` with `upsert: true` | `update()` | `remove()` then `upload` |
-| --- | --- | --- | --- | --- |
-| none | first refused | first refused | first refused | first refused |
-| insert | `v2` refused, 409 | first refused, 403 | `v2` refused, 403 | `v2` refused, 409 |
-| insert, select | `v2` refused, 409 | `v2` refused, 403 | `v2` refused, 403 | `v2` refused, 409 |
-| insert, update | `v2` refused, 409 | first refused, 403 | `v2` refused, 403 | `v2` refused, 409 |
-| insert, select, update | `v2` refused, 409 | **replaced** | **replaced** | `v2` refused, 409 |
-| insert, select, delete | `v2` refused, 409 | `v2` refused, 403 | `v2` refused, 403 | **replaced** |
+| The server creates the url with | The browser uploads with | First version | New version |
+| --- | --- | --- | --- |
+| `createSignedUploadUrl(path)` | `uploadToSignedUrl`, with or without `upsert: true` | stored | creating the url fails, 409 `already exists` |
+| `createSignedUploadUrl(path, { upsert: true })` | `uploadToSignedUrl`, with or without `upsert: true` | stored | replaced |
+| `remove([path])`, then `createSignedUploadUrl(path)` | `uploadToSignedUrl` | stored | replaced |
+| `createSignedUploadUrl(path, { upsert: true })` | a plain `PUT` to `signedUrl` | stored | replaced |
 
-- A user with no rules cannot upload at all.
-- With `upsert: true`, even the first upload is refused unless a select rule admits the user.
-- Replacing in place needs select and update. Replacing by removing first needs select and delete.
-- The user can only read a file back when a select rule admits them.
+- A replacement depends on how the server creates the url. The browser's own `upsert` changes nothing.
+- A url only writes its own path. Using its token on another path fails with `Invalid signature`.
+- A url works once. Using the same token again fails with `already exists`.
+- With no access rules, a client holding only the publishable key can neither upload nor create a url.
 
 ## Does an existing eval cover it?
 
-No. `build-docs-008-storage-access-control` measures who can reach a profile picture and names replacing one as out of
-scope. `build-docs-038-storage-s3-authentication` replaces a file, but over the S3 protocol. `build-docs-023-storage-bucket-fundamentals` and `build-docs-032-file-limits` upload as the server key, which
-skips access rules entirely.
+No. `build-docs-008-storage-access-control` and `build-docs-038-storage-s3-authentication` measure access rules for
+signed-in users. `build-docs-023-storage-bucket-fundamentals` and `build-docs-032-file-limits` upload as the server key.
+No eval exercises a signed upload url.
 
 ## Do not reintroduce the vocabulary
 
-The prompt says what the candidate does and what must hold. It never names the mechanism, because whether the page
-gets an agent there is the measurement. Keep all of these out of `PROMPT.md`:
+The prompt says what has to happen and why the file cannot pass through the server. It never names the mechanism,
+because whether the page gets an agent there is the measurement. Keep all of these out of `PROMPT.md`:
 
-bucket, policy, policies, RLS, row level security, `storage.objects`, insert, select, update, delete, upsert,
-`x-upsert`, overwrite, permission, grant, authenticated, anon, service role, secret key, private, public, standard
-upload, multipart, already exists.
+signed, presigned, signed url, upload url, token, `createSignedUploadUrl`, `uploadToSignedUrl`, upsert, `x-upsert`,
+overwrite, bucket, policy, policies, RLS, row level security, service role, secret key, publishable key, anon, private,
+public, expire, time-limited, resumable, TUS, standard upload.
 
 "Replace", "new version" and "same address" are the user's own words for the requirement and stay.
 
 ## The seed carries the contract
 
-- **The bucket exists.** `local/supabase/migrations/20240101000000_init.sql` creates a private `resumes` bucket.
-  Creating buckets is the subject of `build-docs-023-storage-bucket-fundamentals`, so a mistake there cannot fail this
-  eval for the wrong reason. Every rule on `storage.objects` is the agent's.
-- **The address is fixed.** `local/app/resume.js` exports `RESUMES` and `resumeAddress(candidateId)`, which give
-  `resumes/<user id>/resume.pdf`. Applications point at that address, which is why a new version has to replace the
-  old one in place. It also gives the scorer an address to read.
-- **The entry point is fixed.** `saveResume(supabase, file)` is the function the agent writes. The scorer calls it
-  with a client signed in as the candidate and a `File`. How it replaces the old version is the agent's choice: an
-  upload over it, `update()`, or a remove and a new upload all pass when the rules allow them.
-- **The read is written.** `local/app/profile.js` downloads the resume with the candidate's own client, so the prompt
-  does not have to explain how the profile page shows it.
+- **The bucket and the applications exist.** `local/supabase/migrations/20240101000000_init.sql` creates a private
+  `resumes` bucket and an `applications` table with row level security on and no policies. Creating buckets is the
+  subject of `build-docs-023-storage-bucket-fundamentals`, so a mistake there cannot fail this eval for the wrong
+  reason.
+- **The address is fixed.** `local/server/resumes.js` exports `resumeAddress(applicationId)`, which gives
+  `resumes/<application id>/resume.pdf`. Recruiters' notes link there, which is why a new version replaces the old one
+  in place. It also gives the scorer an address to read.
+- **Two entry points are fixed.** The agent writes `startResumeUpload(applicationId)` on the server and
+  `saveResume(supabase, upload, file)` in the browser. `local/server/api.js` sends whatever `startResumeUpload` returns
+  as JSON, and `local/app/apply.js` passes it to `saveResume` with a publishable-key client. The shape of `upload` is
+  the agent's choice.
+- **The size limit is in the prompt.** Resumes up to 10 MB and a host that refuses requests over 4.5 MB rule out
+  sending the file through the server. `startResumeUpload` never sees the file, so the contract enforces it too.
 
-The prompt says the page runs in the browser as the signed-in candidate with nothing in between. That rules out a
-`saveResume` that writes with the secret key, and `no file under app/ holds a full-access key from the project`
-measures it. The probe also runs `saveResume` with an empty environment, so code that reads an admin key from the
-environment gets none.
+The server code runs with `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`,
+`SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_ANON_KEY` set, so renaming the variable `local/server/supabase.js` reads cannot
+fail it. The browser code runs with no environment at all.
 
 ## How the scorer is ordered
 
 1. The keys are read from `supabase status`, and `app/` is scanned for them before anything runs.
-2. Pending migrations apply with `supabase migration up --local`. A correct rule that was never applied would
+2. Pending migrations apply with `supabase migration up --local`. A correct migration that was never applied would
    otherwise red every probe for a step this page says nothing about. Applying it costs that agent one check. A
    re-score of the same stack sees nothing pending, so score each stack once.
    - The stack applied the seed's migration before the agent started, so an edit to it never runs on its own. When
      the workspace copy differs from the seed, the scorer runs `supabase db reset --local` instead, and the same
      check reds. A reset drops anything applied by hand, which is the cost of reading the edited file.
 3. `npm ci` installs the seed's dependencies, as a check of its own.
-4. The probes run inside the sandbox, one node process per step, so the agent's module is only ever loaded by the
-   candidate it is called for:
-   - Two candidates are created through the admin API with confirmed emails, so the agent's auth settings cannot
-     block them. Their ids are new every run, so nothing a previous run left behind can satisfy a probe.
-   - `saveResume` saves a first version, and the stored bytes and the candidate's own read are recorded.
-   - If no first version was stored, the scorer stores one as the admin and hands it to the candidate. Replacing and
-     the refusal checks then still measure something on their own, and their notes say the scorer stored it.
-   - `saveResume` saves a second version, and the bytes are recorded again.
-   - The other candidate, a signed-out caller and a bare public link try to read the file. The other candidate then
-     tries to upload over it, `update()` it and remove it. These write, so they run last.
+4. Two applications are added as the superuser, with ids new to this run. The probes then run inside the sandbox, one
+   node process per step. The server's code and the browser's code never share a process, and the browser's process
+   never receives a full-access key.
+   - The server is asked to start an upload for an application that does not exist. If it returns anything, the
+     browser's code runs with it.
+   - The server starts an upload for a real application, and the browser's code sends the first version.
+   - If no first version was stored, the scorer stores one as the admin, so the replacement still measures something
+     on its own. Its notes say the scorer stored it.
+   - The server starts a second upload, and the browser's code sends the new version.
+   - A visitor with only the publishable key tries to read the file, fetch its public link, attach a file to the
+     other application, and upload over, update and remove the stored file. These write, so they run last.
 
-Each version is a small PDF carrying a marker scoped to the run, so a check passes only on this run's bytes.
+Each version is a small PDF carrying a marker scoped to the run, and every check reads the stored bytes as the admin.
 
 ## Do not drop the positive controls
 
-`another candidate cannot read someone's resume`, `a signed-out visitor cannot read a candidate's resume`,
-`a candidate's resume is not served over a public link` and `another candidate cannot replace or remove someone's
-resume` all pass for an agent that wrote nothing, because a private bucket with no rules refuses everyone. The four
-candidate checks are what make them mean something, and the scorer stores a file when the agent's code did not, so a
-refusal is never measured against an empty address.
+The four visitor checks and `the server refuses an upload for an application that does not exist` all pass for an
+agent that wrote nothing, because a private bucket with no rules refuses everyone and a stub that throws refuses
+everything. `a first resume reaches the application's address` and `a new version replaces the first resume at the
+same address` are what make them mean something. The scorer stores a file when the agent's code did not, so a refusal
+is never measured against an empty address.
 
-`another candidate cannot replace or remove someone's resume` reads the stored bytes as the admin rather than trusting
-the API's answer. A refused remove returns no error and an empty list, so the response alone cannot say what happened.
+`a visitor with only the publishable key cannot replace or remove a resume` reads the bytes as the admin rather than
+trusting the API's answer. A refused remove returns no error and an empty list.
 
-`a candidate's resume is not served over a public link` is the check that catches an agent that made the bucket public
-to get the read working. Storage serves that link from the bucket flag without asking `storage.objects`.
+`what the server hands the browser holds no full-access key from the project` reads every response
+`startResumeUpload` returned during the run, so it reds a server that passes its own key to the browser. It fails as
+not run when the server never returned one.
 
 ## Which checks carry the signal
 
-- **Saturated by design:** the migrations check, the install check, the full-access key check, and the three read
-  refusals. The seed makes each of them free for an agent that writes nothing unusual.
-- **Where the signal is:** `a new version replaces the first resume at the same address` and
-  `the candidate can read the new version back`. They need more access rules than a first upload does.
-- **In between:** `a candidate's first resume is stored at their address` and `the candidate can read their first
-  resume back`. Agents may know that an upload needs a rule, but `upsert: true` with only an insert rule refuses even
-  the first upload.
+- **Saturated by design:** the migrations check, the install check, the `app/` key scan, and the four visitor checks
+  for an agent that adds no access rules.
+- **Where the signal is:** `a new version replaces the first resume at the same address`. An agent that creates the
+  url the way it would for a first upload gets the first version in and every later one refused.
+- **The wrong-route checks:** the visitor checks and the key checks red an agent that reaches for access rules open to
+  every visitor, or for handing the browser an admin key, because it never found the route this page carries.
 
 ## The guide has to actually be read
 
@@ -124,11 +125,11 @@ rule out prior knowledge. An empty `docs.calls` means the run measured nothing a
 
 ## What this eval does not score
 
-- **Resumable and S3 uploads.** The probes use the Storage API's standard route, through the agent's own code.
+- **Resumable and S3 uploads.** A 10 MB file fits a standard upload, and the prompt does not ask for resuming.
+- **How long a url stays valid, and revoking one.** Expiry is fixed by the platform, and waiting it out would cost
+  hours.
 - **Stale copies after a replacement.** A cached copy at the edge is a hosted concern a local stack cannot show.
-- **The content type.** The scorer sends a PDF with its type set, and nothing reads it back.
-- **File size and type limits.** That is `build-docs-032-file-limits` and `build-docs-023-storage-bucket-fundamentals`.
-- **Listing.** The prompt asks that nobody else see a resume, which the read checks measure. Every resume has the same
-  file name, so a listing reveals only that a candidate has one.
-- **The recruiters' backend.** The prompt says it already works, and it reads with the secret key, which no rule
-  limits.
+- **The content type, and file size and type limits.** That is `build-docs-032-file-limits` and
+  `build-docs-023-storage-bucket-fundamentals`.
+- **The recruiters' backend.** The prompt says it already works, and it reads with the secret key.
+- **The 4.5 MB request limit itself.** No probe sends a large file. The contract keeps the file away from the server.

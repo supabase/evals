@@ -54,7 +54,7 @@ const scorer: LocalStackScorer = async (ctx) => {
       passed: false,
       checks: [
         {
-          name: 'scorer evaluated saving and replacing a resume',
+          name: 'scorer evaluated attaching and replacing a resume',
           passed: false,
           notes: messageOf(error),
         },

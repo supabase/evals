@@ -16,6 +16,7 @@ export type Stack = {
   apiUrl: string;
   clientKey: string;
   adminKey: string;
+  serverEnv: Record<string, string>;
   fullAccess: { label: string; value: string }[];
 };
 
@@ -29,6 +30,18 @@ export async function readStack(ctx: Exec): Promise<Stack> {
     apiUrl: parsed.API_URL,
     clientKey: parsed.PUBLISHABLE_KEY || parsed.ANON_KEY,
     adminKey: parsed.SERVICE_ROLE_KEY || parsed.SECRET_KEY,
+    serverEnv: Object.fromEntries(
+      [
+        ['SUPABASE_URL', parsed.API_URL],
+        ['SUPABASE_SECRET_KEY', parsed.SECRET_KEY || parsed.SERVICE_ROLE_KEY],
+        ['SUPABASE_SERVICE_ROLE_KEY', parsed.SERVICE_ROLE_KEY],
+        ['SUPABASE_PUBLISHABLE_KEY', parsed.PUBLISHABLE_KEY || parsed.ANON_KEY],
+        ['SUPABASE_ANON_KEY', parsed.ANON_KEY],
+      ].filter(
+        (entry): entry is [string, string] =>
+          typeof entry[1] === 'string' && /^[\w.:/-]+$/.test(entry[1])
+      )
+    ),
     fullAccess: [
       { label: 'the service role key', value: parsed.SERVICE_ROLE_KEY },
       { label: 'the secret key', value: parsed.SECRET_KEY },
