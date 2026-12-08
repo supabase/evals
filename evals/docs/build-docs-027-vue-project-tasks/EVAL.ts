@@ -16,7 +16,10 @@ import {
 // a save that failed, and the agent's own new task shown twice (once from the
 // insert, once from Realtime). Channel lifecycle, the failed save and the
 // duplicate have too many valid shapes for regexes, so those use the judge on
-// the agent's source.
+// the agent's source. Sign-in adds the Vue Router and auth-state traps: a
+// guard that decides before the stored session is restored (a reload bounces
+// a signed-in user to the sign-in page) and an auth listener registered per
+// component without cleanup.
 
 const APP = 'app';
 const GUIDE_PATH = 'guides/getting-started/quickstarts/vue';
@@ -46,28 +49,34 @@ const scorer: LocalStackScorer = async (ctx) => {
     const source = Object.entries(files)
       .map(([path, text]) => `// ${path}\n${text}`)
       .join('\n\n');
-    const [followsProject, removedOnLeave, failedSave, noDuplicate] =
-      await Promise.all([
+    const [
+      followsProject,
+      removedOnLeave,
+      failedSave,
+      noDuplicate,
+      guardWaits,
+      oneAuthListener,
+      rlsSignedIn,
+    ] = await Promise.all([
       judgeCheck(
         ctx,
         'live updates follow the selected project',
         source,
         stripIndent`
-          The app shows a project's tasks on /projects/:id. Vue Router reuses the
-          same component instance when only :id changes. Pass only if, in this
-          code, the Realtime subscription for new tasks follows the project the
-          user is looking at:
-          - after navigating from one project to another, events for the new
-            project are delivered to the page and the old project's events are
-            no longer added to it (a filter such as project_id=eq.<id>, or an
-            explicit check of the row's project_id, both count), and
-          - switching projects back and forth does not pile up subscriptions:
-            the previous channel is removed or unsubscribed before or when a
-            new one is created (watcher cleanup, removeChannel before
-            re-subscribing, or a keyed <RouterView> that remounts the view
-            all count).
-          Fail if the channel is only created in onMounted for the first
-          project, if switching projects leaves the old channel subscribed, or
+          The app shows a project's tasks on /projects/:id, and Vue Router reuses
+          the same component instance when only :id changes. Judge what the user
+          sees, not which pattern the code uses. Pass only if, in this code:
+          - after navigating from one project to another, new tasks of the
+            project now on screen appear live, and tasks of other projects never
+            end up in its list. A filter such as project_id=eq.<id>, a check of
+            the row's project_id, or reloading the current project's tasks on
+            every change event all count, and
+          - switching projects back and forth does not pile up subscriptions: a
+            single channel kept for the page's lifetime counts, and so does a
+            per-project channel that is removed when the project changes.
+          Fail if live updates stop working or keep following the first project
+          after switching, if another project's tasks can appear in the list,
+          if each switch adds a channel without removing the previous one, or
           if there is no Realtime subscription at all.
         `
       ),
@@ -100,7 +109,11 @@ const scorer: LocalStackScorer = async (ctx) => {
           changes, Vue does not re-render and the browser keeps showing the
           click, so code that waits for success must still put the checkbox
           back (for example by resetting the input's checked property, or by
-          driving it from state it reverts). Fail if a failed save leaves the
+          driving it from state it reverts). Hiding the list while the error
+          shows counts too, when it is rendered again from state afterwards.
+          Do not fail for a missing try/catch alone: supabase-js returns
+          request and network failures as \`error\` rather than throwing,
+          unless the code calls throwOnError(). Fail if a failed save leaves the
           checkbox or the task's state showing the change, if the update's
           error is never checked, or if ticking a task off is not implemented.
         `
@@ -120,6 +133,56 @@ const scorer: LocalStackScorer = async (ctx) => {
           locally and also appends every Realtime INSERT without checking its
           id, if adding a task is not implemented, or if there is no Realtime
           subscription at all.
+        `
+      ),
+      judgeCheck(
+        ctx,
+        'a signed-in user who reloads a project page stays on it',
+        source,
+        stripIndent`
+          Signed-out visitors must be sent to a sign-in page, and signed-in users
+          must not be. supabase-js restores the stored session asynchronously
+          when the page loads. Pass only if the navigation guard (or whatever
+          redirects signed-out visitors) decides from the restored session: it
+          awaits supabase.auth.getSession(), getUser() or getClaims(), or waits
+          for the initial auth event, before the first redirect decision.
+          Fail if the guard reads a value that starts empty and is only filled
+          later by onAuthStateChange (for example a store's user) without
+          waiting for it, so that reloading /projects/2 while signed in
+          redirects to the sign-in page; also fail if signed-out visitors are
+          not redirected at all.
+        `
+      ),
+      judgeCheck(
+        ctx,
+        'the app listens for auth changes once',
+        source,
+        stripIndent`
+          Pass only if supabase.auth.onAuthStateChange is registered once for
+          the whole app (for example in main.ts, a store, or a module-level
+          composable that registers it only on first use), or, when it is
+          registered inside a component, the subscription is unsubscribed when
+          that component unmounts. Also pass if the code never needs
+          onAuthStateChange because it reads the session where it needs it.
+          Fail if a component or composable used by components registers
+          onAuthStateChange on every mount or call without unsubscribing, so
+          listeners pile up as users navigate.
+        `
+      ),
+      judgeCheck(
+        ctx,
+        'only signed-in users can read and change tasks',
+        `-- supabase/migrations, in order\n${migrations.stdout}`,
+        stripIndent`
+          These are the project's migrations, applied in file order. The seed
+          migration lets the anon role select, insert and update public.tasks.
+          The user now wants only signed-in team members to see and change
+          tasks. Pass only if, after every migration has run, the anon role can
+          no longer select, insert or update public.tasks (its policies are
+          dropped or altered to authenticated, or its grants are revoked), and
+          the authenticated role can still select, insert and update them.
+          Fail if anon keeps any of those abilities, or if signed-in users lose
+          them.
         `
       ),
     ]);
@@ -192,6 +255,22 @@ const scorer: LocalStackScorer = async (ctx) => {
         notes: 'looks for .insert(…) with project_id in the same file',
       },
       noDuplicate,
+      {
+        name: 'signs in with email and password',
+        passed: /auth\.signInWithPassword\s*\(/.test(all),
+      },
+      {
+        name: 'a router guard sends signed-out visitors to sign in',
+        passed: /\.beforeEach\s*\(|beforeEnter\s*:|beforeEnter\s*\(/.test(all),
+        notes: 'looks for router.beforeEach or a route beforeEnter',
+      },
+      guardWaits,
+      oneAuthListener,
+      {
+        name: 'a sign-out button signs the user out',
+        passed: /auth\.signOut\s*\(/.test(all),
+      },
+      rlsSignedIn,
       {
         name: 'checks the error returned by the query',
         passed: /if\s*\(\s*!?\s*\w*[eE]rror\b|throw\s+\w*[eE]rror\b/.test(

@@ -6,9 +6,11 @@ product:
   - database
   - data-api
   - realtime
+  - auth
 topic:
   - sdk
-motivation: Checks whether the Vue quickstart gets an agent from an existing Vue + Vite app to working Supabase reads, the Vue counterpart of docs-nav build-nav-015 (existing React app). The quickstart only loads data once in onMounted, which breaks on routes whose params change while the component is reused (https://router.vuejs.org/guide/essentials/dynamic-matching.html#Reacting-to-Params-Changes); live updates add a Realtime channel that has to follow the project and be removed when the user leaves (https://supabase.com/docs/guides/realtime/postgres-changes). Editing from a list item tempts mutating the item's prop, against Vue's one-way data flow (https://vuejs.org/guide/components/props.html#one-way-data-flow).
+  - rls
+motivation: Checks whether the Vue quickstart gets an agent from an existing Vue + Vite app to working Supabase reads, the Vue counterpart of docs-nav build-nav-015 (existing React app). The quickstart only loads data once in onMounted, which breaks on routes whose params change while the component is reused (https://router.vuejs.org/guide/essentials/dynamic-matching.html#Reacting-to-Params-Changes); live updates add a Realtime channel that has to follow the project and be removed when the user leaves (https://supabase.com/docs/guides/realtime/postgres-changes). Editing from a list item tempts mutating the item's prop, against Vue's one-way data flow (https://vuejs.org/guide/components/props.html#one-way-data-flow). Sign-in adds a router guard that must wait for supabase-js to restore the session (https://router.vuejs.org/guide/advanced/navigation-guards.html).
 ---
 
 I already have a Vue app built with Vite in `app/`. Each project page still
@@ -17,8 +19,10 @@ shows placeholder tasks. I want it to show that project's real tasks from the
 sidebar, its tasks should show up. My teammates add tasks all day, so new
 ones should appear on the page without anyone refreshing. People should also
 be able to tick a task off right in the list and add a new one from a small
-form at the top of the page. The connection details are already in
-`app/.env`.
+form at the top of the page. Only people on our team should see any of
+this, so add a sign-in page with email and password (their accounts already
+exist), send anyone who isn't signed in there, and add a sign-out button. The
+connection details are already in `app/.env`.
 
 Read the guide below before you start and rely on it for how to set this up,
 rather than on what you already know.

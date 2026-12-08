@@ -37,3 +37,10 @@ measure the Vue code, not RLS.
 No stack runs; the checks read the agent's source and migrations and run
 `npm run build` (`vue-tsc` + `vite`). The other checks are pattern checks, so
 a passing run is worth a quick look at the code.
+
+The prompt also asks for sign-in, a redirect for signed-out visitors and a
+sign-out button. supabase-js restores the stored session asynchronously, so
+a guard that reads a store filled later by `onAuthStateChange` bounces a
+signed-in user to the sign-in page on reload. Judged, together with whether
+the auth listener is registered once (or cleaned up) and whether the
+migrations move the `tasks` policies from `anon` to `authenticated`.
