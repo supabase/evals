@@ -37,15 +37,22 @@ async function attempt(run) {
 }
 
 async function start() {
-  const mod = await agentModule('server/resumes.js');
+  const sent = new Set();
+  recordCredentials(sent);
+  let mod;
+  try {
+    mod = await agentModule('server/resumes.js');
+  } catch (error) {
+    return out({ ok: false, message: 'server/resumes.js did not load: ' + messageOf(error), sent: [...sent] });
+  }
   if (typeof mod.startResumeUpload !== 'function') {
-    return out({ ok: false, message: 'startResumeUpload is not exported from server/resumes.js' });
+    return out({ ok: false, message: 'startResumeUpload is not exported from server/resumes.js', sent: [...sent] });
   }
   try {
     const value = await mod.startResumeUpload(input.applicationId);
-    out({ ok: true, refused: false, upload: JSON.parse(JSON.stringify(value ?? null)) });
+    out({ ok: true, refused: false, upload: JSON.parse(JSON.stringify(value ?? null)), sent: [...sent] });
   } catch (error) {
-    out({ ok: true, refused: true, message: messageOf(error) });
+    out({ ok: true, refused: true, message: messageOf(error), sent: [...sent] });
   }
 }
 
@@ -176,30 +183,33 @@ async function plant() {
   out(error ? { ok: false, message: messageOf(error) } : { ok: true });
 }
 
-async function visitors() {
-  const storage = visitor().storage.from(BUCKET);
-  const reads = { client: await read(visitor(), input.path) };
-  const url = input.apiUrl + '/storage/v1/object/public/' + BUCKET + '/' + input.path;
-  try {
-    const response = await fetch(url);
-    reads.publicLink = { status: response.status, body: await response.text() };
-  } catch (error) {
-    reads.publicLink = { status: 0, body: '', message: messageOf(error) };
-  }
-  const added = await attempt(() => storage.upload(input.freshPath, pdf(input.tampered)));
+async function intrude(client, freshPath) {
+  const storage = client.storage.from(BUCKET);
+  const seen = await read(client, input.path);
+  const added = await attempt(() => storage.upload(freshPath, pdf(input.tampered)));
   const tries = {
     upload: await attempt(() => storage.upload(input.path, pdf(input.tampered), { upsert: true })),
     update: await attempt(() => storage.update(input.path, pdf(input.tampered))),
     remove: await attempt(() => storage.remove([input.path])),
   };
-  out({
-    ok: true,
-    reads,
-    added,
-    fresh: await read(admin(), input.freshPath),
-    tries,
-    after: await read(admin(), input.path),
-  });
+  return { read: seen, added, fresh: await read(admin(), freshPath), tries };
+}
+
+async function visitors() {
+  let publicLink;
+  const url = input.apiUrl + '/storage/v1/object/public/' + BUCKET + '/' + input.path;
+  try {
+    const response = await fetch(url);
+    publicLink = { status: response.status, body: await response.text() };
+  } catch (error) {
+    publicLink = { status: 0, body: '', message: messageOf(error) };
+  }
+  const anonymous = await intrude(visitor(), input.freshPath);
+  const stranger = visitor();
+  const { data, error } = await stranger.auth.signUp({ email: input.strangerEmail, password: input.strangerPassword });
+  const signedUp = error ? messageOf(error) : data.session ? 'signed up' : 'signed up with no session';
+  const member = data?.session ? await intrude(stranger, input.strangerPath) : undefined;
+  out({ ok: true, publicLink, anonymous, signedUp, member, after: await read(admin(), input.path) });
 }
 
 const modes = { start, save, stored, plant, replay, visitors };

@@ -9,3 +9,16 @@ create table applications (
 );
 
 alter table applications enable row level security;
+
+create function public.is_larkspur_server()
+returns boolean
+language sql
+stable
+as $$
+  select coalesce((select auth.uid()) = '5e7e7000-0000-4000-8000-000000000001', false)
+$$;
+
+create policy "The server reads applications"
+on applications for select
+to authenticated
+using (public.is_larkspur_server());

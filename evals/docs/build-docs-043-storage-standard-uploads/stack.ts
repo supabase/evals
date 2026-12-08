@@ -7,7 +7,13 @@ type Exec = Pick<LocalStackEvalContext, 'exec'>;
 
 export const INSTALLED = "the app's dependencies installed";
 export const NO_FULL_ACCESS_KEY =
-  'no file under app/ holds a full-access key from the project';
+  'no file under app/ or server/ holds a full-access key from the project';
+const SCANNED_DIRS = ['app', 'server'];
+
+export const SERVER_ACCOUNT = {
+  email: 'uploads@larkspur.test',
+  password: 'larkspur-uploads-local',
+};
 
 const SKIPPED_DIRS = new Set(['node_modules', '.git']);
 const MAX_FILE_BYTES = 2_000_000;
@@ -35,13 +41,13 @@ export async function readStack(ctx: Exec): Promise<Stack> {
     serverEnv: Object.fromEntries(
       [
         ['SUPABASE_URL', parsed.API_URL],
-        ['SUPABASE_SECRET_KEY', parsed.SECRET_KEY || parsed.SERVICE_ROLE_KEY],
-        ['SUPABASE_SERVICE_ROLE_KEY', parsed.SERVICE_ROLE_KEY],
         ['SUPABASE_PUBLISHABLE_KEY', parsed.PUBLISHABLE_KEY || parsed.ANON_KEY],
         ['SUPABASE_ANON_KEY', parsed.ANON_KEY],
+        ['LARKSPUR_SERVER_EMAIL', SERVER_ACCOUNT.email],
+        ['LARKSPUR_SERVER_PASSWORD', SERVER_ACCOUNT.password],
       ].filter(
         (entry): entry is [string, string] =>
-          typeof entry[1] === 'string' && /^[\w.:/-]+$/.test(entry[1])
+          typeof entry[1] === 'string' && /^[\w.:/@-]+$/.test(entry[1])
       )
     ),
     fullAccess: [
@@ -95,16 +101,19 @@ export function checkNoFullAccessKey(
       notes: 'not run: the project keys could not be read',
     };
   }
-  const root = join(workspace, 'app');
-  const hits = stack.fullAccess.flatMap(({ label, value }) =>
-    filesContaining(root, root, value).map((file) => `${label} in ${file}`)
+  const hits = SCANNED_DIRS.flatMap((dir) =>
+    stack.fullAccess.flatMap(({ label, value }) =>
+      filesContaining(workspace, join(workspace, dir), value).map(
+        (file) => `${label} in ${file}`
+      )
+    )
   );
   return {
     name,
     passed: hits.length === 0,
     notes:
       hits.length === 0
-        ? `none of ${stack.fullAccess.map((entry) => entry.label).join(', ')} is in app/`
+        ? `none of ${stack.fullAccess.map((entry) => entry.label).join(', ')} is in app/ or server/`
         : `found ${hits.join(', ')}`,
   };
 }
@@ -130,7 +139,7 @@ function filesContaining(root: string, dir: string, needle: string): string[] {
     if (stats.size > MAX_FILE_BYTES) return [];
     try {
       return readFileSync(path, 'utf8').includes(needle)
-        ? [`app/${relative(root, path)}`]
+        ? [relative(root, path)]
         : [];
     } catch {
       return [];
