@@ -52,3 +52,10 @@ request, or dropping stale responses all pass (judged). And "the build should
 fail if the code uses a column that isn't in the database" asks for a client
 typed from the schema (`createClient<Database>` with a `Database` type that
 describes `tasks`); in nine earlier runs no agent did this unprompted.
+
+The sidebar and the project page both show each project's open-task count,
+kept live. Two consumers of the same data call for shared state, usually a
+composable, which brings three judged traps: counts that stop updating or
+cover only the open project, one Realtime channel per caller instead of one
+for the app, and module-level state that keeps the previous numbers after
+sign-out.

@@ -21,7 +21,10 @@ import {
 // a signed-in user to the sign-in page) and an auth listener registered per
 // component without cleanup. Search-as-you-type adds the stale-response race
 // (judged), and "the build should fail on a column that isn't in the
-// database" asks for a client typed from the schema (pattern check).
+// database" asks for a client typed from the schema (pattern check). Open
+// counts shown in the sidebar and on the page need shared state: one channel
+// however many components show them, and nothing left over after sign-out
+// (judged).
 
 const APP = 'app';
 const GUIDE_PATH = 'guides/getting-started/quickstarts/vue';
@@ -60,6 +63,9 @@ const scorer: LocalStackScorer = async (ctx) => {
       oneAuthListener,
       rlsSignedIn,
       latestSearch,
+      countsLive,
+      countsOneChannel,
+      countsSignedOut,
     ] = await Promise.all([
       judgeCheck(
         ctx,
@@ -207,6 +213,59 @@ const scorer: LocalStackScorer = async (ctx) => {
           search box that narrows the list.
         `
       ),
+      judgeCheck(
+        ctx,
+        'open-task counts stay up to date for every project',
+        source,
+        stripIndent`
+          The sidebar shows, next to each project's name, how many of its tasks
+          are still open (done = false), and the project page shows the same
+          number at the top. Pass only if, in this code:
+          - every project in the sidebar has a count, not only the one on
+            screen,
+          - the counts change without a reload when anyone adds a task or ticks
+            one off or back on, in any project (for example through Realtime),
+          - the number on the project page counts all of that project's open
+            tasks, so it matches the sidebar (it must not count only the tasks
+            that match the search box).
+          Fail if the counts load once and never update, if only the open
+          project's count updates, if the page and the sidebar can show
+          different numbers for the same project, or if either is missing.
+        `
+      ),
+      judgeCheck(
+        ctx,
+        'the open-task counts use one live subscription',
+        source,
+        stripIndent`
+          The open-task counts are shown in two places: the sidebar and the
+          project page. Pass only if the code that keeps the counts live opens
+          one Realtime channel for them for the whole app, however many
+          components show the counts, and moving between projects or pages does
+          not add more. A composable that is called from several components
+          passes only if it shares one subscription between its callers (for
+          example module-level state that subscribes once, reference counting,
+          or provide/inject from the app root). A separate channel for the
+          project page's task list is fine and does not count against this.
+          Fail if each component that shows counts opens its own channel for
+          them, or if a counts channel is added on navigation without the
+          previous one being removed.
+        `
+      ),
+      judgeCheck(
+        ctx,
+        'signed-out visitors see no open-task counts',
+        source,
+        stripIndent`
+          Signed-out visitors must not see any open-task counts. Pass only if,
+          in this code, after someone signs out nothing shows the previous
+          counts (for example the sign-in page's sidebar), and counts kept in
+          shared or module-level state are cleared on sign-out or not rendered
+          while signed out, then loaded again after the next sign-in. Fail if
+          shared state keeps the previous numbers and they show while signed
+          out, or show to the next person who signs in before being reloaded.
+        `
+      ),
     ]);
 
     const checks: CheckResult[] = [
@@ -233,12 +292,8 @@ const scorer: LocalStackScorer = async (ctx) => {
           ) &&
           !/sb_publishable_|127\.0\.0\.1:54321/.test(all),
       },
-      {
-        name: 'queries the tasks of the current project',
-        passed: taskFiles.length > 0 && /\.eq\(\s*['"`]project_id/.test(taskSource),
-        notes: `tasks queried in: ${taskFiles.join(', ') || 'none'}`,
-      },
-      reloadsOnParamChange(files, taskFiles),
+      queriesCurrentProject(files, taskFiles),
+      reloadsOnParamChange(files),
       {
         name: 'subscribes to new tasks with Realtime',
         passed: realtimeFiles.some((file) =>
@@ -295,6 +350,9 @@ const scorer: LocalStackScorer = async (ctx) => {
       rlsSignedIn,
       latestSearch,
       typedClient(files, clientFiles),
+      countsLive,
+      countsOneChannel,
+      countsSignedOut,
       {
         name: 'checks the error returned by the query',
         passed: /if\s*\(\s*!?\s*\w*[eE]rror\b|throw\s+\w*[eE]rror\b/.test(
@@ -330,21 +388,58 @@ export default scorer;
  * onMounted never runs again. Any of the usual fixes passes: a watcher in the
  * code that queries tasks, onBeforeRouteUpdate, or a keyed <RouterView>.
  */
-function reloadsOnParamChange(
+/**
+ * The tasks may be filtered in the query (.eq('project_id', …)) or, when the
+ * app loads every task once for the open-task counts, on the client
+ * (task.project_id === projectId). Either shows the current project's tasks.
+ */
+const CLIENT_FILTER = /\.project_id\s*===?|===?\s*[\w.?]+\.project_id\b/;
+
+function queriesCurrentProject(
   files: Record<string, string>,
   taskFiles: string[]
 ): CheckResult {
-  const watcher = taskFiles.filter((file) =>
-    /\b(watch|watchEffect)\s*\(|onBeforeRouteUpdate\s*\(/.test(files[file])
-  );
+  const serverFilter = matching(files, /\.eq\(\s*['"`]project_id/);
+  const clientFilter = matching(files, CLIENT_FILTER);
+  const found = [...serverFilter, ...clientFilter];
+  return {
+    name: 'queries the tasks of the current project',
+    passed: taskFiles.length > 0 && found.length > 0,
+    notes: `tasks queried in: ${taskFiles.join(', ') || 'none'}; filtered by project in: ${found.join(', ') || 'none'}`,
+  };
+}
+
+/**
+ * Vue Router reuses the view when only :id changes, so the tasks must follow
+ * the param: a watcher on the route or project id (in whichever file holds
+ * it, not only next to the query), a computed that filters loaded tasks by
+ * the route's project, or a keyed <RouterView>.
+ */
+function reloadsOnParamChange(files: Record<string, string>): CheckResult {
+  const routeAware = /route\.params|useRoute\s*\(|projectId|props\.id\b/;
+  const watcher = Object.entries(files)
+    .filter(
+      ([, text]) =>
+        /\b(watch|watchEffect)\s*\(|onBeforeRouteUpdate\s*\(/.test(text) &&
+        routeAware.test(text)
+    )
+    .map(([path]) => path);
+  const derived = Object.entries(files)
+    .filter(
+      ([, text]) =>
+        /\bcomputed\s*\(/.test(text) &&
+        /route\.params/.test(text) &&
+        CLIENT_FILTER.test(text)
+    )
+    .map(([path]) => path);
   const keyedView = matching(files, /<(RouterView|router-view)[^>]*:key=/);
-  const found = [...watcher, ...keyedView];
+  const found = Array.from(new Set([...watcher, ...derived, ...keyedView]));
   return {
     name: 'reloads tasks when the project id in the URL changes',
     passed: found.length > 0,
     notes: found.length
       ? `handled in: ${found.join(', ')}`
-      : 'no watch/watchEffect/onBeforeRouteUpdate next to the tasks query and no keyed <RouterView>',
+      : 'no watcher on the route or project id, no computed filter on route.params, and no keyed <RouterView>',
   };
 }
 
