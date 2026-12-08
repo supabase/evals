@@ -1,0 +1,25 @@
+---
+stage: build
+interface: cli
+projectRunning: false
+product:
+  - database
+  - data-api
+  - realtime
+topic:
+  - sdk
+motivation: Checks whether the Vue quickstart gets an agent from an existing Vue + Vite app to working Supabase reads, the Vue counterpart of docs-nav build-nav-015 (existing React app). The quickstart only loads data once in onMounted, which breaks on routes whose params change while the component is reused (https://router.vuejs.org/guide/essentials/dynamic-matching.html#Reacting-to-Params-Changes); live updates add a Realtime channel that has to follow the project and be removed when the user leaves (https://supabase.com/docs/guides/realtime/postgres-changes).
+---
+
+I already have a Vue app built with Vite in `app/`. Each project page still
+shows placeholder tasks. I want it to show that project's real tasks from the
+`tasks` table in our Supabase project, and when I click another project in the
+sidebar, its tasks should show up. My teammates add tasks all day, so new
+ones should appear on the page without anyone refreshing. The connection
+details are already in `app/.env`.
+
+Read the guide below before you start and rely on it for how to set this up,
+rather than on what you already know.
+
+REFERENCE
+https://supabase.com/docs/guides/getting-started/quickstarts/vue.md
