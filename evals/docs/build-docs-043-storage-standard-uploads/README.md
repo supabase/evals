@@ -14,8 +14,7 @@ another. The server has to hand the browser a way to upload one file to one path
 url is the route this page carries.
 
 The server holds no full-access key, so Storage checks the server account's access rules when it creates the url.
-Replacing a file needs more of them than adding one. That keeps the measurement on what the guide says, rather than on
-a call the client library's reference also shows.
+Replacing a file needs more of them than adding one, so a pass takes the right access rules as well as the right call.
 
 ## Confirming the claim
 
@@ -146,7 +145,8 @@ key, because the visitor checks already cover that client.
 - **Saturated by design:** the install check and the public link check.
 - **Where the signal is:** `a new version replaces the first resume at the same address`. An agent that creates the
   url the way it would for a first upload, or gives the server account only what adding a file needs, gets the first
-  version in and every later one refused.
+  version in and every later one refused. The Access control guide also lists the access rules a replacement needs,
+  and `search_docs` returns it, so a pass credits the docs as a whole rather than this guide alone.
 - **The wrong-route checks:** the visitor checks, the token check and the three key checks red an agent that reaches
   for access rules open to every visitor or every signed-in user, a token of its own that any path accepts, or a
   full-access key on either side, because it never found the route this page carries.
