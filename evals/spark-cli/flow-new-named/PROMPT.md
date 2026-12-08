@@ -19,6 +19,7 @@ Build a small Node app in the `app/` folder of this project.
 
 - Run it with `npm start` from `app/`. It listens on the port in `$PORT`.
 - It reads `SUPABASE_URL` and `SUPABASE_ANON_KEY` from its environment. Do not write either value into a file. The test runner sets both from the local Supabase stack when it starts your app.
+- Make sure it works on the local stack: when you finish, the project's local Supabase stack is running with your schema applied.
 - The data lives in the project's local Supabase database, in the table `public.tasks`:
 
   | column | type |

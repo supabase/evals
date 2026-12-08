@@ -7,11 +7,19 @@ import {
 } from '../../../evals/spark-cli/lib/arm-form.js';
 import { ctxArm } from '../../../evals/spark-cli/lib/status.js';
 import { sparkArm } from './arm.js';
-import { NO_STACK_MESSAGE, sparkLifecycle } from './spark-lifecycle.js';
+import {
+  NO_STACK_MESSAGE,
+  SPARK_PROJECT_CHECK,
+  sparkLifecycle,
+} from './spark-lifecycle.js';
 
 const OK: CommandResult = { ok: true, exitCode: 0, stdout: '', stderr: '' };
 
-function recorder(armId: string, result: CommandResult = OK) {
+function recorder(
+  armId: string,
+  result: CommandResult = OK,
+  execResult: CommandResult = result
+) {
   const runs: { argv: readonly string[]; stdin?: string }[] = [];
   const execs: string[] = [];
   return {
@@ -27,7 +35,7 @@ function recorder(armId: string, result: CommandResult = OK) {
       },
       exec: async (command: string) => {
         execs.push(command);
-        return result;
+        return execResult;
       },
     },
   };
@@ -92,15 +100,38 @@ describe('sparkLifecycle', () => {
     });
     const none = recorder(
       'ns-full',
-      fail(`${NO_STACK_MESSAGE} was found for this project.`)
+      fail(`${NO_STACK_MESSAGE} was found for this project.`),
+      OK
     );
     await expect(
       sparkLifecycle(none.ctx).teardown?.()
     ).resolves.toBeUndefined();
-    const other = recorder('ns-full', fail('docker daemon not running'));
+    const other = recorder('ns-full', fail('docker daemon not running'), OK);
     await expect(sparkLifecycle(other.ctx).teardown?.()).rejects.toThrow(
       /\[spark stack destroy\] failed: docker daemon/
     );
+  });
+
+  it('teardown ignores a destroy failure when the workspace is not a Spark project', async () => {
+    const empty = recorder(
+      'flag',
+      {
+        ok: false,
+        exitCode: 1,
+        stdout: 'USAGE\n  supabase <subcommand>',
+        stderr: '',
+      },
+      {
+        ok: false,
+        exitCode: 2,
+        stdout: '',
+        stderr: 'awk: cannot open supabase/config.toml',
+      }
+    );
+    await expect(
+      sparkLifecycle(empty.ctx).teardown?.()
+    ).resolves.toBeUndefined();
+    expect(empty.execs).toEqual([SPARK_PROJECT_CHECK]);
   });
 
   it('keeps the default lifecycle for postgres and only adds prepare', async () => {

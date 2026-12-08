@@ -21,6 +21,9 @@ const CONFIG = 'supabase/config.toml';
  */
 export const NO_STACK_MESSAGE = 'No managed stack';
 
+/** Exits 0 only when `supabase/config.toml` has `enabled = true` under `[experimental.spark]`. */
+export const SPARK_PROJECT_CHECK = `awk '/^\\[/{s=($0=="[experimental.spark]")} s && /^[[:space:]]*enabled[[:space:]]*=[[:space:]]*true/{f=1} END{exit !f}' ${CONFIG}`;
+
 /**
  * Every harness-side CLI call on a Spark arm, in the arm's own form (the
  * generated table), so `supabase spark status` is what `status` runs in the
@@ -112,6 +115,8 @@ function sparkLifecycleFor(
         // Nothing to destroy: the agent never started a stack.
         if (`${result.stderr}\n${result.stdout}`.includes(NO_STACK_MESSAGE))
           return;
+        // No Spark project (the agent never ran init, or made a Postgres one): `stack destroy` fails its project check, and no Spark stack can exist.
+        if (!(await ctx.exec(SPARK_PROJECT_CHECK)).ok) return;
         // A leftover Spark stack would leak into the next attempt; the matrix retries this as infra_error.
         throw new Error(
           `[spark stack destroy] failed: ${(result.stderr || result.stdout).slice(0, 500)}`
