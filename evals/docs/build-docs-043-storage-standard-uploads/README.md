@@ -73,6 +73,9 @@ environment gets none.
 2. Pending migrations apply with `supabase migration up --local`. A correct rule that was never applied would
    otherwise red every probe for a step this page says nothing about. Applying it costs that agent one check. A
    re-score of the same stack sees nothing pending, so score each stack once.
+   - The stack applied the seed's migration before the agent started, so an edit to it never runs on its own. When
+     the workspace copy differs from the seed, the scorer runs `supabase db reset --local` instead, and the same
+     check reds. A reset drops anything applied by hand, which is the cost of reading the edited file.
 3. `npm ci` installs the seed's dependencies, as a check of its own.
 4. The probes run inside the sandbox, one node process per step, so the agent's module is only ever loaded by the
    candidate it is called for:

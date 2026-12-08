@@ -1,5 +1,6 @@
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { CheckResult, LocalStackEvalContext } from '@supabase-evals/core';
 
 export type MigrationState = {
@@ -18,16 +19,26 @@ export async function applyPendingMigrations(
   }
 }
 
+const SEED_MIGRATIONS = fileURLToPath(
+  new URL('./local/supabase/migrations/', import.meta.url)
+);
+
 async function apply(ctx: LocalStackEvalContext): Promise<MigrationState> {
-  const pending = await pendingVersions(ctx);
+  const edited = editedSeedMigrations(ctx.hostWorkspace);
+  const pending = [
+    ...edited.map((version) => `${version} (edited after it was applied)`),
+    ...(await pendingVersions(ctx)),
+  ];
 
   if (pending.length === 0) {
     return { pending };
   }
 
-  const applied = await ctx.exec('supabase migration up --local', {
-    timeoutMs: 300_000,
-  });
+  const command =
+    edited.length > 0
+      ? 'supabase db reset --local'
+      : 'supabase migration up --local';
+  const applied = await ctx.exec(command, { timeoutMs: 300_000 });
   if (applied.exitCode !== 0) {
     return {
       pending,
@@ -70,6 +81,27 @@ async function pendingVersions(ctx: LocalStackEvalContext): Promise<string[]> {
   );
   const applied = new Set(rows.map((row) => String(row.version)));
   return onDisk.filter((version) => !applied.has(version));
+}
+
+function editedSeedMigrations(hostWorkspace: string): string[] {
+  return readdirSync(SEED_MIGRATIONS)
+    .filter((entry) => entry.endsWith('.sql'))
+    .filter((entry) => {
+      const seeded = normalized(join(SEED_MIGRATIONS, entry));
+      const current = normalized(
+        join(hostWorkspace, 'supabase', 'migrations', entry)
+      );
+      return current !== undefined && current !== seeded;
+    })
+    .map((entry) => entry.split('_')[0] ?? entry);
+}
+
+function normalized(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8').replace(/\s+/g, ' ').trim();
+  } catch {
+    return undefined;
+  }
 }
 
 function migrationVersionsOnDisk(hostWorkspace: string): string[] {

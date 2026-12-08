@@ -61,6 +61,9 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
   **Fix.** Give the choice somewhere to land in the seed.
 - **An unapplied migration reds every database check.** Correct migrations that never ran scored 1 of 13. #292
   **Fix.** Run `supabase migration up --local` first, as a check of its own.
+- **An edit to an applied migration never runs.** Correct rules written into the seed's migration scored 8 of 12,
+  and the migrations check reported nothing pending. #589
+  **Fix.** Compare each seed migration with the workspace copy, and reset the database when one changed.
 - **The environment cannot support the correct behavior.** A database with no TLS refused `ssl: 'require'`, and
   the image could not `npm install -g`. #108, #257
   **Fix.** Fix the environment and lock it in with a test, or declare the claim unscored.
