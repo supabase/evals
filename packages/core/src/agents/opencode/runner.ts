@@ -23,7 +23,7 @@
 // SDK: `run --format json` emits differently shaped records than the SDK's
 // server-API `Part`/`Event` entities, so the parser stays schema-defensive.
 // See ./parser.ts.
-import type { Config, McpLocalConfig } from '@opencode-ai/sdk';
+import type { Config, McpLocalConfig, McpRemoteConfig } from '@opencode-ai/sdk';
 import type { McpServerConfig } from '../../index.js';
 import type { ModelProvider } from '../../eval-metadata.js';
 import { modelProviderSchema } from '../../eval-metadata.js';
@@ -233,7 +233,8 @@ console.log(row?.t ?? '');`;
 /**
  * opencode's `OPENCODE_CONFIG`. MCP servers map onto `{ mcp: { name: { type:
  * "local", command: [...], environment } } }` (the harness's `{command,args,env}`
- * → a single `command` array plus `environment`).
+ * → a single `command` array plus `environment`), or `{ type: "remote", url,
+ * headers }` for HTTP.
  *
  * Also disables the built-in `title` agent to avoid unnecessary calls to a
  * different vendor that aren't useful in headless mode.
@@ -242,14 +243,22 @@ console.log(row?.t ?? '');`;
 export function buildOpencodeConfig(
   servers: Record<string, McpServerConfig>
 ): string {
-  const mcp: Record<string, McpLocalConfig> = {};
+  const mcp: Record<string, McpLocalConfig | McpRemoteConfig> = {};
   for (const [name, server] of Object.entries(servers)) {
-    mcp[name] = {
-      type: 'local',
-      command: [server.command, ...(server.args ?? [])],
-      enabled: true,
-      ...(server.env ? { environment: server.env } : {}),
-    };
+    mcp[name] =
+      server.type === 'http'
+        ? {
+            type: 'remote',
+            url: server.url,
+            enabled: true,
+            ...(server.headers ? { headers: server.headers } : {}),
+          }
+        : {
+            type: 'local',
+            command: [server.command, ...(server.args ?? [])],
+            enabled: true,
+            ...(server.env ? { environment: server.env } : {}),
+          };
   }
   // Typed against opencode's own `Config` schema, so a config-shape change on a
   // CLI bump (mcp layout) fails to compile instead of silently at runtime.

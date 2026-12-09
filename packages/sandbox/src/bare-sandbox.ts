@@ -21,8 +21,7 @@ export interface BareSandboxOptions {
   skills?: readonly SkillSource[];
   /**
    * Extra host directories bind-mounted into the sandbox (read-only by
-   * default) — e.g. a local MCP server build the in-container agent must be
-   * able to launch. See `supabaseMcpServerMounts`.
+   * default), e.g. a local build an experiment's stdio MCP server launches.
    */
   mounts?: readonly SandboxMount[];
 }
