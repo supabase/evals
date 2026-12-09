@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -62,6 +64,40 @@ describe.skipIf(process.platform === 'win32')('startMcpHttpServer', () => {
     // The orphaned child stays a zombie until init reaps it.
     await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 1000 });
   }, 15_000);
+
+  it.each(['SIGINT', 'SIGTERM'] as const)(
+    'stops the server when the eval gets %s',
+    async (signal) => {
+      dir = mkdtempSync(join(tmpdir(), 'mcp-http-'));
+      const pidFile = join(dir, 'pid');
+      const server = `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); process.stderr.write('listening on http://127.0.0.1:1/mcp\\n'); setInterval(() => {}, 1000);`;
+      // Node strips the launcher's types itself, and it has no relative imports.
+      const launcher = new URL('./mcp-http-server.ts', import.meta.url).href;
+      // The eval process never closes the server, like a run cut short by Ctrl+C.
+      const evalProcess = spawn(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `import { startMcpHttpServer } from ${JSON.stringify(launcher)};
+          await startMcpHttpServer({ command: process.execPath, args: ['-e', ${JSON.stringify(server)}, '--'] });
+          console.log('ready');
+          setInterval(() => {}, 1000);`,
+        ],
+        { stdio: ['ignore', 'pipe', 'inherit'] }
+      );
+      await once(evalProcess.stdout, 'data');
+      const pid = Number(readFileSync(pidFile, 'utf8'));
+      expect(alive(pid)).toBe(true);
+
+      evalProcess.kill(signal);
+      const [, exitSignal] = await once(evalProcess, 'exit');
+      // Re-raised, so the eval still exits the way the signal asked.
+      expect(exitSignal).toBe(signal);
+      await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 1000 });
+    },
+    15_000
+  );
 
   it('redacts secrets from startup errors', async () => {
     await expect(

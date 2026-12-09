@@ -76,7 +76,7 @@ export interface LocalStackRuntimeOptions {
    * (`search_docs`), since the other groups need a platform to talk to.
    */
   mcpFeatures?: string[];
-  /** MCP branch, tag, or full commit SHA. SUPABASE_MCP_REPO_PATH takes precedence. */
+  /** MCP branch, tag, or full commit SHA. Defaults to DEFAULT_MCP_REVISION. SUPABASE_MCP_REPO_PATH takes precedence. */
   mcpRevision?: string;
   /**
    * Explicit MCP server map, keyed by name. When set it overrides the default
@@ -220,27 +220,33 @@ export function localStackRuntime(
 
       if (docker === 'available') {
         const mcp = await resolveMcpServers(options, hosted);
-        const env = await createAgentEnvironment({
-          cliVersion: version,
-          localDir,
-          skills,
-          mounts: [...(mounts ?? []), ...(mcp.mounts ?? [])],
-          env: options.env,
-          localStack: {
-            cliBuildPath: cliBuild?.path,
-            includeServices,
-            projectRunning,
-            hosted: hosted
-              ? {
-                  port: hosted.port,
-                  pgPort: hosted.pgPort,
-                  ref: hosted.ref,
-                  accessToken: hosted.accessToken,
-                }
-              : undefined,
-            skipCliInstall,
-          },
-        });
+        let env: Awaited<ReturnType<typeof createAgentEnvironment>>;
+        try {
+          env = await createAgentEnvironment({
+            cliVersion: version,
+            localDir,
+            skills,
+            mounts,
+            env: options.env,
+            localStack: {
+              cliBuildPath: cliBuild?.path,
+              includeServices,
+              projectRunning,
+              hosted: hosted
+                ? {
+                    port: hosted.port,
+                    pgPort: hosted.pgPort,
+                    ref: hosted.ref,
+                    accessToken: hosted.accessToken,
+                  }
+                : undefined,
+              skipCliInstall,
+            },
+          });
+        } catch (err) {
+          await mcp.cleanup?.();
+          throw err;
+        }
         const sandbox = env.sandbox;
 
         const session = {
@@ -261,8 +267,12 @@ export function localStackRuntime(
           exportWorkspace: (hostDir: string) =>
             sandbox.copyToHost(sandbox.workdir, hostDir),
           close: async () => {
-            await teardownSupabaseProject(sandbox);
-            await env.close();
+            try {
+              await teardownSupabaseProject(sandbox);
+              await env.close();
+            } finally {
+              await mcp.cleanup?.();
+            }
           },
         };
 
@@ -303,14 +313,20 @@ export function localStackRuntime(
       }
 
       const mcp = await resolveMcpServers(options, undefined);
-      const image = await ensureSupabaseSandboxImage();
-      const sandbox = await DockerSandbox.create({
-        image,
-        network: 'host',
-        mounts: [...(mounts ?? []), ...(mcp.mounts ?? [])],
-        mountDockerSocket: false,
-        env: options.env,
-      });
+      let sandbox: DockerSandbox;
+      try {
+        const image = await ensureSupabaseSandboxImage();
+        sandbox = await DockerSandbox.create({
+          image,
+          network: 'host',
+          mounts,
+          mountDockerSocket: false,
+          env: options.env,
+        });
+      } catch (err) {
+        await mcp.cleanup?.();
+        throw err;
+      }
 
       try {
         const installedVersion = skipCliInstall
@@ -418,10 +434,20 @@ export function localStackRuntime(
           // delegates to its own session's ensureReady.
           ensureReady: async () => {},
           // No teardownSupabaseProject: nothing can have started without Docker.
-          close: () => sandbox.stop(),
+          close: async () => {
+            try {
+              await sandbox.stop();
+            } finally {
+              await mcp.cleanup?.();
+            }
+          },
         };
       } catch (err) {
-        await sandbox.stop();
+        try {
+          await sandbox.stop();
+        } finally {
+          await mcp.cleanup?.();
+        }
         throw err;
       }
     },
@@ -618,12 +644,12 @@ export function buildToolSurfaceAddendum(
 
 /**
  * Build the MCP server map for a session. An explicit `options.mcpServers`
- * wins. Otherwise, when the eval links to a hosted project, expose a Supabase
- * MCP server pointed at the mocked hosted platform (platform-lite) — host-side,
- * reaching it on the loopback port it's published on — filtered to the
- * requested feature groups so its tools act on the linked project. With no
- * hosted project there's no platform to talk to, so fall back to the
- * platform-independent docs server (`search_docs`).
+ * wins. Otherwise start a host-side Supabase MCP server over HTTP. When the
+ * eval links to a hosted project, it points at the mocked hosted platform
+ * (platform-lite) on its loopback port, filtered to the requested feature
+ * groups so its tools act on the linked project. With no hosted project
+ * there's no platform to talk to, so fall back to the platform-independent
+ * docs server (`search_docs`). The caller stops the server with `cleanup`.
  */
 export async function resolveMcpServers(
   options: LocalStackRuntimeOptions,
@@ -632,23 +658,22 @@ export async function resolveMcpServers(
   if (options.mcpServers) return { mcpServers: options.mcpServers };
 
   const features = options.mcpFeatures ?? DEFAULT_MCP_FEATURES;
-  // Anything beyond `docs` talks to a project, so it needs a platform to point
-  // at — the mocked hosted one (platform-lite), reached host-side on the
-  // loopback port it's published on. `docs` alone runs standalone, with no
-  // context (supabaseMcpServer omits --api-url and supplies a throwaway token).
+  // `docs` alone needs no platform, so supabaseMcpServer omits --api-url and supplies a throwaway token.
   const platformDependent = features.some((feature) => feature !== 'docs');
-  const { config, mounts, repoSources } = await supabaseMcpServer({
+  const { config, repoSources, cleanup } = await supabaseMcpServer({
     features,
     revision: options.mcpRevision,
-  }).createConfig(
-    platformDependent && hosted
+  }).createConfig({
+    ...(platformDependent && hosted
       ? {
           apiUrl: `http://127.0.0.1:${hosted.port}`,
           accessToken: hosted.accessToken,
         }
-      : undefined
-  );
-  return { mcpServers: { supabase: config }, mounts, repoSources };
+      : {}),
+    // Sandboxed CLI agents reach it through host.docker.internal.
+    hostname: '0.0.0.0',
+  });
+  return { mcpServers: { supabase: config }, repoSources, cleanup };
 }
 
 /**

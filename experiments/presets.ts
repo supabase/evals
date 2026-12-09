@@ -15,16 +15,9 @@ type ExperimentPreset = Pick<
 >;
 
 const skills = ['supabase', 'supabase-postgres-best-practices'];
-// supabase/mcp main with the --http flags from supabase/mcp#680. Use the 0.22.0 release once it is on npm.
-const mcpRevision: string | undefined =
-  '627ee4968208b9ee8c4f3b23292b09e2c463d036';
 
 function defaultRuntime() {
-  return platformLiteRuntime({
-    mcpServers: [
-      supabaseMcpServer({ revision: mcpRevision, transport: 'http' }),
-    ],
-  });
+  return platformLiteRuntime({ mcpServers: [supabaseMcpServer()] });
 }
 
 export const claudeCodeOpus55 = {
@@ -33,7 +26,7 @@ export const claudeCodeOpus55 = {
     reasoningEffort: 'medium',
   }),
   runtime: defaultRuntime(),
-  localStack: localStackRuntime({ mcpRevision }),
+  localStack: localStackRuntime(),
   skills,
 } satisfies ExperimentPreset;
 
@@ -43,7 +36,7 @@ export const claudeCodeSonnet55 = {
     reasoningEffort: 'medium',
   }),
   runtime: defaultRuntime(),
-  localStack: localStackRuntime({ mcpRevision }),
+  localStack: localStackRuntime(),
   skills,
 } satisfies ExperimentPreset;
 
@@ -53,7 +46,7 @@ export const codexGpt6Luna = {
     reasoningEffort: 'medium',
   }),
   runtime: defaultRuntime(),
-  localStack: localStackRuntime({ mcpRevision }),
+  localStack: localStackRuntime(),
   skills,
 } satisfies ExperimentPreset;
 
@@ -70,7 +63,7 @@ export const codexGpt61Sol = {
     reasoningEffort: 'medium',
   }),
   runtime: defaultRuntime(),
-  localStack: localStackRuntime({ mcpRevision }),
+  localStack: localStackRuntime(),
   skills,
 } satisfies ExperimentPreset;
 
@@ -80,7 +73,7 @@ export const grok47 = {
     reasoningEffort: 'high',
   }),
   runtime: defaultRuntime(),
-  localStack: localStackRuntime({ mcpRevision }),
+  localStack: localStackRuntime(),
   skills,
 } satisfies ExperimentPreset;
 
@@ -89,6 +82,6 @@ export const opencodeKimiK3 = {
     model: 'moonshotai/kimi-k3',
   }),
   runtime: defaultRuntime(),
-  localStack: localStackRuntime({ mcpRevision }),
+  localStack: localStackRuntime(),
   skills,
 } satisfies ExperimentPreset;
