@@ -1110,6 +1110,24 @@ describe('VcpuQuotaStats', () => {
     });
   });
 
+  it('counts a create that got no response as a request only', () => {
+    const stats = new VcpuQuotaStats();
+    stats.record({ status: 0, vcpus: 4, pacerWaitMs: 2_000 });
+
+    const snapshot = stats.snapshot();
+    expect(snapshot).toMatchObject({
+      requests: 1,
+      created: 0,
+      rateLimited: 0,
+      allocatedVcpus: 0,
+      longestPacerWaitMs: 2_000,
+    });
+    expect(Object.fromEntries(vcpuQuotaReport(snapshot))).toMatchObject({
+      'Sandboxes created': '0',
+      'Creates rate limited (429)': '0 of 1',
+    });
+  });
+
   it('keeps the starting and highest quota limit, ignoring other quotas', () => {
     const stats = new VcpuQuotaStats();
     // 10,000 is the control-plane request limit, not the vCPU quota.

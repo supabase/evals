@@ -732,10 +732,14 @@ export class VcpuPacer {
           return;
         }
         // A reply that never comes falls back to the documented defaults.
+        let timer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
           this.#probe.answered,
-          sleep(VCPU_PROBE_TIMEOUT_MS),
+          new Promise<void>((done) => {
+            timer = setTimeout(done, VCPU_PROBE_TIMEOUT_MS);
+          }),
         ]);
+        clearTimeout(timer);
         this.#settleProbe();
         this.#refill(false);
       }
@@ -1008,6 +1012,8 @@ async function createSandbox(
       response = await baseFetch(input, init);
     } catch (error) {
       sandboxVcpuPacer.abandon();
+      // No response, so no status: counted as a request, not as a create or a 429.
+      sandboxVcpuStats.record({ status: 0, vcpus, pacerWaitMs });
       throw error;
     }
     const limit = getHeaderNumber(response.headers, 'X-RateLimit-Limit');
