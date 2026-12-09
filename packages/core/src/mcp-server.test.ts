@@ -226,6 +226,63 @@ describe('supabaseMcpServer().createConfig', () => {
       rmSync(linkDir, { recursive: true, force: true });
     }
   });
+
+  it('passes --experimental-apps to local stdio server when experimentalApps is true', async () => {
+    clearEnv();
+    vi.stubEnv('SUPABASE_MCP_REPO_PATH', fixtureDir);
+    const { config, mounts } = await supabaseMcpServer({
+      experimentalApps: true,
+    }).createConfig({
+      apiUrl: 'http://127.0.0.1:54321',
+      accessToken: 'secret-tok',
+    });
+    expect(config.command).toBe('node');
+    expect(config.args?.[0]).toBe(fixtureEntry);
+    expect(config.args).toContain('--experimental-apps');
+    expect(config.args).toContain('--api-url');
+    expect(config.args).toContain('http://127.0.0.1:54321');
+    expect(mounts).toEqual([
+      { hostPath: realpathSync(fixtureDir), readonly: true },
+    ]);
+    expect(config.env?.NODE_OPTIONS).toContain('http://127.0.0.1%3A54321');
+
+    const rewritten = rewriteLoopback({ 'supabase-mcp': config });
+    expect(rewritten['supabase-mcp']?.args).toContain(
+      'http://host.docker.internal:54321'
+    );
+    expect(rewritten['supabase-mcp']?.env?.NODE_OPTIONS).toContain(
+      'http://host.docker.internal%3A54321'
+    );
+  });
+
+  it('passes --experimental-apps to npx when experimentalApps is true', async () => {
+    clearEnv();
+    const { config, mounts } = await supabaseMcpServer({
+      version: '0.18.0',
+      experimentalApps: true,
+    }).createConfig({
+      apiUrl: 'http://127.0.0.1:54321',
+    });
+    expect(config.command).toBe('npx');
+    expect(config.args?.[0]).toBe('@supabase/mcp-server-supabase@0.18.0');
+    expect(config.args).toContain('--experimental-apps');
+    expect(mounts).toBeUndefined();
+  });
+
+  it('passes full package URLs directly to npx -y when version is a preview URL', async () => {
+    clearEnv();
+    const previewUrl =
+      'https://pkg.pr.new/@supabase/mcp-server-supabase@6fe2402';
+    const { config } = await supabaseMcpServer({
+      version: previewUrl,
+      experimentalApps: true,
+    }).createConfig({
+      apiUrl: 'http://127.0.0.1:54321',
+    });
+    expect(config.command).toBe('npx');
+    expect(config.args?.slice(0, 2)).toEqual(['-y', previewUrl]);
+    expect(config.args).toContain('--experimental-apps');
+  });
 });
 
 describe('supabaseMcpServer feedback redirect', () => {
