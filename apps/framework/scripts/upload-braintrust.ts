@@ -26,14 +26,16 @@ import {
   readSuiteFilters,
 } from '../lib/cli-args.js';
 import {
-  collectResultFiles,
+  findResultPaths,
   loadExperimentMetadata,
   readPrompt,
+  readResultFiles,
   ROOT,
   type ExperimentMetadata,
   type PromptData,
+  type ResultFile,
 } from '../lib/result-files.js';
-import type { Span } from 'braintrust';
+import type { BraintrustState, Span } from 'braintrust';
 
 const rawArgs = process.argv.slice(2);
 const EXPERIMENT_FILTERS = readRepeatedFlag(rawArgs, 'experiment').map(
@@ -317,10 +319,10 @@ export function ciRunUrl() {
     : {};
 }
 
-async function collectRows(
+async function* collectGroups(
   experimentMetadata: Map<string, ExperimentMetadata>
-): Promise<Map<string, ExperimentGroup>> {
-  const files = await collectResultFiles({
+): AsyncGenerator<ExperimentGroup> {
+  const paths = await findResultPaths({
     includeExperiment: (experiment) =>
       EXPERIMENT_FILTERS.length === 0 ||
       EXPERIMENT_FILTERS.includes(normalizeExperimentName(experiment)),
@@ -328,15 +330,31 @@ async function collectRows(
       SUITE_FILTERS.length === 0 || SUITE_FILTERS.includes(suite),
     includeEval: (evalId) =>
       EVAL_FILTERS.length === 0 || EVAL_FILTERS.includes(evalId),
-    onUnparseable: (sourcePath, message) =>
-      console.warn(`⚠️  skipping ${sourcePath}: ${message}`),
   });
-
   const promptCache = new Map<string, PromptData>();
-  // One Braintrust experiment per experiment file and suite.
-  const byExperiment = new Map<string, ExperimentGroup>();
+  // A prompt can move suites, so group paths by experiment name first.
+  const pathsByExperiment = new Map<string, typeof paths>();
+  for (const path of paths) {
+    const experimentPaths = pathsByExperiment.get(path.experiment) ?? [];
+    experimentPaths.push(path);
+    pathsByExperiment.set(path.experiment, experimentPaths);
+  }
+  for (const experimentPaths of pathsByExperiment.values()) {
+    const files = readResultFiles(experimentPaths, (sourcePath, message) =>
+      console.warn(`⚠️  skipping ${sourcePath}: ${message}`)
+    );
+    yield* await loadExperimentGroups(files, experimentMetadata, promptCache);
+  }
+}
 
-  for (const { result, sourcePath, absolutePath } of files) {
+async function loadExperimentGroups(
+  files: AsyncIterable<ResultFile>,
+  experimentMetadata: Map<string, ExperimentMetadata>,
+  promptCache: Map<string, PromptData>
+): Promise<Iterable<ExperimentGroup>> {
+  const bySuite = new Map<EvalSuite, ExperimentGroup>();
+
+  for await (const { result, sourcePath, absolutePath } of files) {
     if (!promptCache.has(result.eval)) {
       promptCache.set(result.eval, await readPrompt(result.eval));
     }
@@ -433,16 +451,15 @@ async function collectRows(
       ),
     };
 
-    const key = `${suite}::${result.experiment}`;
-    const group = byExperiment.get(key) ?? {
+    const group = bySuite.get(suite) ?? {
       experiment: result.experiment,
       suite,
       rows: [],
     };
     group.rows.push(row);
-    byExperiment.set(key, group);
+    bySuite.set(suite, group);
   }
-  return byExperiment;
+  return bySuite.values();
 }
 
 /**
@@ -764,34 +781,43 @@ async function main() {
   }
 
   const experimentMetadata = await loadExperimentMetadata();
-  const byExperiment = await collectRows(experimentMetadata);
-  if (byExperiment.size === 0) {
-    console.log('No matching results to upload.');
-    return;
-  }
-
   const info = repoInfo();
   // Distinguishes repeated runs on the same branch.
   const runId = randomUUID();
   // Shared so every experiment in one upload carries the same time.
   const stamp = utcStamp(new Date());
 
-  if (DRY) {
-    for (const { experiment, suite, rows } of byExperiment.values()) {
+  const braintrust = DRY ? undefined : await import('braintrust');
+  let state: BraintrustState | undefined;
+  let publishError: { cause: unknown } | undefined;
+  const onFlushError = (cause: unknown) => {
+    publishError ??= { cause };
+  };
+  let matched = false;
+  let runUrl: string | undefined;
+  // https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#adding-a-job-summary
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+
+  for await (const { experiment, suite, rows } of collectGroups(
+    experimentMetadata
+  )) {
+    matched = true;
+    if (!braintrust) {
       const evals = new Set(rows.map((row) => row.evalId)).size;
       console.log(
         `${suite}: ${experiment}: ${rows.length} row(s), ${evals} eval(s)`
       );
+      continue;
     }
-    return;
-  }
 
-  const { Attachment, init, flush } = await import('braintrust');
-  const uploaded: { name: string; url: string }[] = [];
-
-  for (const { experiment, suite, rows } of byExperiment.values()) {
+    state ??= await braintrust.loginToState({
+      disableSpanCache: true,
+      onFlushError,
+    });
     const meta = experimentMetadata.get(`${suite}/${experiment}`);
-    const bt = init({
+    const bt = braintrust.init({
+      state,
+      setCurrent: false,
       projectId,
       experiment: experimentName(experiment, suite, info?.commit, stamp),
       repoInfo: info,
@@ -828,7 +854,8 @@ async function main() {
           ...row.metadata,
           ...(row.sessionArchivePath
             ? {
-                session_archive: new Attachment({
+                session_archive: new braintrust.Attachment({
+                  state,
                   data: row.sessionArchivePath,
                   filename: 'session-archive.tar.gz',
                   contentType: 'application/gzip',
@@ -842,38 +869,46 @@ async function main() {
       root.end(row.endTime ? { endTime: row.endTime } : undefined);
     }
 
+    await bt.flush();
+    if (publishError) {
+      throw new Error(
+        `Failed to upload ${suite}/${experiment} to Braintrust`,
+        publishError
+      );
+    }
     const summary = await bt.summarize({ summarizeScores: false });
     console.log(`✅ ${summary.experimentName} → ${summary.experimentUrl}`);
-    if (summary.experimentUrl) {
-      uploaded.push({
-        name: summary.experimentName,
-        url: summary.experimentUrl,
-      });
+    if (!summary.experimentUrl) {
+      continue;
+    }
+    if (!runUrl) {
+      runUrl = runViewUrl(summary.experimentUrl, runId);
+      console.log(`🔗 Braintrust run → ${runUrl}`);
+      if (summaryPath) {
+        // Manual runs get PR_URLS from eval-refresh.yml's branch lookup.
+        const { pr_url } = prUrl();
+        const prUrls = pr_url
+          ? [pr_url]
+          : (process.env.PR_URLS?.split(' ').filter(Boolean) ?? []);
+        const lines = [
+          ...relatedPrLines(prUrls),
+          `**Braintrust experiments:** [(view all)](${runUrl})`,
+          '',
+          '',
+        ];
+        await appendFile(summaryPath, lines.join('\n'));
+      }
+    }
+    if (summaryPath) {
+      await appendFile(
+        summaryPath,
+        `- [${summary.experimentName}](${summary.experimentUrl})\n`
+      );
     }
   }
 
-  await flush();
-  const [first] = uploaded;
-  if (!first) {
-    return;
-  }
-  const runUrl = runViewUrl(first.url, runId);
-  console.log(`🔗 All experiments in this run → ${runUrl}`);
-  // https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#adding-a-job-summary
-  if (process.env.GITHUB_STEP_SUMMARY) {
-    // Manual runs get PR_URLS from eval-refresh.yml's branch lookup.
-    const { pr_url } = prUrl();
-    const prUrls = pr_url
-      ? [pr_url]
-      : (process.env.PR_URLS?.split(' ').filter(Boolean) ?? []);
-    const lines = [
-      ...relatedPrLines(prUrls),
-      `**Braintrust experiments:** [(view all)](${runUrl})`,
-      '',
-      ...uploaded.map(({ name, url }) => `- [${name}](${url})`),
-      '',
-    ];
-    await appendFile(process.env.GITHUB_STEP_SUMMARY, lines.join('\n'));
+  if (!matched) {
+    console.log('No matching results to upload.');
   }
 }
 
