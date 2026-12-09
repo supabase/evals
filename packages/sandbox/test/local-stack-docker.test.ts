@@ -233,31 +233,49 @@ describe('resolveMcpServers', () => {
     ).resolves.toEqual({ mcpServers: {} });
   });
 
-  it('falls back to a single docs-only supabase server', async () => {
-    const servers = await resolveMcpServers({}, undefined);
-    expect(Object.keys(servers.mcpServers)).toEqual(['supabase']);
-  });
-
-  it('passes the revision and retains its mount and resolved SHA', async () => {
-    const config = { command: 'node', args: ['/mcp/dist/cli.js'] };
-    const mounts = [{ hostPath: '/mcp', readonly: true }];
+  function mockServer() {
+    const config = {
+      type: 'http' as const,
+      url: 'http://127.0.0.1:4321/mcp',
+      headers: { Authorization: 'Bearer t' },
+    };
+    const cleanup = vi.fn(async () => {});
     const repoSources = {
       'supabase/mcp': { revision: 'feature/docs', commitSha: 'a'.repeat(40) },
     };
-    const server = vi.spyOn(core, 'supabaseMcpServer').mockReturnValue({
-      name: 'supabase',
-      createConfig: async () => ({ config, mounts, repoSources }),
-    });
+    const createConfig = vi.fn(async () => ({ config, cleanup, repoSources }));
+    const server = vi
+      .spyOn(core, 'supabaseMcpServer')
+      .mockReturnValue({ name: 'supabase', createConfig });
+    return { config, cleanup, repoSources, createConfig, server };
+  }
+
+  it('starts a docs-only server that sandboxed agents can reach', async () => {
+    const { config, cleanup, repoSources, createConfig, server } = mockServer();
     await expect(
       resolveMcpServers({ mcpRevision: 'feature/docs' })
     ).resolves.toEqual({
       mcpServers: { supabase: config },
-      mounts,
       repoSources,
+      cleanup,
     });
     expect(server).toHaveBeenCalledWith({
       features: ['docs'],
       revision: 'feature/docs',
+    });
+    expect(createConfig).toHaveBeenCalledWith({ hostname: '0.0.0.0' });
+  });
+
+  it('points platform features at the hosted project', async () => {
+    const { createConfig } = mockServer();
+    await resolveMcpServers({ mcpFeatures: ['docs', 'database'] }, {
+      port: 5000,
+      accessToken: 'sbp_t',
+    } as Parameters<typeof resolveMcpServers>[1]);
+    expect(createConfig).toHaveBeenCalledWith({
+      apiUrl: 'http://127.0.0.1:5000',
+      accessToken: 'sbp_t',
+      hostname: '0.0.0.0',
     });
   });
 });

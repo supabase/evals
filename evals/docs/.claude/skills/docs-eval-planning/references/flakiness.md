@@ -8,8 +8,8 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 ## False green: the check passes broken work
 
 - **A static scan cannot close a class.** Six key-name patterns missed two more, and `export`, a computed
-  `envPrefix`, a renamed variable, a wrapper function, or a compose setting outside `environment:` slipped past a
-  literal read. #168, #212, #591
+  `envPrefix`, a renamed variable, a wrapper function, an import from outside the scanned folder, or a compose
+  setting outside `environment:` slipped past a literal read. #168, #212, #589, #591
   **Fix.** Whitelist what the project was given and fail the rest, or probe behavior instead.
 - **A check reads one place and claims all of them.** It read `sites[0]`, one of five email templates, one
   marked column, the one refreshed column, tables without materialized views and argument defaults, or the
@@ -35,7 +35,9 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 - **A check that mirrors a lint copies its blind spots.** `unindexed_foreign_keys` skips `extensions`, so moving
   tables there cleared every finding. #523
   **Fix.** Require the seeded tables to be ordinary tables in `public` first.
-- **A stated rule has no check.** A prompt rule, and a seed rule against codes in an email, had none. #168, #528
+- **A stated rule has no check.** A prompt rule, and a seed rule against codes in an email, had none. A server
+  that decides which application gets a file was checked only against an unknown application, so a token it signed
+  for any path passed. #168, #528, #589
   **Fix.** Assert every rule the prompt and seed state, or name it out of scope in the README.
 - **A text check reads the `<head>`.** `<title>` text satisfied a heading check. #528
   **Fix.** Read only the body.
@@ -63,8 +65,12 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
   **Fix.** Give the choice somewhere to land in the seed.
 - **An unapplied migration reds every database check.** Correct migrations that never ran scored 1 of 13. #292
   **Fix.** Run `supabase migration up --local` first, as a check of its own.
-- **The environment cannot support the correct behavior.** A database with no TLS refused `ssl: 'require'`, and
-  the image could not `npm install -g` or run `openssl`. #108, #257, #591
+- **An edit to an applied migration never runs.** Correct rules written into the seed's migration scored 8 of 12,
+  and the migrations check reported nothing pending. #589
+  **Fix.** Compare each seed migration with the workspace copy, and reset the database when one changed.
+- **The environment cannot support the correct behavior.** A database with no TLS refused `ssl: 'require'`, the
+  image could not `npm install -g` or run `openssl`, and browser code run in plain Node loaded `tus-js-client`'s
+  Node build, which refuses a `File`. #108, #257, #589, #591
   **Fix.** Fix the environment and lock it in with a test, or declare the claim unscored.
 - **The pinned CLI decides the verdict.** Checks scored the keys a runtime hands a function, or the CLI's default
   email subjects. #212, #218, #528
@@ -103,6 +109,9 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 
 ## Crashes and contamination
 
+- **Agent output can pose as the probe's result.** A probe that parses its last `{` line reads a JSON log the
+  agent's code prints after the probe's own. #589
+  **Fix.** Prefix the probe's result line with a marker and parse only that line.
 - **A throw collapses the result.** An uncaught insert cut 35 checks to one, `new URL` threw on a refused url,
   and one identity's stack overflow killed the shared probe process. #168, #475, #563
   **Fix.** Return errors as checks, parse agent urls with `URL.canParse` first, and run each identity's probe in
@@ -131,6 +140,9 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
   **Fix.** Set the key first.
 - **A stale local `VERCEL_OIDC_TOKEN` fails every sandbox create.** #192
   **Fix.** Unset the local token.
+- **`supabase status` reports no keys while `gotrue` is stopped.** Dropping `gotrue` from `services` lost every
+  probe in two of three runs, and the agents could not read the keys either. #589
+  **Fix.** Keep `gotrue` in `services` whenever the scorer or the agent reads a key.
 - **`ctx.stackStatus()` throws unless three values are present.** #261
   **Fix.** Read `supabase status` directly and accept `PUBLISHABLE_KEY` or `ANON_KEY`.
 - **`API_URL` without `postgrest` depends on the CLI version.** `[gotrue, kong]` had none, and

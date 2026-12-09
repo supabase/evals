@@ -338,6 +338,7 @@ describe.runIf(process.env.SANDBOX_DOCKER_TESTS)(
         // project without Docker.
         const session = await localStackRuntime({
           docker: 'no-daemon',
+          mcpServers: {},
         }).startSession({ agent: 'ai-sdk', projectRunning: false });
         try {
           const stat = await session.scoringContext.exec(
@@ -375,6 +376,7 @@ describe.runIf(process.env.SANDBOX_DOCKER_TESTS)(
       async () => {
         const session = await localStackRuntime({
           docker: 'no-daemon',
+          mcpServers: {},
         }).startSession({ agent: 'ai-sdk', projectRunning: false });
         try {
           // /home/node/.npm-global/bin is first on SANDBOX_PATH and writable

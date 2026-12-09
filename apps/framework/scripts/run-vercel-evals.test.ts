@@ -37,6 +37,9 @@ import {
   type EvalPair,
   sparkWarpMdm,
   VcpuPacer,
+  VcpuQuotaStats,
+  isRateLimitedTooOften,
+  vcpuQuotaReport,
 } from './run-vercel-evals.js';
 
 vi.mock('@supabase-evals/sandbox', () => ({ resolveCliVersion: vi.fn() }));
@@ -854,6 +857,13 @@ function queueSandboxes(pacer: VcpuPacer, count: number, responseMs?: number) {
   return { grants, done };
 }
 
+/** A pacer past its cold start, running on the documented starting rate. */
+function probedPacer(): VcpuPacer {
+  const pacer = new VcpuPacer();
+  pacer.sync(200);
+  return pacer;
+}
+
 /** Time of the next sandbox-sized grant, within a minute. */
 async function nextGrantAt(pacer: VcpuPacer): Promise<number> {
   const { grants, done } = queueSandboxes(pacer, 1);
@@ -867,7 +877,7 @@ describe('VcpuPacer', () => {
   afterEach(() => vi.useRealTimers());
 
   it('paces a full refresh (420 x 4 vCPU) within the quota ramp', async () => {
-    const pacer = new VcpuPacer();
+    const pacer = probedPacer();
     const { grants, done } = queueSandboxes(pacer, 420);
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     await done;
@@ -896,7 +906,7 @@ describe('VcpuPacer', () => {
   });
 
   it('restarts at the starting rate after the quota hold expires', async () => {
-    const pacer = new VcpuPacer();
+    const pacer = probedPacer();
     const wave = queueSandboxes(pacer, 420);
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     await wave.done;
@@ -905,11 +915,15 @@ describe('VcpuPacer', () => {
     const start = Date.now();
     const { grants } = queueSandboxes(pacer, 100);
     await vi.advanceTimersByTimeAsync(0);
+    // A cold start again: one create goes first, and its reply opens the rest.
+    expect(grants).toHaveLength(1);
+    pacer.sync(201, 150, 150 - SANDBOX_VCPUS);
+    await vi.advanceTimersByTimeAsync(0);
     expect(grants.filter((at) => at === start)).toHaveLength(30);
   });
 
   it("recomputes a queued request's reserve after a 429", async () => {
-    const pacer = new VcpuPacer();
+    const pacer = probedPacer();
     const wave = queueSandboxes(pacer, 420);
     await vi.advanceTimersByTimeAsync(2 * MINUTE);
     const granted = wave.grants.length;
@@ -923,7 +937,7 @@ describe('VcpuPacer', () => {
   });
 
   it('keeps granting after the wall clock steps back', async () => {
-    const pacer = new VcpuPacer();
+    const pacer = probedPacer();
     const { grants, done } = queueSandboxes(pacer, 60);
     await vi.advanceTimersByTimeAsync(5_000);
     vi.setSystemTime(Date.now() - MINUTE);
@@ -963,5 +977,206 @@ describe('VcpuPacer', () => {
     pacer.sync(201, 150, 1_000);
     // Still waits for 4 + 30 vCPUs at 150/min after the drain.
     expect(await nextGrantAt(pacer)).toBeGreaterThanOrEqual(13_600);
+  });
+
+  it.each([
+    // The first burst leaves 20% of the starting allowance unspent.
+    { limit: 150, sandboxes: 30 },
+    { limit: 500, sandboxes: 100 },
+    { limit: 1_000, sandboxes: 200 },
+  ])(
+    'sends one create first, then opens the bucket of a $limit vCPUs/min start',
+    async ({ limit, sandboxes }) => {
+      const pacer = new VcpuPacer();
+      const { grants } = queueSandboxes(pacer, 420);
+      await vi.advanceTimersByTimeAsync(5_000);
+      // Everything else waits on the first create's reply.
+      expect(grants).toHaveLength(1);
+
+      pacer.sync(201, limit, limit - SANDBOX_VCPUS);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(grants).toHaveLength(sandboxes);
+    }
+  );
+
+  it("starts from what's left when another project has spent the quota", async () => {
+    const pacer = new VcpuPacer();
+    const { grants } = queueSandboxes(pacer, 420);
+    await vi.advanceTimersByTimeAsync(0);
+    // A 500 vCPUs/min start with 116 vCPUs already spent elsewhere, plus our 4.
+    pacer.sync(201, 500, 380);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // The next 70 creates (280 vCPUs) all fit in the 380 left, keeping the reserve.
+    expect(grants).toHaveLength(71);
+  });
+
+  it('raises the allowance only from the first reply of a cold start', async () => {
+    const pacer = new VcpuPacer();
+    await pacer.acquire(SANDBOX_VCPUS);
+    pacer.sync(201, 150, 0);
+    // The rate follows a later, higher limit, but the allowance stays drained.
+    pacer.sync(201, 500, 400);
+    // Waits for 4 + 100 vCPUs at 500/min.
+    const grantedAt = await nextGrantAt(pacer);
+    expect(grantedAt).toBeGreaterThanOrEqual(12_480);
+    expect(grantedAt).toBeLessThanOrEqual(12_482);
+  });
+
+  it.each([
+    {
+      name: 'a first reply without quota headers',
+      settle: (pacer: VcpuPacer) => pacer.sync(503),
+    },
+    {
+      name: 'a first create that failed without a reply',
+      settle: (pacer: VcpuPacer) => pacer.abandon(),
+    },
+  ])('falls back to the documented start after $name', async ({ settle }) => {
+    const pacer = new VcpuPacer();
+    const { grants } = queueSandboxes(pacer, 420);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(grants).toHaveLength(1);
+
+    settle(pacer);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(grants).toHaveLength(30);
+  });
+
+  it('stops waiting on a first create that is never answered', async () => {
+    const pacer = new VcpuPacer();
+    const { grants } = queueSandboxes(pacer, 420);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(grants).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    // The starting bucket has refilled by then, so a full first burst follows.
+    expect(grants).toHaveLength(31);
+  });
+
+  it('sends one create first again after the quota hold expires', async () => {
+    const pacer = new VcpuPacer();
+    await pacer.acquire(SANDBOX_VCPUS);
+    pacer.sync(201, 500, 496);
+    await vi.advanceTimersByTimeAsync(SANDBOX_VCPU_QUOTA.holdMs);
+
+    const { grants } = queueSandboxes(pacer, 420);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(grants).toHaveLength(1);
+    pacer.sync(201, 500, 496);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(grants).toHaveLength(100);
+  });
+});
+
+describe('VcpuQuotaStats', () => {
+  beforeEach(() => vi.useFakeTimers({ now: 0 }));
+  afterEach(() => vi.useRealTimers());
+
+  const created = { status: 201, vcpus: SANDBOX_VCPUS, pacerWaitMs: 0 };
+
+  it('reports the busiest 60s window as the peak allocation rate', () => {
+    const stats = new VcpuQuotaStats();
+    // 10 sandboxes at 0s, 20 at 30s, 5 at 60s: the first batch has left the window by then.
+    for (const [at, count] of [
+      [0, 10],
+      [30_000, 20],
+      [MINUTE, 5],
+    ]) {
+      vi.setSystemTime(at);
+      for (let index = 0; index < count; index += 1) stats.record(created);
+    }
+
+    expect(stats.snapshot()).toMatchObject({
+      requests: 35,
+      created: 35,
+      allocatedVcpus: 140,
+      peakVcpusPerMinute: 120,
+      allocationSpanMs: MINUTE,
+    });
+  });
+
+  it('counts 429s without allocating their vCPUs', () => {
+    const stats = new VcpuQuotaStats();
+    stats.record({ ...created, status: 429 });
+    stats.record({ ...created, status: 500 });
+    stats.record(created);
+
+    expect(stats.snapshot()).toMatchObject({
+      requests: 3,
+      created: 1,
+      rateLimited: 1,
+      allocatedVcpus: 4,
+    });
+  });
+
+  it('counts a create that got no response as a request only', () => {
+    const stats = new VcpuQuotaStats();
+    stats.record({ status: 0, vcpus: 4, pacerWaitMs: 2_000 });
+
+    const snapshot = stats.snapshot();
+    expect(snapshot).toMatchObject({
+      requests: 1,
+      created: 0,
+      rateLimited: 0,
+      allocatedVcpus: 0,
+      longestPacerWaitMs: 2_000,
+    });
+    expect(Object.fromEntries(vcpuQuotaReport(snapshot))).toMatchObject({
+      'Sandboxes created': '0',
+      'Creates rate limited (429)': '0 of 1',
+    });
+  });
+
+  it('keeps the starting and highest quota limit, ignoring other quotas', () => {
+    const stats = new VcpuQuotaStats();
+    // 10,000 is the control-plane request limit, not the vCPU quota.
+    for (const limit of [10_000, 150, 650, undefined, 400]) {
+      stats.record({ ...created, limit });
+    }
+
+    expect(stats.snapshot()).toMatchObject({
+      firstLimit: 150,
+      highestLimit: 650,
+    });
+  });
+
+  it('averages pacer waits over every create request', () => {
+    const stats = new VcpuQuotaStats();
+    stats.record({ ...created, pacerWaitMs: 0 });
+    stats.record({ ...created, status: 429, pacerWaitMs: 3_000 });
+    stats.record({ ...created, pacerWaitMs: 9_000 });
+
+    expect(stats.snapshot()).toMatchObject({
+      averagePacerWaitMs: 4_000,
+      longestPacerWaitMs: 9_000,
+    });
+  });
+
+  it('reports an empty run without limits', () => {
+    const snapshot = new VcpuQuotaStats().snapshot();
+    expect(snapshot).toMatchObject({ requests: 0, peakVcpusPerMinute: 0 });
+    expect(isRateLimitedTooOften(snapshot)).toBe(false);
+    expect(Object.fromEntries(vcpuQuotaReport(snapshot))).toMatchObject({
+      'Quota limit at start': 'not reported',
+      'Creates rate limited (429)': '0 of 0',
+    });
+  });
+
+  it('flags a run only when more than 10% of creates are rate limited', () => {
+    const stats = new VcpuQuotaStats();
+    for (let index = 0; index < 9; index += 1) stats.record(created);
+    stats.record({ ...created, status: 429 });
+    expect(isRateLimitedTooOften(stats.snapshot())).toBe(false);
+
+    stats.record({ ...created, status: 429 });
+    const snapshot = stats.snapshot();
+    expect(isRateLimitedTooOften(snapshot)).toBe(true);
+    expect(Object.fromEntries(vcpuQuotaReport(snapshot))).toMatchObject({
+      'Sandboxes created': '9',
+      'vCPUs allocated': '36',
+      'Peak allocation rate': '36 vCPUs/min',
+      'Creates rate limited (429)': '2 of 11',
+    });
   });
 });
