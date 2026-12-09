@@ -12,6 +12,7 @@ const CLI_AGENTS: AgentHarnessId[] = [
   'codex',
   'grok',
   'opencode',
+  'pi',
 ];
 
 const skills: SkillEntry[] = [
