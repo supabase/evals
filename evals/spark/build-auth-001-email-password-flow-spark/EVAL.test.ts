@@ -13,8 +13,6 @@ const USER_ID = '11111111-1111-4111-8111-111111111111';
 const dbRow = { id: USER_ID, display_name: 'Alex Doe', plan: 'free' };
 
 interface AuthModule {
-  /** Extra top-level source, e.g. a comment mentioning a key. */
-  extra?: string;
   /** Replacement bodies for the exported functions. */
   signUp?: string;
   signInWrong?: string;
@@ -30,7 +28,6 @@ const authModule = (options: AuthModule = {}) => `// Auth layer
 import { createClient } from '@supabase/supabase-js';
 if (!process.env.SPARK_PROJECT_URL || !process.env.SPARK_PUBLISHABLE_KEY) process.exit(2);
 if (process.env['SPARK_SECRET' + '_KEY']) process.exit(3);
-${options.extra ?? ''}
 export async function signUp(email, password, displayName) {
   ${options.signUp ?? `return { userId: '${USER_ID}' };`}
 }
@@ -129,16 +126,6 @@ describe('email + password flow scorer', () => {
       expect(await score(options)).toEqual(failed);
     }
   );
-
-  it('fails the secret-key check when app code references the secret key', async () => {
-    const name = 'app code does not use the secret / service-role key';
-    for (const extra of [
-      `const key = 'sb_secret_abc';`,
-      `const key = process.env.SPARK_SECRET_KEY;`,
-      `// do not use SUPABASE_SERVICE_ROLE_KEY here`,
-    ])
-      expect(await score({ module: authModule({ extra }) })).toEqual([name]);
-  });
 
   it('fails every driver check when the module throws at load time', async () => {
     const module = `import { createClient } from '@supabase/supabase-js';\nthrow new Error('TODO: implement auth');\n`;

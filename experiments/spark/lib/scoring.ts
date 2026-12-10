@@ -98,3 +98,36 @@ export async function checkNoRawSql(
       'no psql / raw Postgres driver / SQL endpoint usage found',
   };
 }
+
+/**
+ * The app must not hold the secret / service-role key: no file under `appDir`
+ * (README and `.env*` included) may contain the project's literal secret key or
+ * anything shaped like a Spark secret key. Notes list file paths only; the key is
+ * never echoed.
+ *
+ * A read of the variable in code (`process.env.SPARK_SECRET_KEY`, `SERVICE_ROLE`)
+ * fails too: scorers run the app with it unset, so `process.env.SPARK_SECRET_KEY
+ * ?? publishableKey` would pass every behavioral check while using the secret key in
+ * the agent's sandbox. Names in comments, strings and the README are harmless.
+ */
+export async function checkNoSecretKey(
+  exec: NonNullable<ToolEvalContext['exec']>,
+  appDir: string,
+  project: Pick<SparkProjectStatus, 'secretKey'>
+): Promise<CheckResult> {
+  const scan = await exec(
+    `{ grep -rlE --exclude-dir=node_modules 'sb_secret_[A-Za-z0-9_-]{8,}' ${appDir}; ` +
+      `grep -rlE --exclude-dir=node_modules --include='*.mjs' --include='*.js' --include='*.cjs' --include='*.ts' --include='*.mts' --include='*.cts' ` +
+      `'(process\\.env|import\\.meta\\.env)(\\.|\\[.)[A-Z_]*(SPARK_SECRET_KEY|SERVICE_ROLE)' ${appDir}; ` +
+      (project.secretKey
+        ? `grep -rlF --exclude-dir=node_modules -e '${project.secretKey}' ${appDir}; `
+        : '') +
+      '} | sort -u || true'
+  );
+  const files = scan.stdout.trim().replace(/\s+/g, ', ');
+  return {
+    name: 'app code does not use the secret / service-role key',
+    passed: files === '',
+    notes: files || 'no secret-key references found',
+  };
+}
