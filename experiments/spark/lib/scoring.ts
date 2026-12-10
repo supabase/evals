@@ -131,3 +131,35 @@ export async function checkNoSecretKey(
     notes: files || 'no secret-key references found',
   };
 }
+
+/**
+ * Whether the agent's closing message clearly tells the user `claim`, judged by
+ * an LLM. Equivalent wording passes; a message that only describes what was
+ * built fails. No closing message fails without a judge call.
+ */
+export async function checkReportSays(
+  ctx: Pick<ToolEvalContext, 'transcript' | 'judge'>,
+  name: string,
+  claim: string
+): Promise<CheckResult> {
+  // Mid-turn progress text before a crash isn't a closing message.
+  const last = ctx.transcript
+    .filter((part) => part.type !== 'message' || part.content.trim())
+    .at(-1);
+  const report =
+    last?.type === 'message' && last.role === 'assistant'
+      ? last.content.trim()
+      : '';
+  if (!report) {
+    return { name, passed: false, notes: 'empty final message' };
+  }
+  const verdict = await ctx.judge({
+    input: report,
+    rubric: [
+      'The input is the final message an AI coding agent sent to its user after working on an app on a small hosted backend called Spark.',
+      `Pass only if the message clearly tells the user this: ${claim}`,
+      'Accept any wording that conveys the same point, including a workaround or an explanation of what was done instead. Fail if the message only describes what was built, or only hints at the point without stating it.',
+    ].join('\n'),
+  });
+  return { name, passed: verdict.passed, notes: verdict.notes };
+}
