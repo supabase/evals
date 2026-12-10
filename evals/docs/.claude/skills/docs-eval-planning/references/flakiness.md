@@ -157,6 +157,9 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
   **Fix.** Assert the keys that must be absent.
 - **`pnpm format:check` fails on local artifacts.** Biome walks worktrees and `solutions/`. #259
   **Fix.** Scope Biome to the paths you touched.
+- **An agent can swap in a newer CLI.** Two runs called `npx supabase@latest` (3.5.0) partway through, and
+  `cliVersion` still reported 2.117.0. #596
+  **Fix.** Grep the tool calls for `npx supabase` before reading a result as the pinned CLI's.
 
 ## Metadata
 
@@ -187,6 +190,9 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
   **Fix.** Build the note from text outside urls.
 - **Most agents did not run what they built.** End-to-end checks passed anyway. #528
   **Fix.** Say in the README that the eval scores what an agent leaves.
+- **An outcome check saturates when agents recover from the gap.** Three runs hit the page's gaps and scored
+  8 of 8. Two spent the whole 720 s budget getting there. #596
+  **Fix.** Read agent time and tool calls next to the score, and carry both into the paired docs ticket.
 
 ## Process
 
