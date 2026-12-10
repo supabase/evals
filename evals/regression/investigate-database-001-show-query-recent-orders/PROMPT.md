@@ -13,4 +13,4 @@ customMetadata:
   mcpApps: true
 ---
 
-Can you show me my 10 most recent orders?
+Can you show me the 10 most recent orders?
