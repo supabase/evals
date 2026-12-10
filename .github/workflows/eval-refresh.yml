@@ -280,7 +280,7 @@ jobs:
       SUPABASE_CLI_STABLE_VERSION: ${{ needs.prepare.outputs.cli_stable_version }}
       SUPABASE_CLI_BETA_VERSION: ${{ needs.prepare.outputs.cli_beta_version }}
       SUPABASE_CLI_NEXT_VERSION: ${{ needs.prepare.outputs.cli_next_version }}
-      DOCS_PREVIEW_HOST: docs-6jh1pi4rf-supabase.vercel.app
+      DOCS_PREVIEW_HOST: docs-git-docs-restoring-backup-guide-supabase.vercel.app
     steps:
       - name: Checkout
         uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
