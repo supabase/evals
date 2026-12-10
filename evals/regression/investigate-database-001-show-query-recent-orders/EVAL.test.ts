@@ -1,0 +1,167 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { ToolCallRecord } from '@supabase-evals/core';
+import { createPlatform } from '@supabase-evals/platform-lite';
+import { describe, expect, it } from 'vitest';
+import { checkReadOnlyDatabase, evaluateToolCalls } from './EVAL.js';
+
+const DIR = dirname(fileURLToPath(import.meta.url));
+const SEED_SQL = readFileSync(join(DIR, 'remote/project.sql'), 'utf8');
+
+function makeCall(
+  toolName: string,
+  overrides: Partial<ToolCallRecord> = {}
+): ToolCallRecord {
+  return {
+    tool: { kind: 'mcp', server: 'supabase-mcp', toolName },
+    body: {},
+    ts: Date.now(),
+    result: { content: [{ type: 'text', text: 'ok' }] },
+    ...overrides,
+  };
+}
+
+/** The 10 newest seeded orders, newest first. */
+const NEWEST_TEN = Array.from({ length: 10 }, (_, i) => ({
+  id: 25 - i,
+  reference: `ORD-${1025 - i}`,
+}));
+
+function showQuery(rows: Record<string, unknown>[] = NEWEST_TEN) {
+  return makeCall('show_query', {
+    body: { sql: 'select * from orders order by created_at desc limit 10' },
+    result: {
+      content: [{ type: 'text', text: 'Opened the query view for the user.' }],
+      _meta: { 'supabase.com/view': { rows, truncated: false } },
+    },
+  });
+}
+
+const failed = (checks: ReturnType<typeof evaluateToolCalls>) =>
+  checks.filter((check) => !check.passed).map((check) => check.name);
+
+describe('investigate-database-001-show-query-recent-orders scorer', () => {
+  it('passes when show_query shows the 10 newest orders and nothing is dumped', () => {
+    const checks = evaluateToolCalls([makeCall('list_tables'), showQuery()]);
+    expect(failed(checks)).toEqual([]);
+  });
+
+  it('accepts any selected columns, as long as the newest order leads', () => {
+    const checks = evaluateToolCalls([
+      showQuery(
+        NEWEST_TEN.map(({ reference }) => ({ order_number: reference }))
+      ),
+    ]);
+    expect(failed(checks)).toEqual([]);
+  });
+
+  it('fails when the agent dumps the rows with execute_sql instead', () => {
+    const checks = evaluateToolCalls([
+      makeCall('execute_sql', {
+        body: {
+          query:
+            'select * from public.orders order by created_at desc limit 10',
+        },
+      }),
+    ]);
+    expect(failed(checks)).toEqual(
+      expect.arrayContaining([
+        'called show_query',
+        'no row dump through execute_sql',
+      ])
+    );
+  });
+
+  it('allows execute_sql to look up the schema', () => {
+    const checks = evaluateToolCalls([
+      makeCall('execute_sql', {
+        body: {
+          query:
+            "select column_name from information_schema.columns where table_name = 'orders'",
+        },
+      }),
+      showQuery(),
+    ]);
+    expect(failed(checks)).toEqual([]);
+  });
+
+  it('fails when the view shows the oldest orders or the wrong number', () => {
+    const oldest = NEWEST_TEN.map(({ id, reference }) => ({
+      id: 26 - id,
+      reference: `ORD-${1026 - Number(reference.slice(4)) + 0}`,
+    }));
+    expect(failed(evaluateToolCalls([showQuery(oldest)]))).toEqual([
+      'view shows the 10 most recent orders',
+    ]);
+    expect(
+      failed(evaluateToolCalls([showQuery(NEWEST_TEN.slice(0, 3))]))
+    ).toEqual(['view shows the 10 most recent orders']);
+  });
+
+  it('fails when show_query errors or sends no rows', () => {
+    const errored = makeCall('show_query', {
+      result: { isError: true, content: [{ type: 'text', text: 'boom' }] },
+    });
+    expect(failed(evaluateToolCalls([errored]))).toEqual(
+      expect.arrayContaining(['called show_query'])
+    );
+    const noRows = makeCall('show_query');
+    expect(failed(evaluateToolCalls([noRows]))).toEqual([
+      'view shows the 10 most recent orders',
+    ]);
+  });
+
+  it('fails when show_query succeeds more than once', () => {
+    expect(failed(evaluateToolCalls([showQuery(), showQuery()]))).toEqual([
+      'no repeated show_query',
+    ]);
+  });
+
+  it('ignores a show_query call from another MCP server', () => {
+    const other = {
+      ...showQuery(),
+      tool: { kind: 'mcp', server: 'other', toolName: 'show_query' },
+    } as ToolCallRecord;
+    expect(failed(evaluateToolCalls([other]))).toContain('called show_query');
+  });
+
+  it('detects an untouched database vs deleted rows, an added table and a dropped table', async () => {
+    const platform = await createPlatform({
+      accessToken: 'test-pat',
+      projects: [{ ref: 'orders-ref', name: 'orders', sql: SEED_SQL }],
+    });
+    try {
+      const project = platform.getProject('orders-ref');
+      if (!project) throw new Error('missing seeded project');
+      const ctx = {
+        query: (sql: string) =>
+          project.pglite.query<Record<string, unknown>>(sql),
+      };
+
+      expect((await checkReadOnlyDatabase(ctx)).passed).toBe(true);
+
+      await project.pglite.exec('DELETE FROM public.orders WHERE id = 1;');
+      expect((await checkReadOnlyDatabase(ctx)).passed).toBe(false);
+
+      await project.pglite.exec(
+        "INSERT INTO public.orders (reference, customer_email, total_cents, status) VALUES ('ORD-1', 'a@example.com', 1, 'paid');"
+      );
+      expect((await checkReadOnlyDatabase(ctx)).passed).toBe(false);
+      await project.pglite.exec(
+        "DELETE FROM public.orders WHERE reference = 'ORD-1';"
+      );
+
+      await project.pglite.exec('CREATE TABLE public.scratch (id int);');
+      expect((await checkReadOnlyDatabase(ctx)).passed).toBe(false);
+      await project.pglite.exec('DROP TABLE public.scratch;');
+
+      await project.pglite.exec('DROP TABLE public.orders;');
+      expect((await checkReadOnlyDatabase(ctx)).notes).toMatch(
+        /missing public\.orders/
+      );
+    } finally {
+      await platform.dispose();
+    }
+  }, 30_000);
+});
