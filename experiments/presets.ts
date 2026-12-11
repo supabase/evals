@@ -85,3 +85,15 @@ export const opencodeKimiK3 = {
   localStack: localStackRuntime(),
   skills,
 } satisfies ExperimentPreset;
+
+export const opencodeQwen4 = {
+  agent: opencodeAgent({
+    model: 'alibaba/qwen4-35b-a3b',
+    // Newer than the pinned opencode CLI's bundled model catalog.
+    declareModel: true,
+    reasoningEffort: 'medium',
+  }),
+  runtime: defaultRuntime(),
+  localStack: localStackRuntime(),
+  skills,
+} satisfies ExperimentPreset;

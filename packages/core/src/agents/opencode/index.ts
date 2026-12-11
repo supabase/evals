@@ -6,6 +6,7 @@
  */
 
 import type { AgentHarness } from '../../index.js';
+import type { ReasoningEffortLevel } from '../../eval-metadata.js';
 import { createCliAgent } from '../engine.js';
 import type { AgentDefinition } from '../types.js';
 import {
@@ -27,13 +28,26 @@ export function opencodeAgent(
     model?: OpenCodeModel;
     /** Override the pinned CLI version. */
     cliVersion?: string;
+    /**
+     * Declare the gateway model in opencode's config. Set it for models
+     * newer than the pinned CLI's bundled catalog (they otherwise fail with
+     * an opaque "Unexpected server error").
+     */
+    declareModel?: boolean;
+    /** Reasoning effort, passed as opencode's `--variant`. Omit to use the provider's default. */
+    reasoningEffort?: ReasoningEffortLevel;
   } = {}
 ): AgentHarness {
   const model = options.model ?? DEFAULT_OPENCODE_MODEL;
-  return createCliAgent(createOpencodeRunner(model), opencodeParser, {
-    model,
-    cliVersion: options.cliVersion,
-  });
+  return createCliAgent(
+    createOpencodeRunner(model, options.declareModel),
+    opencodeParser,
+    {
+      model,
+      reasoningEffort: options.reasoningEffort,
+      cliVersion: options.cliVersion,
+    }
+  );
 }
 
 /** Runner + parser pairing for the agent registry (id comes from `runner.id`). */

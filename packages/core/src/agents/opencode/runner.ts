@@ -87,7 +87,13 @@ const OPENCODE_CONFIG_PATH = '"$HOME/.eval/opencode.json"';
  * from the slug's vendor prefix at build time.
  */
 export function createOpencodeRunner(
-  model: OpenCodeModel
+  model: OpenCodeModel,
+  /**
+   * Declare the gateway model in the config (with tool calling and
+   * reasoning). Needed for gateway models newer than the CLI's bundled
+   * models.dev catalog, which otherwise fail with an opaque server error.
+   */
+  declareGatewayModel = false
 ): AgentRunner<OpenCodeModel> {
   return {
     id: 'opencode',
@@ -130,6 +136,7 @@ console.log(row?.t ?? '');`;
       apiKey,
       userPromptPath,
       mcpServers,
+      reasoningEffort,
       timeoutSec,
     }) {
       const opencode = npmGlobalBin('opencode');
@@ -142,7 +149,10 @@ console.log(row?.t ?? '');`;
       await writeSandboxFile(
         sandbox,
         OPENCODE_CONFIG_PATH,
-        buildOpencodeConfig(mcpServers)
+        buildOpencodeConfig(
+          mcpServers,
+          declareGatewayModel ? model : undefined
+        )
       );
       const configPrefix = `OPENCODE_CONFIG=${OPENCODE_CONFIG_PATH} `;
 
@@ -152,6 +162,12 @@ console.log(row?.t ?? '');`;
         // Note opencode may 404 if the model drops from its live models.dev catalog.
         // https://github.com/sst/opencode/blob/v1.18.5/packages/opencode/src/provider/provider.ts#L1805-L1817
         `--model ${shellQuote(`${GATEWAY_PROVIDER_ID}/${model}`)}`,
+        // Reasoning effort via opencode's model variant. Omitted leaves the
+        // provider's default. For gateway models opencode routes it as
+        // `providerOptions.<vendor>.reasoningEffort`.
+        ...(reasoningEffort
+          ? [`--variant ${shellQuote(reasoningEffort)}`]
+          : []),
         // Newline-delimited JSON event records on stdout.
         '--format json',
         // Headless runs default thinking to false. Flag enabled so opencode emits `reasoning` records.
@@ -241,7 +257,9 @@ console.log(row?.t ?? '');`;
  * https://opencode.ai/docs/agents/#disable
  */
 export function buildOpencodeConfig(
-  servers: Record<string, McpServerConfig>
+  servers: Record<string, McpServerConfig>,
+  /** Gateway model slug to declare under the native `vercel` provider. */
+  gatewayModel?: string
 ): string {
   const mcp: Record<string, McpLocalConfig | McpRemoteConfig> = {};
   for (const [name, server] of Object.entries(servers)) {
@@ -266,6 +284,21 @@ export function buildOpencodeConfig(
     $schema: 'https://opencode.ai/config.json',
     mcp,
     agent: { title: { disable: true } },
+    ...(gatewayModel
+      ? {
+          provider: {
+            [GATEWAY_PROVIDER_ID]: {
+              models: {
+                [gatewayModel]: {
+                  name: gatewayModel,
+                  tool_call: true,
+                  reasoning: true,
+                },
+              },
+            },
+          },
+        }
+      : {}),
   };
   return JSON.stringify(config, null, 2);
 }

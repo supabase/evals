@@ -28,7 +28,7 @@ describe('opencode runner', () => {
 
   it('throws a clear error for a vendor missing from the provider enum', () => {
     expect(() => providerForModel('mistral/some-model')).toThrowError(
-      /Unsupported model vendor in "mistral\/some-model".*anthropic, openai, moonshotai, spacexai/
+      /Unsupported model vendor in "mistral\/some-model".*alibaba, anthropic, openai, moonshotai, spacexai/
     );
   });
 
@@ -166,7 +166,10 @@ describe('opencode runner extractUsage', () => {
 /** Capture the `--model` flag, run env, and written config from one exec. */
 async function captureExec(
   model: string,
-  opts: { mcp?: boolean } = {}
+  opts: {
+    mcp?: boolean;
+    reasoningEffort?: string;
+  } = {}
 ): Promise<{
   runCommand: string;
   runEnv: Record<string, string> | undefined;
@@ -196,12 +199,25 @@ async function captureExec(
     apiKey: 'gw-key',
     userPromptPath: '/u',
     mcpServers: opts.mcp ? { supabase: { command: 'srv' } } : {},
+    reasoningEffort: opts.reasoningEffort,
     timeoutSec: 1,
   });
   return { runCommand, runEnv, config };
 }
 
 describe('opencode runner exec routing', () => {
+  it('passes a pinned reasoning effort as --variant', async () => {
+    const { runCommand } = await captureExec('alibaba/qwen4-35b-a3b', {
+      reasoningEffort: 'medium',
+    });
+    expect(runCommand).toContain("--variant 'medium'");
+  });
+
+  it('omits --variant when no reasoning effort is pinned', async () => {
+    const { runCommand } = await captureExec('alibaba/qwen4-35b-a3b');
+    expect(runCommand).not.toContain('--variant');
+  });
+
   it("routes the model through opencode's native vercel provider with the gateway key", async () => {
     const { runCommand, runEnv, config } = await captureExec(
       'moonshotai/kimi-k3',
@@ -229,6 +245,29 @@ describe('opencode runner exec routing', () => {
     const { runCommand } = await captureExec('moonshotai/kimi-k3');
     expect(runCommand).toContain('"$(cat /u)"');
     expect(runCommand).not.toContain('system-prompt');
+  });
+});
+
+describe('opencode config gateway model declaration', () => {
+  it('declares no provider block for gateway runs', () => {
+    expect(JSON.parse(buildOpencodeConfig({}))).not.toHaveProperty('provider');
+  });
+
+  it('declares a gateway model under the vercel provider when asked', () => {
+    const config = JSON.parse(
+      buildOpencodeConfig({}, 'alibaba/qwen4-35b-a3b')
+    );
+    expect(config.provider).toEqual({
+      vercel: {
+        models: {
+          'alibaba/qwen4-35b-a3b': {
+            name: 'alibaba/qwen4-35b-a3b',
+            tool_call: true,
+            reasoning: true,
+          },
+        },
+      },
+    });
   });
 });
 

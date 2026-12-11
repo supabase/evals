@@ -61,6 +61,7 @@ export const agentHarnessIdSchema = z.enum([
 export type AgentHarnessId = z.infer<typeof agentHarnessIdSchema>;
 
 export const modelProviderSchema = z.enum([
+  'alibaba',
   'anthropic',
   'openai',
   'moonshotai',

@@ -61,6 +61,15 @@ function formatMoonshotaiModel(modelId: string) {
   return modelId.split("-").map(capitalize).join(" ")
 }
 
+/** `qwen4-35b-a3b` → `Qwen 4 35B A3B`. */
+function formatAlibabaModel(modelId: string) {
+  return modelId
+    .replace(/^qwen(?=\d)/, "qwen-")
+    .split("-")
+    .map((part) => (/\d/.test(part) ? part.toUpperCase() : capitalize(part)))
+    .join(" ")
+}
+
 function formatSpacexaiModel(modelId: string) {
   return modelId.split("-").map(capitalize).join(" ")
 }
@@ -69,6 +78,8 @@ function formatModel(display: ExperimentDisplay) {
   // opencode ids are AI Gateway `vendor/model` slugs; format just the model part.
   const modelId = display.modelId.replace(/^[a-z-]+\//, "")
   switch (display.modelProvider) {
+    case "alibaba":
+      return formatAlibabaModel(modelId)
     case "anthropic":
       return formatAnthropicModel(modelId)
     case "openai":
