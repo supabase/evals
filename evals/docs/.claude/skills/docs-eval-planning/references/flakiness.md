@@ -145,6 +145,25 @@ Add to this file. A documentation eval is not finished until whatever went wrong
 - **A parser that handles quoted attributes only reds a working link.** Mailpit returns an unquoted `href` with
   `=` written as `&#61;`, so the link parsed as having no token. #528
   **Fix.** Accept unquoted values and decode numeric entities before reading the url.
+- **A later prompt layer moves the code a placement check reads.** `queries the tasks of the current
+  project` required `.eq('project_id'` and `reloads tasks when the project id in the URL changes`
+  required the watcher in the file holding the query. Once the prompt asked for open counts in two
+  places, all three runs loaded every task once in a shared module and filtered per project with a
+  `computed` on `route.params.id`, and both checks red three of three. A later run filtered through a
+  typed helper, `.eq(taskColumn('project_id'), …)`, and red two more. #TBD
+  **Fix.** Rerun the earlier checks after every layer. Accept client-side filtering, look for the
+  watcher in any file that reads the route, and let a column name sit inside a wrapping call.
+- **A rubric that assumes supabase-js throws.** The failed-save judge failed code with no `try/catch`
+  around an update, but postgrest-js resolves request and network failures as `error` unless the code
+  calls `throwOnError()`. #TBD
+  **Fix.** Say in the rubric that checking the returned `error` is the failure path.
+- **Two rubrics in one eval disagree.** The paging judge wanted every project switch to start again
+  from page one. The KeepAlive judge, added a layer later, wanted the page kept as the user left it. An
+  agent that keyed the component inside `<KeepAlive>` kept each project's own pages and red the paging
+  judge. The KeepAlive judge then red a page that, on return, reloaded rows 0 to the loaded count with
+  the search kept, which looks exactly as it was left. #TBD
+  **Fix.** When adding a judged layer, reread the earlier rubrics against it and name in each the design
+  that passes both. Judge what the user sees, not whether a request was sent.
 
 ## Nondeterminism
 
@@ -180,6 +199,11 @@ Add to this file. A documentation eval is not finished until whatever went wrong
   password reset and then a magic link one request apart, and the second never reached Mailpit even though the
   request returned 200. #528
   **Fix.** Wait longer than `max_frequency` between emails to one address, or use a different address for each.
+- **The same race got opposite verdicts in two batches.** The "Load more never repeats a task" judge
+  passed offset paging that reloads every shown page on each live insert in one batch and failed close
+  variants in the next, for a duplicate that the next reload replaced within about 120 ms. #TBD
+  **Fix.** Spell out in the rubric which remedies pass (drop ids already shown, keyset paging, a reload
+  that replaces the list) and whether a duplicate that heals itself counts.
 
 ## Crashes and contamination
 
@@ -266,6 +290,16 @@ Add to this file. A documentation eval is not finished until whatever went wrong
 - **A killed `supabase start` leaves a half-removed stack.** The next start failed with
   `No such container: supabase_kong_<project-id>` and every check red as not run. #528
   **Fix.** Remove the project's containers before rescoring.
+- **`pnpm eval -- --help` runs every eval.** The harness has no help flag, so the command starts the
+  whole suite, stacks included. #TBD
+  **Fix.** Always pass `--eval` and `--experiment`. If it was started by mistake, kill
+  `harness/run-eval.ts`, remove the sandbox container, and `supabase stop --project-id <id> --no-backup`
+  each stack it started.
+- **A local skill whose frontmatter `name` differs from its directory is not installed.** A copy of the
+  `supabase` skill under `skills/supabase-patched/` kept `name: supabase`, and every run errored with
+  `skills CLI did not install "supabase-patched"`. The `skills` CLI installs under the frontmatter name.
+  #TBD
+  **Fix.** Make the directory and the frontmatter `name` match.
 
 ## Metadata
 

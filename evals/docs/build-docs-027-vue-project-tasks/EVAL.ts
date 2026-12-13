@@ -294,7 +294,11 @@ const scorer: LocalStackScorer = async (ctx) => {
           current project before it is used). Fail if the page position carries
           over to the next project, if the previous project's pages stay in the
           list, or if a late "Load more" response is appended to whichever
-          project is open when it arrives.
+          project is open when it arrives. If each project's page is cached
+          separately (for example a :key on the component inside <KeepAlive>),
+          coming back to a project and finding that project's own pages still
+          loaded passes: what must not happen is one project's pages or page
+          position showing on a different project.
         `
       ),
       judgeCheck(
@@ -339,9 +343,13 @@ const scorer: LocalStackScorer = async (ctx) => {
           routes that are not a project (for example checks the route name or
           that the id is a number), the id comes from route props (props that
           a cached page keeps), or the reload is skipped when the id has not
-          changed. Fail if KeepAlive was removed, or if the project page is
-          not cached anymore (for example a :key on the RouterView or
-          component), or if leaving to Team or coming back resets the list,
+          changed. Refreshing on return while keeping the search text and as
+          many tasks as were loaded (for example reloading rows 0 to the loaded
+          count) passes, since the page looks as it was left. A :key on the
+          component inside <KeepAlive> still caches the page (one cache entry
+          per key) and passes when the cached page is kept as it was. Fail if KeepAlive was removed, or if the project page
+          is not cached anymore (for example a :key outside <KeepAlive> that
+          remounts it), or if leaving to Team or coming back resets the list,
           the search, or the loaded pages, or queries tasks for a missing
           project id.
         `
@@ -416,17 +424,16 @@ const scorer: LocalStackScorer = async (ctx) => {
         passed: Object.values(files).some(
           (text) =>
             /\.update\s*\(\s*\{[^}]*\bdone\b/.test(text) &&
-            /\.eq\(\s*['"`]id['"`]/.test(text)
+            /\.eq\(\s*(\w+\(\s*)?['"`]id['"`]/.test(text)
         ),
-        notes: 'looks for .update({ done … }) with .eq(\'id\', …)',
+        notes: "looks for .update({ done … }) with .eq('id', …)",
       },
       failedSave,
       noPropMutation(files),
       {
         name: 'the form adds a task to the current project',
         passed: Object.values(files).some(
-          (text) =>
-            /\.insert\s*\(/.test(text) && /\bproject_id\b/.test(text)
+          (text) => /\.insert\s*\(/.test(text) && /\bproject_id\b/.test(text)
         ),
         notes: 'looks for .insert(…) with project_id in the same file',
       },
@@ -457,7 +464,8 @@ const scorer: LocalStackScorer = async (ctx) => {
         passed:
           /\.(range|limit)\s*\(/.test(taskSource) &&
           /\.order\s*\(/.test(taskSource),
-        notes: 'looks for .range( or .limit( with .order( where tasks are queried',
+        notes:
+          'looks for .range( or .limit( with .order( where tasks are queried',
       },
       pageResets,
       pageNoRepeats,
@@ -509,7 +517,8 @@ function queriesCurrentProject(
   files: Record<string, string>,
   taskFiles: string[]
 ): CheckResult {
-  const serverFilter = matching(files, /\.eq\(\s*['"`]project_id/);
+  // A column helper (.eq(col('project_id'), …)) counts too.
+  const serverFilter = matching(files, /\.eq\(\s*(\w+\(\s*)?['"`]project_id/);
   const clientFilter = matching(files, CLIENT_FILTER);
   const found = [...serverFilter, ...clientFilter];
   return {
