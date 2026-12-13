@@ -53,7 +53,7 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 - **The check scores the route, not the result.** It red a client factory, a sign-in gate, pagination, an edit
   to the init migration, keys inlined where a variable was expected, and a query filtered in a shared module
   instead of the file a later prompt layer moved it from, all of which the prompt allowed. #212, #257, #523, #591,
-  #TBD
+  #600
   **Fix.** Score the end state, or say in the prompt which route is wanted.
 - **Scorer setup depends on what the agent may change.** `ON CONFLICT` pinned the schema, `signUp` failed with
   sign-ups off, a guard trigger refused the scorer's insert, and a JWT `sub` had no user. #168, #555, #556, #559
@@ -78,7 +78,7 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
   **Fix.** Drop a check that measures only the platform, and say in the README when one pins a CLI string.
 - **Text handling breaks on valid input.** A regex missed `--yes` and a column name inside a helper call, a
   parser missed an unquoted `href` with `&#61;`, and joined source lines let `//` comment out an import. #108,
-  #528, #558, #TBD
+  #528, #558, #600
   **Fix.** Match only the meaningful part, decode entities, and strip comments before flattening code.
 - **A catalog scan counts objects outside what it measures.** pgTAP views landed in `public`,
   `pg_stat_statements` held the scorer's own earlier scan, and trigger functions counted as callable. #168, #555,
@@ -88,10 +88,10 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 - **Realtime sends empty events to a role that cannot read the table.** A leak check counted them. #561
   **Fix.** Count only events that carry row data.
 - **A rubric assumed supabase-js throws.** It failed an update without `try/catch`, but supabase-js returns
-  failures as `error` unless the code calls `throwOnError()`. #TBD
+  failures as `error` unless the code calls `throwOnError()`. #600
   **Fix.** Say in the rubric that checking the returned `error` is the failure path.
 - **Two rubrics in one eval disagreed.** Paging wanted page one after every project switch; KeepAlive wanted the
-  page kept as left, so a per-project cached page red one of them. #TBD
+  page kept as left, so a per-project cached page red one of them. #600
   **Fix.** Reread earlier rubrics when adding one, and judge what the user sees.
 
 ## Nondeterminism
@@ -115,7 +115,7 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 - **The first change on a fresh Realtime stack can be lost.** #561
   **Fix.** Send a control change first, wait for it, then write the measured rows.
 - **The same race got opposite verdicts in two batches.** A "Load more" duplicate that the next reload replaced
-  passed in one batch and failed in the next. #TBD
+  passed in one batch and failed in the next. #600
   **Fix.** Name in the rubric the remedies that pass and whether a self-healing duplicate counts.
 
 ## Crashes and contamination
@@ -168,10 +168,10 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
   **Fix.** Assert the keys that must be absent.
 - **`pnpm format:check` fails on local artifacts.** Biome walks worktrees and `solutions/`. #259
   **Fix.** Scope Biome to the paths you touched.
-- **`pnpm eval -- --help` runs every eval.** There is no help flag. #TBD
+- **`pnpm eval -- --help` runs every eval.** There is no help flag. #600
   **Fix.** Always pass `--eval` and `--experiment`, and stop every stack a stray run started.
 - **A local skill is not installed when its frontmatter `name` differs from its directory.** The `skills` CLI
-  installs under the frontmatter name. #TBD
+  installs under the frontmatter name. #600
   **Fix.** Make the directory and `name` match.
 
 ## Metadata
