@@ -50,6 +50,8 @@ The suite folder decides which evals the experiment runs: `experiments/<suite>/`
 
 ## Testing MCP changes
 
+Evals run the MCP server on the host over HTTP (`--http`), and agents connect to it with a per-run token. By default it is built from the supabase/mcp commit pinned in `DEFAULT_MCP_REVISION` ([`packages/core/src/index.ts`](packages/core/src/index.ts)). Change that constant to move every experiment and interface to another commit.
+
 ### Run local changes
 
 Clone [the MCP repo](https://github.com/supabase/mcp) and add its root to this repo's `.env`.
@@ -76,10 +78,42 @@ supabaseMcpServer({ revision: '<full MCP commit SHA>' })
 localStackRuntime({ mcpRevision: '<full MCP commit SHA>' })
 ```
 
-To configure this broadly across experiments and interfaces, set `mcpRevision` in [`experiments/presets.ts`](experiments/presets.ts).
+To run a published release instead, use `supabaseMcpServer({ version: '<npm version>' })`. It needs a release with `--http-token`.
 
 > [!NOTE]
 > `SUPABASE_MCP_REPO_PATH` overrides `revision` on the machine running the eval.
+
+## Testing CLI changes
+
+### Run local changes
+
+Clone [the CLI repo](https://github.com/supabase/cli) and add its root to this repo's `.env`.
+
+```dotenv
+SUPABASE_CLI_REPO_PATH=../cli
+```
+
+After editing the CLI, run this from the evals checkout to build Linux binaries for the sandbox.
+
+```bash
+pnpm build:cli
+```
+
+The build command defaults to `../cli` when the variable is unset. Set the variable to use the local build in your evals.
+
+After the build succeeds, [run a CLI eval](README.md#running-evals).
+
+### Run a revision in CI
+
+Push the CLI changes to `supabase/cli`. In your experiment, set `cliRevision` to a full commit SHA (recommended), branch, or tag.
+
+```ts
+localStackRuntime({ cliRevision: '<full CLI commit SHA>' })
+```
+
+Dispatch [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml) on your evals branch with the experiment and a CLI eval. Braintrust's `repo_sources` records the requested revision and the commit SHA it resolved to.
+
+`SUPABASE_CLI_REPO_PATH` overrides `cliRevision`. An eval's `cliVersion` pin overrides either source and logs a warning.
 
 ## Submitting evals for review
 
@@ -143,7 +177,7 @@ The CLI team owns `evals/cli/` and its results. CLI evals run on `codex-gpt-6-lu
 Which evals each arm picks up:
 
 - **pinned, stable, beta, next** run every `interface: cli` eval that isn't `hostedProject: true`. The `<model>-cli-{stable,next}` matrix arms pick up the same evals as `stable` and `next`.
-- **nodaemon, absent** additionally only run evals that also set `needsDocker: false` and `projectRunning: false` — the harness cannot pre-start a stack, or link a hosted project, without Docker.
+- **nodaemon, absent** require `needsDocker: false` and a stopped stack. Set `startLocalStack: false` if the harness installs the CLI. These experiments cannot link a hosted project.
 
 Common workflows:
 

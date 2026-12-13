@@ -15,12 +15,9 @@ type ExperimentPreset = Pick<
 >;
 
 const skills = ['supabase', 'supabase-postgres-best-practices'];
-const mcpRevision: string | undefined = undefined;
 
 function defaultRuntime() {
-  return platformLiteRuntime({
-    mcpServers: [supabaseMcpServer({ revision: mcpRevision })],
-  });
+  return platformLiteRuntime({ mcpServers: [supabaseMcpServer()] });
 }
 
 export const claudeCodeOpus55 = {
@@ -29,7 +26,7 @@ export const claudeCodeOpus55 = {
     reasoningEffort: 'medium',
   }),
   runtime: defaultRuntime(),
-  localStack: localStackRuntime({ mcpRevision }),
+  localStack: localStackRuntime(),
   skills,
 } satisfies ExperimentPreset;
 
@@ -39,7 +36,7 @@ export const claudeCodeSonnet55 = {
     reasoningEffort: 'medium',
   }),
   runtime: defaultRuntime(),
-  localStack: localStackRuntime({ mcpRevision }),
+  localStack: localStackRuntime(),
   skills,
 } satisfies ExperimentPreset;
 
@@ -49,7 +46,7 @@ export const codexGpt6Luna = {
     reasoningEffort: 'medium',
   }),
   runtime: defaultRuntime(),
-  localStack: localStackRuntime({ mcpRevision }),
+  localStack: localStackRuntime(),
   skills,
 } satisfies ExperimentPreset;
 
@@ -66,7 +63,7 @@ export const codexGpt61Sol = {
     reasoningEffort: 'medium',
   }),
   runtime: defaultRuntime(),
-  localStack: localStackRuntime({ mcpRevision }),
+  localStack: localStackRuntime(),
   skills,
 } satisfies ExperimentPreset;
 
@@ -76,7 +73,7 @@ export const grok47 = {
     reasoningEffort: 'high',
   }),
   runtime: defaultRuntime(),
-  localStack: localStackRuntime({ mcpRevision }),
+  localStack: localStackRuntime(),
   skills,
 } satisfies ExperimentPreset;
 
@@ -85,6 +82,6 @@ export const opencodeKimiK3 = {
     model: 'moonshotai/kimi-k3',
   }),
   runtime: defaultRuntime(),
-  localStack: localStackRuntime({ mcpRevision }),
+  localStack: localStackRuntime(),
   skills,
 } satisfies ExperimentPreset;
