@@ -15,6 +15,12 @@
  *   # throwaway Linux container (needs Docker)
  *   node --import tsx/esm scripts/snapshot-cli-skill.ts \
  *     <full-cli-sha> --variant db-query-r1
+ *
+ *   # the same pushed commit, rendered from a local checkout of it with bun
+ *   # (no Docker); the checkout's HEAD must be <full-cli-sha> and its
+ *   # dependencies installed. The version string matches the CI build's.
+ *   node --import tsx/esm scripts/snapshot-cli-skill.ts \
+ *     <full-cli-sha> --checkout ~/cli-at-sha --variant db-query-r1
  */
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -59,22 +65,28 @@ export function skillPaths(variant: string): {
 }
 
 export type SnapshotArgs =
-  | { sha: string; variant: string }
+  | { sha: string; checkout?: string; variant: string }
   | { cliVersion: string; variant: string };
 
-/** `(<cli-sha> | --cli-version <version>) --variant <name>` */
+/** `(<cli-sha> [--checkout <dir>] | --cli-version <version>) --variant <name>` */
 export function parseSnapshotArgs(argv: readonly string[]): SnapshotArgs {
   let sha: string | undefined;
   let cliVersion: string | undefined;
   let variant: string | undefined;
+  let checkout: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--cli-version' || arg === '--variant') {
+    if (
+      arg === '--cli-version' ||
+      arg === '--variant' ||
+      arg === '--checkout'
+    ) {
       const value = argv[++i];
       if (!value || value.startsWith('--')) {
         throw new Error(`${arg} needs a value`);
       }
       if (arg === '--variant') variant = value;
+      else if (arg === '--checkout') checkout = value;
       else cliVersion = value.replace(/^v/, '');
     } else if (arg.startsWith('--')) {
       throw new Error(`unknown option ${arg}`);
@@ -94,9 +106,14 @@ export function parseSnapshotArgs(argv: readonly string[]): SnapshotArgs {
     if (!VERSION_RE.test(cliVersion)) {
       throw new Error(`invalid --cli-version ${cliVersion}`);
     }
+    if (checkout !== undefined) {
+      throw new Error('--checkout goes with a <cli-sha>, not --cli-version');
+    }
     return { cliVersion, variant };
   }
-  return { sha: sha as string, variant };
+  return checkout === undefined
+    ? { sha: sha as string, variant }
+    : { sha: sha as string, checkout, variant };
 }
 
 /** The frontmatter, the overview verbatim, then one index line per reference topic. */
@@ -175,6 +192,53 @@ async function revisionRunner(
   };
 }
 
+/**
+ * The version string a `cliRevision` build reports, baked in by its build. A
+ * checkout run with bun would otherwise report `0.0.0-dev`, which changes the
+ * rendered topics' header line.
+ */
+export const SOURCE_BUILD_VERSION = '0.0.0-automated';
+
+/** Runs a local checkout of `sha` from source with bun, as the source build would print. */
+async function checkoutRunner(
+  sha: string,
+  checkout: string
+): Promise<{ run: Runner; commitSha: string }> {
+  const head = (
+    await exec('git', ['-C', checkout, 'rev-parse', 'HEAD'])
+  ).stdout.trim();
+  if (head !== sha && !head.startsWith(sha)) {
+    throw new Error(`${checkout} is at ${head}, not ${sha}`);
+  }
+  const dirty = (
+    await exec('git', [
+      '-C',
+      checkout,
+      'status',
+      '--porcelain',
+      '--',
+      'apps/cli/src',
+    ])
+  ).stdout.trim();
+  if (dirty) throw new Error(`${checkout} has local changes in apps/cli/src`);
+  return {
+    commitSha: head,
+    run: async (args) =>
+      (
+        await exec(
+          'bun',
+          [
+            '--define',
+            `SUPABASE_CLI_VERSION:${JSON.stringify(SOURCE_BUILD_VERSION)}`,
+            'src/main.ts',
+            ...args,
+          ],
+          { cwd: join(checkout, 'apps', 'cli'), maxBuffer: 16 * 1024 * 1024 }
+        )
+      ).stdout,
+  };
+}
+
 async function main() {
   const args = parseSnapshotArgs(process.argv.slice(2));
   const { skillDir, snapshotPath } = skillPaths(args.variant);
@@ -188,7 +252,9 @@ async function main() {
     cleanup = release.cleanup;
     source = { cliVersion: args.cliVersion };
   } else {
-    const revision = await revisionRunner(args.sha);
+    const revision = args.checkout
+      ? await checkoutRunner(args.sha, args.checkout)
+      : await revisionRunner(args.sha);
     run = revision.run;
     source = { cliSha: revision.commitSha };
   }

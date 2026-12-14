@@ -1,0 +1,13 @@
+{
+  "cliSha": "c41857ae70dfa0642bed93731b1b82c21aa88ac8",
+  "cliVersion": "0.0.0-automated",
+  "files": {
+    "SKILL.md": "d00c48b18bf55646abc7012973fb373793183d536a9b0097d07bae4bcd24f7d1",
+    "references/db-query.md": "0e6e99d73e0c7d71a94d6d29670feed240859cb1f07014ecea1c41c2d9c61532",
+    "references/functions.md": "30548604560157cce1fb9c08b8ff1e0c592d7810e28414eb7a1e41d74caec74a",
+    "references/local-dev.md": "2abc4344e8a6ef162b95f487fea8e4c49fa109e18d4e0f9e8fd43c84c72bf0f8",
+    "references/migrations.md": "7705dfb2040d1ae9427ffa7976e0fc88d501943425c632275aff842a18df79ed",
+    "references/storage.md": "36e98b7a05f1879eb5dbcde099a3900483cf4f01ba5404bb5245d0199e30c042",
+    "references/test-db.md": "0aaabf06e8f409d37e992da2aee5ba1f8db1eda9d9dc7200e78f56aee5aebd69"
+  }
+}

@@ -24,6 +24,22 @@ describe('parseSnapshotArgs', () => {
     ).toEqual({ cliVersion: '3.6.0-beta.39', variant: 'beta-3.6.0-beta.39' });
   });
 
+  it('reads a sha with a local checkout', () => {
+    expect(
+      parseSnapshotArgs(['abc', '--checkout', '/x/cli', '--variant', 'r1'])
+    ).toEqual({ sha: 'abc', checkout: '/x/cli', variant: 'r1' });
+    expect(() =>
+      parseSnapshotArgs([
+        '--cli-version',
+        '3.6.0',
+        '--checkout',
+        '/x',
+        '--variant',
+        'x',
+      ])
+    ).toThrow(/--checkout/);
+  });
+
   it('needs a variant and exactly one CLI source', () => {
     expect(() => parseSnapshotArgs(['abc123'])).toThrow(/--variant/);
     expect(() => parseSnapshotArgs(['--variant', 'x'])).toThrow(/exactly one/);

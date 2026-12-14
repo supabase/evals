@@ -22,6 +22,12 @@ export const SKILLS_CONTENT = {
     cli: { cliVersion: '3.6.0-beta.39' },
     skill: 'supabase-cli@beta-3.6.0-beta.39',
   },
+  // supabase/cli skill-content-fix/db-query: develop 1739b5a6b + overview r2
+  // + db-query r1 (inspect db for slow queries).
+  'db-query-r1': {
+    cli: { cliRevision: 'c41857ae70dfa0642bed93731b1b82c21aa88ac8' },
+    skill: 'supabase-cli@db-query-r1',
+  },
 } as const satisfies Record<
   string,
   {
