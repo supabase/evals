@@ -795,6 +795,7 @@ async function main() {
   };
   let matched = false;
   let runUrl: string | undefined;
+  const failedExperiments: string[] = [];
   // https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#adding-a-job-summary
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
 
@@ -871,10 +872,11 @@ async function main() {
 
     await bt.flush();
     if (publishError) {
-      throw new Error(
-        `Failed to upload ${suite}/${experiment} to Braintrust`,
-        publishError
-      );
+      const key = `${suite}/${experiment}`;
+      console.error(`❌ ${key}:`, publishError.cause);
+      failedExperiments.push(key);
+      publishError = undefined;
+      continue;
     }
     const summary = await bt.summarize({ summarizeScores: false });
     console.log(`✅ ${summary.experimentName} → ${summary.experimentUrl}`);
@@ -909,6 +911,11 @@ async function main() {
 
   if (!matched) {
     console.log('No matching results to upload.');
+  }
+  if (failedExperiments.length) {
+    throw new Error(
+      `Failed to upload to Braintrust: ${failedExperiments.join(', ')}`
+    );
   }
 }
 
