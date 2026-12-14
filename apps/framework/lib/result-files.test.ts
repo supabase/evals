@@ -2,7 +2,12 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { collectResultFiles, readPrompt } from './result-files.js';
+import {
+  collectResultFiles,
+  findResultPaths,
+  readPrompt,
+  readResultFiles,
+} from './result-files.js';
 import { splitBySampleSetCompleteness } from './sample-sets.js';
 
 const validResult = JSON.stringify({
@@ -62,7 +67,7 @@ describe('collectResultFiles', () => {
     }
   });
 
-  it('rejects results that disagree with their suite or experiment folder', async () => {
+  it('rejects results that disagree with their path', async () => {
     const resultsDir = await mkdtemp(join(tmpdir(), 'result-files-'));
     try {
       const path = join(
@@ -77,10 +82,11 @@ describe('collectResultFiles', () => {
       for (const result of [
         { experiment: 'regression/visible', suite: 'regression' },
         { experiment: 'visible', suite: 'benchmark' },
+        { experiment: 'visible', suite: 'regression', eval: 'other' },
       ]) {
         await writeFile(
           path,
-          JSON.stringify({ ...result, eval: 'eval', interface: 'cli' })
+          JSON.stringify({ eval: 'eval', interface: 'cli', ...result })
         );
         expect(
           await collectResultFiles({
@@ -143,4 +149,35 @@ describe('collectResultFiles', () => {
       await rm(resultsDir, { recursive: true, force: true });
     }
   });
+});
+
+it('reads only the selected experiment paths', async () => {
+  const resultsDir = await mkdtemp(join(tmpdir(), 'result-files-'));
+  try {
+    for (const [name, contents] of [
+      ['visible', validResult],
+      ['other', 'truncated JSON'],
+    ]) {
+      const path = join(
+        resultsDir,
+        'benchmark',
+        name,
+        'eval',
+        'run-1',
+        'result.json'
+      );
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, contents);
+    }
+    const paths = await findResultPaths({ resultsDir });
+    expect(paths).toHaveLength(2);
+    const selected = paths.filter((path) => path.experiment === 'visible');
+    const files = readResultFiles(selected);
+    await expect(files.next()).resolves.toMatchObject({
+      value: { result: { experiment: 'visible' } },
+    });
+    await expect(files.next()).resolves.toMatchObject({ done: true });
+  } finally {
+    await rm(resultsDir, { recursive: true, force: true });
+  }
 });
