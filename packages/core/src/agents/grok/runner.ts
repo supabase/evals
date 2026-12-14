@@ -196,8 +196,9 @@ function tomlString(value: string): string {
 
 /**
  * Make the `config.toml` file for Grok. Each MCP server becomes an
- * `[mcp_servers.<name>]` table with an `env` table in it. The `grok mcp add`
- * command writes the same structure.
+ * `[mcp_servers.<name>]` table with a nested `env` table, or `url` with a
+ * nested `headers` table for HTTP. The `grok mcp add` command writes the same
+ * structure. https://docs.x.ai/build/features/mcp-servers
  *
  * This function also stops the skills marketplace. If it does not, the CLI
  * installs skills from GitHub. An evaluation must use only the skills that it
@@ -215,15 +216,24 @@ export function buildGrokConfig(
   ];
   for (const [name, server] of Object.entries(servers)) {
     lines.push(`[mcp_servers.${name}]`);
-    lines.push(`command = ${tomlString(server.command)}`);
-    const args = (server.args ?? []).map(tomlString).join(', ');
-    lines.push(`args = [${args}]`);
+    let nested: [string, Record<string, string> | undefined];
+    if (server.type === 'http') {
+      lines.push(`url = ${tomlString(server.url)}`);
+      nested = ['headers', server.headers];
+    } else {
+      lines.push(`command = ${tomlString(server.command)}`);
+      const args = (server.args ?? []).map(tomlString).join(', ');
+      lines.push(`args = [${args}]`);
+      nested = ['env', server.env];
+    }
     lines.push('enabled = true');
     lines.push('');
-    if (server.env && Object.keys(server.env).length > 0) {
-      lines.push(`[mcp_servers.${name}.env]`);
-      for (const [key, value] of Object.entries(server.env)) {
-        lines.push(`${key} = ${tomlString(value)}`);
+    const [table, values] = nested;
+    if (values && Object.keys(values).length > 0) {
+      lines.push(`[mcp_servers.${name}.${table}]`);
+      for (const [key, value] of Object.entries(values)) {
+        // Quoted, so a key like X.Trace stays one key.
+        lines.push(`${tomlString(key)} = ${tomlString(value)}`);
       }
       lines.push('');
     }

@@ -14,14 +14,14 @@ export interface BareSandboxHandle {
 export interface BareSandboxOptions {
   env?: Record<string, string>;
   mountDockerSocket?: boolean;
+  localDir?: string;
   /** Supabase CLI version baked into the sandbox image. */
   cliVersion?: string;
   /** Skills to install into the sandbox. */
   skills?: readonly SkillSource[];
   /**
    * Extra host directories bind-mounted into the sandbox (read-only by
-   * default) — e.g. a local MCP server build the in-container agent must be
-   * able to launch. See `supabaseMcpServerMounts`.
+   * default), e.g. a local build an experiment's stdio MCP server launches.
    */
   mounts?: readonly SandboxMount[];
 }
@@ -41,6 +41,7 @@ export async function createBareSandbox(
 ): Promise<BareSandboxHandle> {
   const env = await createAgentEnvironment({
     env: options.env,
+    localDir: options.localDir,
     mountDockerSocket: options.mountDockerSocket,
     cliVersion: options.cliVersion,
     skills: options.skills,

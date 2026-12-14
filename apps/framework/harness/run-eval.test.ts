@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EvalManifest, ExperimentConfig } from './types.js';
-import { assertLocalMatchesInterface, runOne } from './run-eval.js';
+import { runOne } from './run-eval.js';
 
 const mocks = vi.hoisted(() => ({
   bootStagingBackend: vi.fn(),
@@ -20,35 +20,6 @@ vi.mock('./platform-backend.js', () => ({
   ACCESS_TOKEN: 'sbp_' + '0'.repeat(40),
   bootPlatformBackend: mocks.bootPlatformBackend,
 }));
-
-describe('assertLocalMatchesInterface', () => {
-  it('throws when a local/ workspace is declared as interface: mcp', () => {
-    expect(() =>
-      assertLocalMatchesInterface(
-        'evals/regression/some-eval/PROMPT.md',
-        'mcp',
-        true
-      )
-    ).toThrow('expected cli');
-  });
-
-  it('allows local/ with interface: cli, and no local/ with any interface', () => {
-    expect(() =>
-      assertLocalMatchesInterface(
-        'evals/regression/some-eval/PROMPT.md',
-        'cli',
-        true
-      )
-    ).not.toThrow();
-    expect(() =>
-      assertLocalMatchesInterface(
-        'evals/regression/some-eval/PROMPT.md',
-        'mcp',
-        false
-      )
-    ).not.toThrow();
-  });
-});
 
 describe('smoke selection', () => {
   it('plans eligible experiments in every suite and honors filters', () => {
@@ -129,7 +100,7 @@ describe('runOne hosted project dispatch', () => {
     dir = mkdtempSync(join(tmpdir(), 'run-eval-hosted-'));
     writeFileSync(
       join(dir, 'PROMPT.md'),
-      '---\nstage: resolve\ninterface: cli\nproduct: [database]\ntopic: [migrations]\n---\nDo it.'
+      '---\nstage: resolve\ninterface: cli\npreinstallCli: true\nstartLocalStack: false\nproduct: [database]\ntopic: [migrations]\n---\nDo it.'
     );
     writeFileSync(join(dir, 'EVAL.mjs'), 'export default async () => ({});');
     mocks.bootStagingBackend.mockReset();

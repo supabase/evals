@@ -36,6 +36,7 @@ import {
   resolveCliVersionOption,
   type CliChannel,
 } from './cli-channel.js';
+import { resolveCliBuild } from './cli-build.js';
 import type { SupabaseService } from './types.js';
 
 const DEFAULT_BASH_TIMEOUT_SEC = 240;
@@ -58,12 +59,14 @@ const STACK_CONFIG_RETRY_MS = 2_000;
  */
 export interface LocalStackRuntimeOptions {
   /**
-   * Supabase CLI version baked into the sandbox image: an exact version
+   * Supabase CLI release to install: an exact version
    * (e.g. `2.109.1`) or a channel tag (`'stable'` | `'beta'` | `'next'`) resolved
    * against npm's dist-tag and memoised per process. An eval's own
    * `cliVersion:` frontmatter pin always wins over this option.
    */
   cliVersion?: CliChannel | (string & {});
+  /** Branch, tag, or full commit SHA. SUPABASE_CLI_REPO_PATH takes precedence. */
+  cliRevision?: string;
   /**
    * Supabase MCP feature groups to expose to the agent when the eval links to
    * a hosted project (`hostedProject`). The MCP server runs host-side and is
@@ -75,7 +78,7 @@ export interface LocalStackRuntimeOptions {
    * (`search_docs`), since the other groups need a platform to talk to.
    */
   mcpFeatures?: string[];
-  /** MCP branch, tag, or full commit SHA. SUPABASE_MCP_REPO_PATH takes precedence. */
+  /** MCP branch, tag, or full commit SHA. Defaults to DEFAULT_MCP_REVISION. SUPABASE_MCP_REPO_PATH takes precedence. */
   mcpRevision?: string;
   /**
    * Explicit MCP server map, keyed by name. When set it overrides the default
@@ -87,7 +90,7 @@ export interface LocalStackRuntimeOptions {
    * Docker availability to stage in the sandbox (default `'available'`).
    * `'no-daemon'` leaves `docker --version` working but unreachable;
    * `'absent'` removes the binary entirely. Both require
-   * `projectRunning: false` and no platform-lite link (`hostedProject: true`),
+   * no pre-started stack and no platform-lite link (`hostedProject: true`),
    * since the harness cannot pre-start a stack or reach the mock without
    * Docker. A real staging project (`hostedProject: staging`) is allowed.
    */
@@ -162,7 +165,9 @@ export function localStackRuntime(
   return {
     id: buildRuntimeId(options),
     cliChannel:
-      options.cliVersion !== undefined && isCliChannel(options.cliVersion)
+      options.cliRevision === undefined &&
+      options.cliVersion !== undefined &&
+      isCliChannel(options.cliVersion)
         ? options.cliVersion
         : undefined,
     async startSession({
@@ -179,84 +184,114 @@ export function localStackRuntime(
       // Stamped before setup so it's comparable with the scorer's PID-1 fallback.
       const sessionStartedMs = Date.now();
       const docker = options.docker ?? 'available';
-      // Only an unpinned eval inherits a channel; an eval's own pin always wins.
-      const channel =
+
+      const cliRepoPath = process.env.SUPABASE_CLI_REPO_PATH?.trim();
+      if (cliVersion !== undefined && (cliRepoPath || options.cliRevision)) {
+        console.warn(
+          `Eval pins cliVersion ${cliVersion} while a CLI source build is configured`
+        );
+      }
+      const cliBuild =
+        !skipCliInstall && cliVersion === undefined
+          ? await resolveCliBuild(cliRepoPath, options.cliRevision)
+          : undefined;
+      if (cliBuild) console.log(`Using CLI build at ${cliBuild.path}`);
+
+      const releaseChannel =
         cliVersion === undefined &&
         options.cliVersion !== undefined &&
         isCliChannel(options.cliVersion)
           ? options.cliVersion
           : undefined;
+      const channel = cliBuild ? 'source' : releaseChannel;
       const version =
         cliVersion ??
-        (await resolveCliVersionOption(options.cliVersion)) ??
+        (cliBuild
+          ? undefined
+          : await resolveCliVersionOption(options.cliVersion)) ??
         SUPABASE_CLI_VERSION;
+
+      const cliRepoSources =
+        cliBuild?.commitSha && options.cliRevision
+          ? {
+              'supabase/cli': {
+                revision: options.cliRevision,
+                commitSha: cliBuild.commitSha,
+              },
+            }
+          : undefined;
 
       if (docker === 'available') {
         const mcp = await resolveMcpServers(options, hosted);
-        const env = await createAgentEnvironment({
-          cliVersion: version,
-          localDir,
-          skills,
-          mounts: [...(mounts ?? []), ...(mcp.mounts ?? [])],
-          env: options.env,
-          localStack: {
-            includeServices,
-            projectRunning,
-            hosted: hosted ? toSandboxHostedLink(hosted) : undefined,
-            skipCliInstall,
-          },
+        return withMcpCleanup(mcp.cleanup, async () => {
+          const env = await createAgentEnvironment({
+            cliVersion: version,
+            localDir,
+            skills,
+            mounts,
+            env: options.env,
+            localStack: {
+              cliBuildPath: cliBuild?.path,
+              includeServices,
+              projectRunning,
+              hosted: hosted ? toSandboxHostedLink(hosted) : undefined,
+              skipCliInstall,
+            },
+          });
+          const sandbox = env.sandbox;
+
+          const session = {
+            tools: buildLocalStackTools(sandbox, docker),
+            sandbox: toAgentSandbox(sandbox),
+            mcpServers: mcp.mcpServers,
+            repoSources: cliRepoSources
+              ? { ...mcp.repoSources, ...cliRepoSources }
+              : mcp.repoSources,
+            promptAddendum: [
+              buildToolSurfaceAddendum(agent, { skipCliInstall, docker }),
+              buildSkillsPrompt(agent, env.skills),
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
+            scoringContext: buildLocalStackScoringContext(sandbox, hosted),
+            ensureReady: () => ensureEdgeRuntime(sandbox, includeServices),
+            exportWorkspace: (hostDir: string) =>
+              sandbox.copyToHost(sandbox.workdir, hostDir),
+            close: async () => {
+              await teardownSupabaseProject(sandbox);
+              await env.close();
+            },
+          };
+
+          // Metrics-only and best-effort here; the Docker-less path's marker
+          // is root-owned and fails hard instead.
+          try {
+            await writeLocalStackMarkerViaExec(
+              (command) => session.scoringContext.exec(command),
+              buildLocalStackMarker(
+                docker,
+                env.cliVersion ?? version,
+                sessionStartedMs,
+                channel,
+                options.env
+              )
+            );
+          } catch (err) {
+            console.warn(
+              `[local-stack] could not write ${LOCAL_STACK_MARKER_PATH}: ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            );
+          }
+          return session;
         });
-        const sandbox = env.sandbox;
-
-        const session = {
-          tools: buildLocalStackTools(sandbox, docker),
-          sandbox: toAgentSandbox(sandbox),
-          mcpServers: mcp.mcpServers,
-          repoSources: mcp.repoSources,
-          promptAddendum: [
-            buildToolSurfaceAddendum(agent, { skipCliInstall, docker }),
-            buildSkillsPrompt(agent, env.skills),
-          ]
-            .filter(Boolean)
-            .join('\n\n'),
-          scoringContext: buildLocalStackScoringContext(sandbox, hosted),
-          ensureReady: () => ensureEdgeRuntime(sandbox, includeServices),
-          exportWorkspace: (hostDir: string) =>
-            sandbox.copyToHost(sandbox.workdir, hostDir),
-          close: async () => {
-            await teardownSupabaseProject(sandbox);
-            await env.close();
-          },
-        };
-
-        // Metrics-only and best-effort here; the Docker-less path's marker
-        // is root-owned and fails hard instead.
-        try {
-          await writeLocalStackMarkerViaExec(
-            (command) => session.scoringContext.exec(command),
-            buildLocalStackMarker(
-              docker,
-              version,
-              sessionStartedMs,
-              channel,
-              options.env
-            )
-          );
-        } catch (err) {
-          console.warn(
-            `[local-stack] could not write ${LOCAL_STACK_MARKER_PATH}: ${
-              err instanceof Error ? err.message : String(err)
-            }`
-          );
-        }
-        return session;
       }
 
       // Docker-less staging: the harness cannot pre-start a stack or reach a
       // platform-lite mock without Docker; a real staging project needs neither.
       if (projectRunning !== false) {
         throw new Error(
-          'docker-less sandbox evals must set `projectRunning: false`; the harness cannot pre-start a stack without Docker'
+          'docker-less sandbox evals cannot pre-start a stack; the harness cannot pre-start a stack without Docker'
         );
       }
       if (hosted?.kind === 'platform-lite') {
@@ -266,129 +301,133 @@ export function localStackRuntime(
       }
 
       const mcp = await resolveMcpServers(options, hosted);
-      const image = await ensureSupabaseSandboxImage();
-      const sandbox = await DockerSandbox.create({
-        image,
-        network: 'host',
-        mounts: [...(mounts ?? []), ...(mcp.mounts ?? [])],
-        mountDockerSocket: false,
-        env: options.env,
-      });
+      return withMcpCleanup(mcp.cleanup, async () => {
+        const image = await ensureSupabaseSandboxImage();
+        const sandbox = await DockerSandbox.create({
+          image,
+          network: 'host',
+          mounts,
+          mountDockerSocket: false,
+          env: options.env,
+        });
 
-      try {
-        if (!skipCliInstall) {
-          await installSupabaseCli(sandbox, version);
-        }
+        try {
+          const installedVersion = skipCliInstall
+            ? version
+            : await installSupabaseCli(sandbox, version, cliBuild?.path);
 
-        // No socket-group grant (unlike setupSupabaseSandbox): CI's sandbox
-        // setup ends with `chmod 666 /var/run/docker.sock`, which would make
-        // any permission-based restriction a no-op — DOCKER_HOST below is
-        // what actually blocks access. Left set for `absent` too since it's
-        // harmless and guards against future socket exposure.
-        sandbox.extraEnv = {
-          ...sandbox.extraEnv,
-          DOCKER_HOST: UNREACHABLE_DOCKER_HOST,
-        };
+          // No socket-group grant (unlike setupSupabaseSandbox): CI's sandbox
+          // setup ends with `chmod 666 /var/run/docker.sock`, which would make
+          // any permission-based restriction a no-op — DOCKER_HOST below is
+          // what actually blocks access. Left set for `absent` too since it's
+          // harmless and guards against future socket exposure.
+          sandbox.extraEnv = {
+            ...sandbox.extraEnv,
+            DOCKER_HOST: UNREACHABLE_DOCKER_HOST,
+          };
 
-        if (!skipCliInstall) {
-          await installSupabaseShim(sandbox, includeServices);
-        }
+          if (!skipCliInstall) {
+            await installSupabaseShim(sandbox, includeServices);
+          }
 
-        // Captured before removal: no-daemon's shim echoes this for `docker
-        // --version` so the CLI's #6563 runtime probe still picks Docker.
-        let dockerVersion = '';
-        if (docker === 'no-daemon') {
-          dockerVersion = (
-            await sandbox.runShellAsRoot('docker --version')
-          ).stdout.trim();
-          if (!dockerVersion) {
+          // Captured before removal: no-daemon's shim echoes this for `docker
+          // --version` so the CLI's #6563 runtime probe still picks Docker.
+          let dockerVersion = '';
+          if (docker === 'no-daemon') {
+            dockerVersion = (
+              await sandbox.runShellAsRoot('docker --version')
+            ).stdout.trim();
+            if (!dockerVersion) {
+              throw new Error(
+                'failed to capture `docker --version` before removing the real binary'
+              );
+            }
+          }
+
+          // Assert the postcondition instead of trusting `rm -f`, which always exits 0.
+          const removal = await sandbox.runShellAsRoot(
+            'for b in docker dockerd docker-proxy; do p="$(command -v "$b" 2>/dev/null)" && rm -f "$p"; done; ! command -v docker >/dev/null 2>&1'
+          );
+          if (!removal.ok) {
             throw new Error(
-              'failed to capture `docker --version` before removing the real binary'
+              `docker is still on PATH after removal: ${removal.stderr || removal.stdout}`
             );
           }
-        }
 
-        // Assert the postcondition instead of trusting `rm -f`, which always exits 0.
-        const removal = await sandbox.runShellAsRoot(
-          'for b in docker dockerd docker-proxy; do p="$(command -v "$b" 2>/dev/null)" && rm -f "$p"; done; ! command -v docker >/dev/null 2>&1'
-        );
-        if (!removal.ok) {
-          throw new Error(
-            `docker is still on PATH after removal: ${removal.stderr || removal.stdout}`
+          // The root shell's PATH differs from the agent's SANDBOX_PATH, so
+          // also assert the binary is gone from the PATH the agent runs under.
+          await assertAgentResolves(sandbox, 'docker', null);
+
+          if (docker === 'no-daemon') {
+            await installDockerDaemonShim(sandbox, dockerVersion);
+            await assertAgentResolves(sandbox, 'docker', DOCKER_SHIM_PATH);
+          }
+
+          if (localDir) {
+            await sandbox.copyToContainer(localDir, sandbox.workdir);
+          }
+          if (hosted?.kind === 'staging') {
+            await linkSandboxToStagingProject(sandbox, hosted, {
+              cliInstalled: !skipCliInstall,
+            });
+          }
+          const installedSkills = await installSkills(sandbox, skills ?? []);
+
+          // No bind mount means the socket must not exist at all — stronger
+          // than checking reachability from inside the container.
+          const socketAbsent = await sandbox.runShellAsRoot(
+            'test ! -e /var/run/docker.sock'
           );
-        }
+          if (!socketAbsent.ok) {
+            throw new Error(
+              'the Docker socket unexpectedly exists in a Docker-less sandbox'
+            );
+          }
 
-        // The root shell's PATH differs from the agent's SANDBOX_PATH, so
-        // also assert the binary is gone from the PATH the agent runs under.
-        await assertAgentResolves(sandbox, 'docker', null);
-
-        if (docker === 'no-daemon') {
-          await installDockerDaemonShim(sandbox, dockerVersion);
-          await assertAgentResolves(sandbox, 'docker', DOCKER_SHIM_PATH);
-        }
-
-        if (localDir) {
-          await sandbox.copyToContainer(localDir, sandbox.workdir);
-        }
-        if (hosted?.kind === 'staging') {
-          await linkSandboxToStagingProject(sandbox, hosted, {
-            cliInstalled: !skipCliInstall,
-          });
-        }
-        const installedSkills = await installSkills(sandbox, skills ?? []);
-
-        // No bind mount means the socket must not exist at all — stronger
-        // than checking reachability from inside the container.
-        const socketAbsent = await sandbox.runShellAsRoot(
-          'test ! -e /var/run/docker.sock'
-        );
-        if (!socketAbsent.ok) {
-          throw new Error(
-            'the Docker socket unexpectedly exists in a Docker-less sandbox'
+          // Root-owned and read-only so the agent cannot rewrite it to fake
+          // the environment it's being evaluated in.
+          await sandbox.writeRootFile(
+            LOCAL_STACK_MARKER_PATH,
+            JSON.stringify(
+              buildLocalStackMarker(
+                docker,
+                installedVersion,
+                sessionStartedMs,
+                channel,
+                options.env
+              )
+            ),
+            '0444'
           );
+
+          return {
+            tools: buildLocalStackTools(sandbox, docker),
+            sandbox: toAgentSandbox(sandbox),
+            // Same wiring as the `available` path; only a staging link can be set here.
+            mcpServers: mcp.mcpServers,
+            repoSources: cliRepoSources
+              ? { ...mcp.repoSources, ...cliRepoSources }
+              : mcp.repoSources,
+            promptAddendum: [
+              buildToolSurfaceAddendum(agent, { skipCliInstall, docker }),
+              buildSkillsPrompt(agent, installedSkills),
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
+            scoringContext: buildLocalStackScoringContext(sandbox, hosted),
+            exportWorkspace: (hostDir: string) =>
+              sandbox.copyToHost(sandbox.workdir, hostDir),
+            // Nothing to restore without Docker; the `available` path above
+            // delegates to its own session's ensureReady.
+            ensureReady: async () => {},
+            // No teardownSupabaseProject: nothing can have started without Docker.
+            close: () => sandbox.stop(),
+          };
+        } catch (err) {
+          await sandbox.stop();
+          throw err;
         }
-
-        // Root-owned and read-only so the agent cannot rewrite it to fake
-        // the environment it's being evaluated in.
-        await sandbox.writeRootFile(
-          LOCAL_STACK_MARKER_PATH,
-          JSON.stringify(
-            buildLocalStackMarker(
-              docker,
-              version,
-              sessionStartedMs,
-              channel,
-              options.env
-            )
-          ),
-          '0444'
-        );
-
-        return {
-          tools: buildLocalStackTools(sandbox, docker),
-          sandbox: toAgentSandbox(sandbox),
-          // Same wiring as the `available` path; only a staging link can be set here.
-          mcpServers: mcp.mcpServers,
-          repoSources: mcp.repoSources,
-          promptAddendum: [
-            buildToolSurfaceAddendum(agent, { skipCliInstall, docker }),
-            buildSkillsPrompt(agent, installedSkills),
-          ]
-            .filter(Boolean)
-            .join('\n\n'),
-          scoringContext: buildLocalStackScoringContext(sandbox, hosted),
-          exportWorkspace: (hostDir: string) =>
-            sandbox.copyToHost(sandbox.workdir, hostDir),
-          // Nothing to restore without Docker; the `available` path above
-          // delegates to its own session's ensureReady.
-          ensureReady: async () => {},
-          // No teardownSupabaseProject: nothing can have started without Docker.
-          close: () => sandbox.stop(),
-        };
-      } catch (err) {
-        await sandbox.stop();
-        throw err;
-      }
+      });
     },
   };
 }
@@ -427,7 +466,7 @@ export function buildLocalStackMarker(
   docker: DockerState,
   cliVersion: string,
   sessionStartedMs: number,
-  channel?: CliChannel,
+  channel?: LocalStackEnvironmentMarker['channel'],
   env?: Readonly<Record<string, string>>
 ): LocalStackEnvironmentMarker {
   return {
@@ -600,12 +639,12 @@ function toSandboxHostedLink(hosted: HostedLink): SandboxHostedLink {
 
 /**
  * Build the MCP server map for a session. An explicit `options.mcpServers`
- * wins. Otherwise, when the eval links to a hosted project, expose a Supabase
- * MCP server pointed at the hosted project's platform (the platform-lite mock
- * on its loopback port, or the staging Management API) — host-side — filtered to the
- * requested feature groups so its tools act on the linked project. With no
- * hosted project there's no platform to talk to, so fall back to the
- * platform-independent docs server (`search_docs`).
+ * wins. Otherwise start a host-side Supabase MCP server over HTTP. When the
+ * eval links to a hosted project, it points at that project's platform (the
+ * platform-lite mock on its loopback port, or the staging Management API), filtered to the requested feature
+ * groups so its tools act on the linked project. With no hosted project
+ * there's no platform to talk to, so fall back to the platform-independent
+ * docs server (`search_docs`). The caller stops the server with `cleanup`.
  */
 export async function resolveMcpServers(
   options: LocalStackRuntimeOptions,
@@ -614,16 +653,13 @@ export async function resolveMcpServers(
   if (options.mcpServers) return { mcpServers: options.mcpServers };
 
   const features = options.mcpFeatures ?? DEFAULT_MCP_FEATURES;
-  // Anything beyond `docs` talks to a project, so it needs a platform to point
-  // at — the hosted one (platform-lite mock or staging), reached host-side.
-  // `docs` alone runs standalone, with no context (supabaseMcpServer omits
-  // --api-url and supplies a throwaway token).
+  // `docs` alone needs no platform, so supabaseMcpServer omits --api-url and supplies a throwaway token.
   const platformDependent = features.some((feature) => feature !== 'docs');
-  const { config, mounts, repoSources } = await supabaseMcpServer({
+  const { config, repoSources, cleanup } = await supabaseMcpServer({
     features,
     revision: options.mcpRevision,
-  }).createConfig(
-    platformDependent && hosted
+  }).createConfig({
+    ...(platformDependent && hosted
       ? {
           apiUrl:
             hosted.kind === 'staging'
@@ -631,9 +667,36 @@ export async function resolveMcpServers(
               : `http://127.0.0.1:${hosted.port}`,
           accessToken: hosted.accessToken,
         }
-      : undefined
-  );
-  return { mcpServers: { supabase: config }, mounts, repoSources };
+      : {}),
+    // Sandboxed CLI agents reach it through host.docker.internal.
+    hostname: '0.0.0.0',
+  });
+  return { mcpServers: { supabase: config }, repoSources, cleanup };
+}
+
+/** Run `start`, stopping the MCP server if it fails or once its session closes. */
+async function withMcpCleanup<T extends { close(): Promise<void> }>(
+  cleanup: (() => Promise<void>) | undefined,
+  start: () => Promise<T>
+): Promise<T> {
+  if (!cleanup) return start();
+  let session: T;
+  try {
+    session = await start();
+  } catch (err) {
+    await cleanup();
+    throw err;
+  }
+  return {
+    ...session,
+    close: async () => {
+      try {
+        await session.close();
+      } finally {
+        await cleanup();
+      }
+    },
+  };
 }
 
 /**
@@ -924,7 +987,8 @@ function isLocalStackEnvironmentMarker(
     (value.channel === undefined ||
       value.channel === 'stable' ||
       value.channel === 'beta' ||
-      value.channel === 'next') &&
+      value.channel === 'next' ||
+      value.channel === 'source') &&
     (value.env === undefined ||
       (isRecord(value.env) &&
         Object.values(value.env).every((entry) => typeof entry === 'string')))

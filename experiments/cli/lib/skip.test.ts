@@ -78,7 +78,7 @@ describe('skipUnlessDockerless', () => {
   const dockerlessMetadata: EvalMetadata = {
     ...baseMetadata,
     needsDocker: false,
-    projectRunning: false,
+    startLocalStack: false,
   };
 
   it('runs a cli eval that needs no Docker and has no pre-started stack', () => {
@@ -138,7 +138,7 @@ describe('skipUnlessDockerless', () => {
     expect(
       skipUnlessDockerless({
         id: 'e',
-        metadata: { ...baseMetadata, projectRunning: false },
+        metadata: { ...baseMetadata, startLocalStack: false },
       })
     ).toBe(true);
   });
@@ -147,17 +147,17 @@ describe('skipUnlessDockerless', () => {
     expect(
       skipUnlessDockerless({
         id: 'e',
-        metadata: { ...dockerlessMetadata, projectRunning: true },
+        metadata: { ...dockerlessMetadata, startLocalStack: true },
       })
     ).toBe(true);
   });
 
-  it('skips an eval whose projectRunning is unset (defaults to true)', () => {
+  it('runs a Dockerless eval when the agent installs the CLI', () => {
     expect(
       skipUnlessDockerless({
         id: 'e',
-        metadata: { ...baseMetadata, needsDocker: false },
+        metadata: { ...baseMetadata, needsDocker: false, preinstallCli: false },
       })
-    ).toBe(true);
+    ).toBe(false);
   });
 });

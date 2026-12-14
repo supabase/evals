@@ -92,8 +92,8 @@ defaults.
 
 `skip.ts` gates who runs what: `skipUnlessCli` restricts every experiment
 above to `interface: cli` evals, and `skipUnlessDockerless` additionally
-requires `needsDocker: false` and `projectRunning: false` — both true here —
-before `nodaemon` or `absent` will run an eval at all.
+requires `needsDocker: false` and a stack that starts stopped. This eval sets
+`startLocalStack: false`, so `nodaemon` and `absent` both run it.
 
 ## Reading results
 

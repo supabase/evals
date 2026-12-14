@@ -59,7 +59,7 @@ a discovery step and buys a prompt that is a product request. The seed's comment
 "backend" appear only as the seed's own framing of the missing piece.
 
 `cliVersion` is pinned because the starter the page shows imports `@supabase/server`, which validates the new API keys,
-and the edge runtime only injects those on a new enough CLI. `projectRunning: false`, so the agent starts the stack
+and the edge runtime only injects those on a new enough CLI. With `startLocalStack: false`, the agent starts the stack
 and owns the ordering. `services` is `kong`, `postgrest` and `edge-runtime`: the status call reports no `API_URL`
 without `postgrest` when `kong` runs alone.
 
