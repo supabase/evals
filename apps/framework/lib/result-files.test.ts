@@ -67,7 +67,7 @@ describe('collectResultFiles', () => {
     }
   });
 
-  it('rejects results that disagree with their suite or experiment folder', async () => {
+  it('rejects results that disagree with their path', async () => {
     const resultsDir = await mkdtemp(join(tmpdir(), 'result-files-'));
     try {
       const path = join(
@@ -82,10 +82,11 @@ describe('collectResultFiles', () => {
       for (const result of [
         { experiment: 'regression/visible', suite: 'regression' },
         { experiment: 'visible', suite: 'benchmark' },
+        { experiment: 'visible', suite: 'regression', eval: 'other' },
       ]) {
         await writeFile(
           path,
-          JSON.stringify({ ...result, eval: 'eval', interface: 'cli' })
+          JSON.stringify({ eval: 'eval', interface: 'cli', ...result })
         );
         expect(
           await collectResultFiles({

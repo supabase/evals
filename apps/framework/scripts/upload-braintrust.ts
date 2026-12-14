@@ -326,49 +326,63 @@ async function* collectGroups(
     includeExperiment: (experiment) =>
       EXPERIMENT_FILTERS.length === 0 ||
       EXPERIMENT_FILTERS.includes(normalizeExperimentName(experiment)),
-    includeSuite: (suite) =>
-      SUITE_FILTERS.length === 0 || SUITE_FILTERS.includes(suite),
     includeEval: (evalId) =>
       EVAL_FILTERS.length === 0 || EVAL_FILTERS.includes(evalId),
   });
   const promptCache = new Map<string, PromptData>();
-  // A prompt can move suites, so group paths by experiment name first.
-  const pathsByExperiment = new Map<string, typeof paths>();
+  const groups = new Map<
+    string,
+    { suite: EvalSuite; experiment: string; paths: typeof paths }
+  >();
   for (const path of paths) {
-    const experimentPaths = pathsByExperiment.get(path.experiment) ?? [];
-    experimentPaths.push(path);
-    pathsByExperiment.set(path.experiment, experimentPaths);
-  }
-  for (const experimentPaths of pathsByExperiment.values()) {
-    const files = readResultFiles(experimentPaths, (sourcePath, message) =>
-      console.warn(`⚠️  skipping ${sourcePath}: ${message}`)
-    );
-    yield* await loadExperimentGroups(files, experimentMetadata, promptCache);
-  }
-}
-
-async function loadExperimentGroups(
-  files: AsyncIterable<ResultFile>,
-  experimentMetadata: Map<string, ExperimentMetadata>,
-  promptCache: Map<string, PromptData>
-): Promise<Iterable<ExperimentGroup>> {
-  const bySuite = new Map<EvalSuite, ExperimentGroup>();
-
-  for await (const { result, sourcePath, absolutePath } of files) {
-    if (!promptCache.has(result.eval)) {
-      promptCache.set(result.eval, await readPrompt(result.eval));
+    if (!promptCache.has(path.evalId)) {
+      promptCache.set(path.evalId, await readPrompt(path.evalId));
     }
-    const promptData = promptCache.get(result.eval);
-    const suite = promptData?.suite ?? result.suite;
-    if (!suite) {
-      console.warn(`⚠️  skipping ${sourcePath}: eval has no suite`);
-      continue;
-    }
+    // Use the current prompt's suite when an eval has moved.
+    const suite = promptCache.get(path.evalId)?.suite ?? path.suite;
     if (SUITE_FILTERS.length && !SUITE_FILTERS.includes(suite)) {
       continue;
     }
+    const key = `${suite}/${path.experiment}`;
+    const group = groups.get(key) ?? {
+      suite,
+      experiment: path.experiment,
+      paths: [],
+    };
+    group.paths.push(path);
+    groups.set(key, group);
+  }
+  for (const [key, { suite, experiment, paths: groupPaths }] of groups) {
+    const files = readResultFiles(groupPaths, (sourcePath, message) =>
+      console.warn(`⚠️  skipping ${sourcePath}: ${message}`)
+    );
+    const rows = await loadExperimentRows(
+      files,
+      suite,
+      experimentMetadata.get(key),
+      promptCache
+    );
+    if (rows.length) {
+      yield { suite, experiment, rows };
+    }
+  }
+}
 
-    const meta = experimentMetadata.get(`${suite}/${result.experiment}`);
+async function loadExperimentRows(
+  files: AsyncIterable<ResultFile>,
+  suite: EvalSuite,
+  meta: ExperimentMetadata | undefined,
+  promptCache: Map<string, PromptData>
+): Promise<PendingRow[]> {
+  const rows: PendingRow[] = [];
+
+  for await (const { result, sourcePath, absolutePath } of files) {
+    const promptData = promptCache.get(result.eval);
+    if (!promptData && !result.suite) {
+      console.warn(`⚠️  skipping ${sourcePath}: eval has no suite`);
+      continue;
+    }
+
     const display = result.experimentDisplay ?? meta?.display;
     const durationMs =
       result.agentRunDurationMs ??
@@ -385,7 +399,7 @@ async function loadExperimentGroups(
       'session-archive.tar.gz'
     );
 
-    const row: PendingRow = {
+    rows.push({
       evalId: result.eval,
       prompt: promptData?.prompt ?? '',
       agentReport:
@@ -449,17 +463,9 @@ async function loadExperimentGroups(
             ? { startTime: endTime - durationMs / 1000, endTime }
             : {}
       ),
-    };
-
-    const group = bySuite.get(suite) ?? {
-      experiment: result.experiment,
-      suite,
-      rows: [],
-    };
-    group.rows.push(row);
-    bySuite.set(suite, group);
+    });
   }
-  return bySuite.values();
+  return rows;
 }
 
 /**

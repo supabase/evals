@@ -98,6 +98,7 @@ interface ResultPath {
   absolutePath: string;
   suite: EvalSuite;
   experiment: string;
+  evalId: string;
 }
 
 /** Finds results in `results/<suite>/<experiment>/<eval>/run-<n>/result.json`. */
@@ -143,6 +144,7 @@ export async function findResultPaths({
       absolutePath,
       suite: parsedSuite.data,
       experiment: name,
+      evalId,
     });
   }
   return results;
@@ -152,7 +154,7 @@ export async function* readResultFiles(
   paths: ResultPath[],
   onUnparseable?: CollectOptions['onUnparseable']
 ): AsyncGenerator<ResultFile> {
-  for (const { sourcePath, absolutePath, suite, experiment } of paths) {
+  for (const { sourcePath, absolutePath, suite, experiment, evalId } of paths) {
     const raw: unknown = JSON.parse(await readFile(absolutePath, 'utf8'));
     const parsed = rawEvalResultSchema.safeParse(raw);
     if (!parsed.success) {
@@ -161,10 +163,11 @@ export async function* readResultFiles(
     }
     if (
       parsed.data.experiment !== experiment ||
+      parsed.data.eval !== evalId ||
       (parsed.data.suite !== undefined && parsed.data.suite !== suite)
     ) {
       throw new Error(
-        `Result does not match its suite/experiment path: ${sourcePath}. Rerun the eval.`
+        `Result does not match its suite, experiment, or eval path: ${sourcePath}. Rerun the eval.`
       );
     }
     yield { sourcePath, absolutePath, result: parsed.data };
