@@ -105,6 +105,7 @@ describe('collectResultFiles', () => {
         'benchmark/visible/eval/run-1/result.json',
         'benchmark/visible/eval/run-x/result.json',
         'benchmark/visible/eval/run-3/result.json',
+        'benchmark/visible/eval/run-4/unscored.json',
         'benchmark/visible/other/run-1/result.json',
         'benchmark/other/eval/run-1/result.json',
         '_hidden/visible/eval/run-1/result.json',
@@ -114,7 +115,11 @@ describe('collectResultFiles', () => {
         await mkdir(dirname(absolutePath), { recursive: true });
         await writeFile(
           absolutePath,
-          sourcePath.includes('run-3') ? '{}' : validResult
+          sourcePath.endsWith('unscored.json')
+            ? JSON.stringify({ scored: false, passed: null, httpStatus: 401 })
+            : sourcePath.includes('run-3')
+              ? '{}'
+              : validResult
         );
       }
 
@@ -133,6 +138,7 @@ describe('collectResultFiles', () => {
         'benchmark/visible/eval/run-3/result.json',
         expect.any(String)
       );
+      expect(onUnparseable).toHaveBeenCalledTimes(1);
       expect(
         await collectResultFiles({
           resultsDir,
