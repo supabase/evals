@@ -1,0 +1,12 @@
+{
+  "cliVersion": "3.6.0-beta.39",
+  "files": {
+    "SKILL.md": "32e26bed4d684dc1a4d03948b2664dd1e1fb2dd268bd21c60b274ace1c01f5f6",
+    "references/db-query.md": "78c2184ff600f4708d33fdbc257037e453988db5f4a83aea2d6e64d3f6ff4f0c",
+    "references/functions.md": "46eae513aef8657868b4dcd603d6b47f293a4f7182525fd1fe8348346d809890",
+    "references/local-dev.md": "987157224c32f1ccbae9c71eccecfa82c499f6e6c82d6d81a9a43600259e55a3",
+    "references/migrations.md": "46b211adb11dfd638d6d306b767f728db32507d5f664cad7d31ed980d2b2e5e4",
+    "references/storage.md": "db9c503d18fd8b8996655eb139ca29ffadfcb78a6e6d2ab8c577282cf587e2e3",
+    "references/test-db.md": "be1d38ede3ebe056138f7b9c9c0e272f5b4a90c87c8ea1b8916aea727dd69981"
+  }
+}

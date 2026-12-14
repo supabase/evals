@@ -21,7 +21,8 @@ on:
       runs: &runs
         description: "Independent scored runs per experiment/eval pair"
         type: string
-        default: "3"
+        # cli-skills/test-pilot: 1, not 3, so a forgotten input never starts a large batch.
+        default: "1"
       timeout_sec: &timeout_sec
         description: "Timeout per run in seconds"
         type: string
@@ -45,6 +46,10 @@ on:
         type: string
         required: false
         default: ""
+      allow_large: &allow_large
+        description: "cli-skills/test-pilot: allow a skills batch over 36 jobs (pairs x runs)"
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       experiments: *experiments
@@ -56,6 +61,7 @@ on:
       cli_stable_version: *cli_stable_version
       cli_beta_version: *cli_beta_version
       cli_next_version: *cli_next_version
+      allow_large: *allow_large
   pull_request:
     types: [opened, synchronize, labeled]
 
@@ -255,6 +261,22 @@ jobs:
           if [ "$(jq 'length' <<< "$pairs")" -eq 0 ]; then
             echo "No experiment and eval pairs matched" >&2
             exit 1
+          fi
+
+          # cli-skills/test-pilot guards: skills experiments only run when named
+          # explicitly, and a batch over 36 jobs needs allow_large.
+          skills_pairs="$(jq '[.[] | select(.experiment | contains("-skills-"))] | length' <<< "$pairs")"
+          if [ "$skills_pairs" -gt 0 ]; then
+            if [ "$experiments_override" = "[]" ]; then
+              echo "::error::Name the skills experiments in the experiments input; a blank list would run every experiment in the suite." >&2
+              exit 1
+            fi
+            jobs=$(( $(jq 'length' <<< "$pairs") * ${{ steps.inputs.outputs.runs }} ))
+            echo "Skills batch: $jobs job(s)"
+            if [ "$jobs" -gt 36 ] && [ "${{ inputs.allow_large }}" != "true" ]; then
+              echo "::error::$jobs jobs is over the 36-job limit for skills experiments. Set allow_large to run it." >&2
+              exit 1
+            fi
           fi
 
           echo "pairs=$pairs" >> "$GITHUB_OUTPUT"

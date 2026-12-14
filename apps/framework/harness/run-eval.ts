@@ -266,11 +266,14 @@ function resolveSkillSources(
   skillNames: string[]
 ): Array<{ name: string; dir: string }> {
   const sources: Array<{ name: string; dir: string }> = [];
-  for (const name of skillNames) {
-    const dir = join(ROOT, 'skills', name);
+  for (const entry of skillNames) {
+    // `name@variant` installs skills/<name>@<variant> under the skill name
+    // `name`, so content variants of one skill look identical to the agent.
+    const name = entry.split('@')[0];
+    const dir = join(ROOT, 'skills', entry);
     if (!existsSync(dir)) {
       console.warn(
-        `SKILL ${name} not found at skills/${name} — ensure the submodule is initialised (\`git submodule update --init\`); skipping`
+        `SKILL ${entry} not found at skills/${entry} — ensure the submodule is initialised (\`git submodule update --init\`); skipping`
       );
       continue;
     }
