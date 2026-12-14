@@ -5,6 +5,7 @@ dist/
 # eval seed data may include a .env with well-known local demo keys
 !evals/regression/resolve-sdk-001-legacy-key-migration/local/app/.env
 !evals/regression/build-functions-007-cors-api-key-with-middleware/local/supabase/functions/.env
+!evals/docs/build-docs-045-vue-project-tasks/local/app/.env
 
 # generated local CLI state, not eval seed data
 evals/**/local/supabase/.temp/
