@@ -393,34 +393,35 @@ export async function runPairOnce(
     : {};
 
   try {
-    sandbox = await createSandbox(label, options.vcpus, {
-      ...credentials,
-      name: sandboxName(pair, run),
-      ...(spark
-        ? { image: 'vercel/sandbox/universal' }
-        : { runtime: 'node24' }),
-      source: {
-        type: 'git',
-        url: options.repoUrl,
-        revision: options.revision,
-        depth: 1,
-      },
-      resources: { vcpus: options.vcpus },
-      timeout:
-        options.timeoutSec * 1_000 +
-        EVAL_TIMEOUT_BUFFER_MS +
-        SANDBOX_TIMEOUT_BUFFER_MS,
-      persistent: false,
-      networkPolicy: brokeredNetworkPolicy(),
-      // Sandboxes cap out at five tags.
-      tags: {
-        workflow_run: process.env.GITHUB_RUN_ID ?? 'local',
-        experiment: tagValue(pair.experiment),
-        eval: tagValue(pair.eval_id),
-        run_index: String(run),
-      },
-    });
-    trackSandbox(sandbox);
+    sandbox = await createTrackedSandbox(() =>
+      createSandbox(label, options.vcpus, {
+        ...credentials,
+        name: sandboxName(pair, run),
+        ...(spark
+          ? { image: 'vercel/sandbox/universal' }
+          : { runtime: 'node24' }),
+        source: {
+          type: 'git',
+          url: options.repoUrl,
+          revision: options.revision,
+          depth: 1,
+        },
+        resources: { vcpus: options.vcpus },
+        timeout:
+          options.timeoutSec * 1_000 +
+          EVAL_TIMEOUT_BUFFER_MS +
+          SANDBOX_TIMEOUT_BUFFER_MS,
+        persistent: false,
+        networkPolicy: brokeredNetworkPolicy(),
+        // Sandboxes cap out at five tags.
+        tags: {
+          workflow_run: process.env.GITHUB_RUN_ID ?? 'local',
+          experiment: tagValue(pair.experiment),
+          eval: tagValue(pair.eval_id),
+          run_index: String(run),
+        },
+      })
+    );
     console.log(
       `${label} attempt ${options.attempt}: ${SANDBOX_DASHBOARD_URL}/${sandbox.name}`
     );
@@ -1343,15 +1344,45 @@ export async function cleanupSandbox(
 }
 
 const SHUTDOWN_STOP_TIMEOUT_MS = 30_000;
+const FORCE_EXIT_AFTER_MS = 2_000;
 
 const liveSandboxes = new Set<CleanupSandbox>();
+const pendingCreates = new Set<Promise<void>>();
+let shutdownStartedAt: number | undefined;
 
 /** Registers a sandbox so a shutdown signal can stop it. */
 export function trackSandbox(sandbox: CleanupSandbox): void {
   liveSandboxes.add(sandbox);
 }
 
-/** Stops and deletes every tracked sandbox, giving up after the timeout. */
+/**
+ * Runs a sandbox create so shutdown can see it while in flight; a sandbox that
+ * resolves after shutdown began is stopped at once instead of being returned.
+ */
+export async function createTrackedSandbox<T extends CleanupSandbox>(
+  create: () => Promise<T>
+): Promise<T> {
+  if (shutdownStartedAt !== undefined) {
+    throw new AbortError('shutdown in progress');
+  }
+  const inFlight = create().then(async (sandbox) => {
+    if (shutdownStartedAt === undefined) {
+      trackSandbox(sandbox);
+      return sandbox;
+    }
+    await cleanupSandbox(sandbox, '[shutdown]');
+    throw new AbortError('shutdown began while the sandbox was being created');
+  });
+  const settled = inFlight.then(
+    () => undefined,
+    () => undefined
+  );
+  pendingCreates.add(settled);
+  void settled.finally(() => pendingCreates.delete(settled));
+  return inFlight;
+}
+
+/** Stops and deletes every tracked sandbox and waits for in-flight creates, giving up after the timeout. */
 export async function stopLiveSandboxes(
   timeoutMs = SHUTDOWN_STOP_TIMEOUT_MS
 ): Promise<void> {
@@ -1361,12 +1392,15 @@ export async function stopLiveSandboxes(
   });
   try {
     await Promise.race([
-      Promise.allSettled(
-        [...liveSandboxes].map(async (sandbox) => {
-          await cleanupSandbox(sandbox, '[shutdown]');
-          liveSandboxes.delete(sandbox);
-        })
-      ),
+      Promise.all([
+        Promise.allSettled([...pendingCreates]),
+        Promise.allSettled(
+          [...liveSandboxes].map(async (sandbox) => {
+            await cleanupSandbox(sandbox, '[shutdown]');
+            liveSandboxes.delete(sandbox);
+          })
+        ),
+      ]),
       timeout,
     ]);
   } finally {
@@ -1374,15 +1408,39 @@ export async function stopLiveSandboxes(
   }
 }
 
-function installShutdownHandlers(): void {
+/** Clears shutdown state and tracked sandboxes. */
+export function resetShutdownStateForTests(): void {
+  liveSandboxes.clear();
+  pendingCreates.clear();
+  shutdownStartedAt = undefined;
+}
+
+/** Installs SIGINT/SIGTERM handlers that stay attached and return a function that removes them. */
+export function installShutdownHandlers(): () => void {
+  const installed: Array<[NodeJS.Signals, () => void]> = [];
   for (const [signal, code] of [
     ['SIGINT', 130],
     ['SIGTERM', 143],
   ] as const) {
-    process.once(signal, () => {
+    const handler = () => {
+      if (shutdownStartedAt !== undefined) {
+        // A terminal Ctrl-C under pnpm arrives twice (process group plus pnpm's forward), so only a later signal forces exit.
+        if (Date.now() - shutdownStartedAt >= FORCE_EXIT_AFTER_MS) {
+          process.exit(code);
+        }
+        return;
+      }
+      shutdownStartedAt = Date.now();
       void stopLiveSandboxes().finally(() => process.exit(code));
-    });
+    };
+    process.on(signal, handler);
+    installed.push([signal, handler]);
   }
+  return () => {
+    for (const [signal, handler] of installed) {
+      process.removeListener(signal, handler);
+    }
+  };
 }
 
 /** Parses and validates the pair list supplied by GitHub Actions. */

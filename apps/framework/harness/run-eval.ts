@@ -28,6 +28,7 @@ import {
 } from '../lib/cli-args.js';
 import { validateCustomMetadata } from '../lib/custom-metadata.js';
 import { discoverExperimentFiles } from '../lib/experiment-files.js';
+import { redactSecrets } from '../scripts/redact-spark-result.js';
 import { bootPlatformBackend } from './platform-backend.js';
 import { viteBuild, vitestRun } from './project-runner.js';
 import { buildSystemPrompt } from './system-prompt.js';
@@ -318,6 +319,19 @@ function readSessionSeedArgs(ev: EvalManifest) {
   };
 }
 
+/** Staging credentials the agent can read from its environment; scrubbed from result files. */
+const stagingSecrets = new Set<string>();
+
+/** Serialises a result for disk, redacting staging credentials the agent could have printed. */
+export function serializeResult(result: unknown): string {
+  const token = process.env.SUPABASE_EVALS_STAGING_ACCESS_TOKEN;
+  return JSON.stringify(
+    redactSecrets(result, [...stagingSecrets, ...(token ? [token] : [])]),
+    null,
+    2
+  );
+}
+
 async function bootStagingForEval(ev: EvalManifest) {
   const accessToken = process.env.SUPABASE_EVALS_STAGING_ACCESS_TOKEN;
   const orgId = process.env.SUPABASE_EVALS_STAGING_ORG_ID;
@@ -327,13 +341,15 @@ async function bootStagingForEval(ev: EvalManifest) {
     );
   }
   const { pgvector: _pgvector, ...seed } = readSessionSeedArgs(ev);
-  return bootStagingBackend({
+  const backend = await bootStagingBackend({
     ...seed,
     accessToken,
     orgId,
     region: process.env.SUPABASE_EVALS_STAGING_REGION || undefined,
     runId: process.env.GITHUB_RUN_ID || undefined,
   });
+  stagingSecrets.add(backend.dbPassword);
+  return backend;
 }
 
 /**
@@ -837,18 +853,14 @@ async function main() {
         const experimentDisplay = getExperimentDisplayMetadata(config);
         writeFileSync(
           out,
-          JSON.stringify(
-            {
-              experiment,
-              experimentDisplay,
-              eval: ev.id,
-              ...ev.metadata,
-              suite: ev.suite,
-              ...res,
-            },
-            null,
-            2
-          )
+          serializeResult({
+            experiment,
+            experimentDisplay,
+            eval: ev.id,
+            ...ev.metadata,
+            suite: ev.suite,
+            ...res,
+          })
         );
         const elapsed = Math.round((Date.now() - start) / 1000);
         console.log(

@@ -23,6 +23,8 @@ const RETRY_MAX_BACKOFF_MS = 16_000;
 const DELETE_BUDGET_MS = 60_000;
 const CREATE_BUDGET_MS = 60_000;
 const CREATE_ATTEMPTS = 3;
+const MIN_REQUEST_TIMEOUT_MS = 5_000;
+const LOOKUP_TIMEOUT_MS = 15_000;
 const POLL_JITTER = 0.2;
 const SWEEP_CONCURRENCY = 5;
 const SIGNAL_CLEANUP_TIMEOUT_MS = 30_000;
@@ -63,6 +65,7 @@ export interface BootStagingBackendOptions {
   fetch?: typeof globalThis.fetch;
   pollIntervalMs?: number;
   readyTimeoutMs?: number;
+  deleteBudgetMs?: number;
   sleep?: (ms: number) => Promise<void>;
   log?: (message: string) => void;
 }
@@ -78,6 +81,31 @@ export interface StagingBackend extends AsyncDisposable {
     input: EdgeFunctionsInvokeInput
   ) => Promise<EdgeFunctionsInvokeResult>;
   close: () => Promise<void>;
+}
+
+/** Finds a live project by its generated name; a failed lookup counts as not found. */
+async function findProjectRefByName(
+  mgmt: ManagementApiClient,
+  name: string
+): Promise<string | undefined> {
+  try {
+    const { response, data } = await mgmt.GET('/v1/projects', {
+      parseAs: 'text',
+      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+    });
+    if (!response.ok) return undefined;
+    const body: unknown = JSON.parse(data ?? '[]');
+    const match = (Array.isArray(body) ? body : []).find(
+      (p) =>
+        isRecord(p) &&
+        p.name === name &&
+        typeof p.ref === 'string' &&
+        !INACTIVE_STATUSES.has(String(p.status ?? ''))
+    );
+    return isRecord(match) ? (match.ref as string) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 class StagingFatalError extends Error {}
@@ -121,51 +149,81 @@ function retryAfterMs(
   return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
 }
 
-interface RetryPolicy<T> {
+interface RetryPolicy<T, R> {
   accept: (value: T) => boolean;
   retryable: (response: Response) => boolean;
   maxAttempts: number;
   budgetMs: number;
   sleep: (ms: number) => Promise<void>;
+  /** Looks for the effect of an attempt whose outcome is unknown (a 5xx or transport failure) before it is repeated. */
+  recover?: () => Promise<R | undefined>;
 }
 
-interface RetryOutcome<T> {
+interface RetryOutcome<T, R> {
   value?: T;
+  recovered?: R;
   failure: string;
   attempts: number;
 }
 
-/** Retries a request with exponential backoff, honouring Retry-After; the budget bounds time spent backing off. */
-async function retrying<T extends { response: Response; error?: unknown }>(
-  call: () => Promise<T>,
-  policy: RetryPolicy<T>
-): Promise<RetryOutcome<T>> {
+/** Per-request timeout that keeps the wall-clock budget, but never shorter than a sane minimum. */
+function requestSignal(remainingMs: number, budgetMs: number): AbortSignal {
+  return AbortSignal.timeout(
+    Math.max(remainingMs, Math.min(MIN_REQUEST_TIMEOUT_MS, budgetMs))
+  );
+}
+
+/** Retries a request with exponential backoff, honouring Retry-After; backoff plus time spent in requests counts against the budget. */
+async function retrying<
+  T extends { response: Response; error?: unknown },
+  R = never,
+>(
+  call: (signal: AbortSignal) => Promise<T>,
+  policy: RetryPolicy<T, R>
+): Promise<RetryOutcome<T, R>> {
   let waited = 0;
+  let inRequest = 0;
   for (let attempt = 1; ; attempt += 1) {
     let failure: string;
     let hint: number | undefined;
+    let ambiguous = true;
+    const requestStartedAt = Date.now();
     try {
-      const value = await call();
+      const value = await call(
+        requestSignal(policy.budgetMs - waited - inRequest, policy.budgetMs)
+      );
       if (policy.accept(value))
         return { value, failure: '', attempts: attempt };
       failure = describeFailure(value.response, value.error);
       if (!policy.retryable(value.response)) {
         return { failure, attempts: attempt };
       }
+      ambiguous = value.response.status >= 500;
       hint = retryAfterMs(value.response);
     } catch (err) {
       failure = errorMessage(err);
     }
+    inRequest += Date.now() - requestStartedAt;
     const backoff = Math.min(
       RETRY_BASE_BACKOFF_MS * 2 ** (attempt - 1),
       RETRY_MAX_BACKOFF_MS
     );
     const delay = Math.max(backoff, hint ?? 0);
-    if (attempt >= policy.maxAttempts || waited + delay > policy.budgetMs) {
-      return { failure, attempts: attempt };
+    if (
+      attempt >= policy.maxAttempts ||
+      waited + inRequest + delay > policy.budgetMs
+    ) {
+      const recovered = ambiguous ? await policy.recover?.() : undefined;
+      return { failure, attempts: attempt, recovered };
     }
     await policy.sleep(delay);
     waited += delay;
+    if (ambiguous) {
+      const recovered = await policy.recover?.();
+      if (recovered !== undefined) {
+        return { failure, attempts: attempt, recovered };
+      }
+    }
   }
 }
 
@@ -259,24 +317,26 @@ function isAlreadyGone(response: Response, error: unknown): boolean {
   return /removed|removing|going down/i.test(bodyText(error));
 }
 
-/** Deletes a staging project, backing off for up to a minute; a project already gone or being removed counts as deleted. */
+/** Deletes a staging project within a one-minute wall-clock budget; a project already gone or being removed counts as deleted. */
 export async function deleteStagingProject(
   mgmt: ManagementApiClient,
   ref: string,
-  sleep: (ms: number) => Promise<void> = sleepFor
+  sleep: (ms: number) => Promise<void> = sleepFor,
+  budgetMs = DELETE_BUDGET_MS
 ): Promise<void> {
   const { failure, attempts, value } = await retrying(
-    () =>
+    (signal) =>
       mgmt.DELETE('/v1/projects/{ref}', {
         params: { path: { ref } },
         parseAs: 'text',
+        signal,
       }),
     {
       accept: ({ response, error }) =>
         response.ok || isAlreadyGone(response, error),
       retryable: () => true,
       maxAttempts: Number.POSITIVE_INFINITY,
-      budgetMs: DELETE_BUDGET_MS,
+      budgetMs,
       sleep,
     }
   );
@@ -316,7 +376,7 @@ export async function bootStagingBackend(
       (closing ??= (async () => {
         const deleteStartedAt = Date.now();
         try {
-          await deleteStagingProject(mgmt, ref, sleep);
+          await deleteStagingProject(mgmt, ref, sleep, opts.deleteBudgetMs);
           log(
             `[staging] project ${ref} deleted in ${Date.now() - deleteStartedAt}ms`
           );
@@ -333,8 +393,8 @@ export async function bootStagingBackend(
   installSignalHandlers();
   const startedAt = Date.now();
   const creating = (async () => {
-    const { value, failure } = await retrying(
-      () =>
+    const { value, failure, recovered } = await retrying(
+      (signal) =>
         mgmt.POST('/v1/projects', {
           body: {
             name,
@@ -343,6 +403,7 @@ export async function bootStagingBackend(
             region: (opts.region ?? DEFAULT_STAGING_REGION) as 'us-east-1',
           },
           parseAs: 'text',
+          signal,
         }),
       {
         accept: ({ response }) => response.ok,
@@ -350,12 +411,19 @@ export async function bootStagingBackend(
         maxAttempts: CREATE_ATTEMPTS,
         budgetMs: CREATE_BUDGET_MS,
         sleep,
+        recover: async () => {
+          const ref = await findProjectRefByName(mgmt, name);
+          if (ref)
+            log(`[staging] adopted project ${ref} created by a lost response`);
+          return ref;
+        },
       }
     );
-    if (!value) {
+    if (!value && !recovered) {
       throw new Error(`failed to create staging project ${name}: ${failure}`);
     }
-    const created = (JSON.parse(value.data ?? '{}') as { ref?: string }).ref;
+    const created =
+      recovered ?? (JSON.parse(value?.data ?? '{}') as { ref?: string }).ref;
     if (!created) {
       throw new Error(
         `staging project create for ${name} returned no ref; the sweeper will reclaim it by name`
@@ -378,7 +446,8 @@ export async function bootStagingBackend(
   const createdAt = Date.now();
 
   const runQuery = async (
-    sql: string
+    sql: string,
+    signal?: AbortSignal
   ): Promise<{ response: Response; text: string }> => {
     const { response, data, error } = await mgmt.POST(
       '/v1/projects/{ref}/database/query',
@@ -386,6 +455,7 @@ export async function bootStagingBackend(
         params: { path: { ref } },
         body: { query: sql },
         parseAs: 'text',
+        signal,
       }
     );
     return { response, text: bodyText(data ?? error) };
@@ -395,12 +465,16 @@ export async function bootStagingBackend(
     const deadline = createdAt + readyTimeoutMs;
     const pollUntil = async (
       what: string,
-      attempt: () => Promise<boolean>
+      attempt: (signal: AbortSignal) => Promise<boolean>
     ): Promise<void> => {
       let lastError = '';
       for (;;) {
         try {
-          if (await attempt()) return;
+          if (
+            await attempt(requestSignal(deadline - Date.now(), readyTimeoutMs))
+          ) {
+            return;
+          }
         } catch (err) {
           if (err instanceof StagingFatalError) throw err;
           lastError = errorMessage(err);
@@ -414,10 +488,11 @@ export async function bootStagingBackend(
       }
     };
 
-    await pollUntil('healthy', async () => {
+    await pollUntil('healthy', async (signal) => {
       const { response, data, error } = await mgmt.GET('/v1/projects/{ref}', {
         params: { path: { ref } },
         parseAs: 'text',
+        signal,
       });
       if (!response.ok) {
         const failure = describeFailure(response, error);
@@ -436,8 +511,8 @@ export async function bootStagingBackend(
     });
     const healthyAt = Date.now();
 
-    await pollUntil('accepting queries', async () => {
-      const { response, text } = await runQuery('select 1');
+    await pollUntil('accepting queries', async (signal) => {
+      const { response, text } = await runQuery('select 1', signal);
       if (response.ok) return true;
       const failure = describeFailure(response, text);
       if (isRetryableStatus(response.status)) throw new Error(failure);

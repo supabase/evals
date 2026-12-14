@@ -32,6 +32,9 @@ import {
   runBounded,
   runPairOnce,
   SANDBOX_VCPU_QUOTA,
+  createTrackedSandbox,
+  installShutdownHandlers,
+  resetShutdownStateForTests,
   stopLiveSandboxes,
   tagValue,
   trackSandbox,
@@ -1250,5 +1253,124 @@ describe('VcpuQuotaStats', () => {
       'Peak allocation rate': '36 vCPUs/min',
       'Creates rate limited (429)': '2 of 11',
     });
+  });
+});
+
+describe('shutdown handling', () => {
+  const makeSandbox = (name: string) => ({
+    name,
+    stop: vi.fn(async () => ({ status: 'stopped' as const, memory: 1 })),
+    delete: vi.fn(async () => undefined),
+  });
+  let remove: (() => void) | undefined;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    remove?.();
+    remove = undefined;
+    resetShutdownStateForTests();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('keeps its listener attached and survives a doubled SIGINT', async () => {
+    const exit = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as never);
+    const sandbox = makeSandbox('sandbox-a');
+    trackSandbox(sandbox);
+    remove = installShutdownHandlers();
+    const before = process.listenerCount('SIGINT');
+
+    process.emit('SIGINT');
+    process.emit('SIGINT');
+    await vi.runAllTimersAsync();
+
+    expect(process.listenerCount('SIGINT')).toBe(before);
+    expect(sandbox.stop).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(130);
+  });
+
+  it('force-exits on a later repeat signal while cleanup hangs', async () => {
+    const exit = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as never);
+    trackSandbox({
+      name: 'hung',
+      stop: () => new Promise<never>(() => undefined),
+      delete: async () => undefined,
+    });
+    remove = installShutdownHandlers();
+
+    process.emit('SIGTERM');
+    await vi.advanceTimersByTimeAsync(500);
+    process.emit('SIGTERM');
+    expect(exit).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    process.emit('SIGTERM');
+    expect(exit).toHaveBeenCalledWith(143);
+  });
+
+  it('stops a create that resolves after shutdown began instead of using it', async () => {
+    vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    remove = installShutdownHandlers();
+    const late = makeSandbox('late');
+    let finish!: (sandbox: typeof late) => void;
+    const creating = createTrackedSandbox(
+      () => new Promise<typeof late>((resolve) => (finish = resolve))
+    );
+    const outcome = expect(creating).rejects.toThrow(/shutdown began/);
+
+    process.emit('SIGINT');
+    const waited = vi.fn();
+    void stopLiveSandboxes().then(waited);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(waited).not.toHaveBeenCalled();
+
+    finish(late);
+    await outcome;
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(late.stop).toHaveBeenCalledTimes(1);
+    expect(late.delete).toHaveBeenCalledTimes(1);
+    expect(waited).toHaveBeenCalled();
+  });
+
+  it('tracks a create that resolves before shutdown', async () => {
+    const sandbox = makeSandbox('early');
+    await expect(createTrackedSandbox(async () => sandbox)).resolves.toBe(
+      sandbox
+    );
+
+    await stopLiveSandboxes();
+
+    expect(sandbox.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('bounds the wait for a create that never resolves', async () => {
+    void createTrackedSandbox(() => new Promise<never>(() => undefined));
+
+    const done = vi.fn();
+    void stopLiveSandboxes(100).then(done);
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(done).toHaveBeenCalled();
+  });
+
+  it('refuses new creates once shutdown has begun', async () => {
+    vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    remove = installShutdownHandlers();
+    process.emit('SIGINT');
+    await vi.advanceTimersByTimeAsync(0);
+
+    await expect(
+      createTrackedSandbox(async () => makeSandbox('x'))
+    ).rejects.toThrow(/shutdown in progress/);
   });
 });

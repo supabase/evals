@@ -255,6 +255,20 @@ jobs:
           fi
 
           if [ "$(jq 'length' <<< "$pairs")" -eq 0 ]; then
+            if [ -z "$SUPABASE_EVALS_STAGING_ACCESS_TOKEN" ] || [ -z "$SUPABASE_EVALS_STAGING_ORG_ID" ]; then
+              only_staging="true"
+              for id in "${matching[@]}"; do
+                if ! grep -qE "^hostedProject:[[:space:]]*['\"]?staging['\"]?[[:space:]]*$" evals/*/"$id"/PROMPT.md; then
+                  only_staging="false"
+                  break
+                fi
+              done
+              if [ "$only_staging" = "true" ]; then
+                echo "::notice::Selected evals all use hostedProject: staging, but SUPABASE_EVALS_STAGING_ACCESS_TOKEN or SUPABASE_EVALS_STAGING_ORG_ID is not set — skipping them"
+                echo "pairs=[]" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
             echo "No experiment and eval pairs matched" >&2
             exit 1
           fi

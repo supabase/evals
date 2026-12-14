@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { parseEvalMarkdown } from '@supabase-evals/core/eval-markdown';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildLocalStackTools,
   buildToolSurfaceAddendum,
@@ -36,6 +36,13 @@ import {
   installSkills,
 } from '../src/skills.js';
 import { ALL_SUPABASE_SERVICES } from '../src/types.js';
+
+const mcp = vi.hoisted(() => ({ createConfig: vi.fn() }));
+
+vi.mock('@supabase-evals/core', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@supabase-evals/core')>()),
+  supabaseMcpServer: () => ({ createConfig: mcp.createConfig }),
+}));
 
 vi.mock('../src/supabase.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/supabase.js')>()),
@@ -1012,32 +1019,41 @@ describe('resolveMcpServers hosted API URL', () => {
     accessToken: 'sbp_hosted_token',
   };
 
-  function argsOf(result: Awaited<ReturnType<typeof resolveMcpServers>>) {
-    return (result.mcpServers.supabase as { args: string[] }).args;
-  }
+  beforeEach(() => {
+    mcp.createConfig.mockReset();
+    mcp.createConfig.mockResolvedValue({
+      config: { type: 'http', url: 'http://127.0.0.1:1/mcp' },
+      repoSources: undefined,
+      cleanup: undefined,
+    });
+  });
 
   it('points the MCP server at the staging Management API for a staging link', async () => {
-    const args = argsOf(
-      await resolveMcpServers({ ...options }, {
-        ...base,
-        kind: 'staging',
-        dbPassword: 'pw',
-      } as never)
+    await resolveMcpServers({ ...options }, {
+      ...base,
+      kind: 'staging',
+      dbPassword: 'pw',
+    } as never);
+    expect(mcp.createConfig).toHaveBeenCalledWith(
+      expect.objectContaining({
+        apiUrl: 'https://api.supabase.green',
+        accessToken: 'sbp_hosted_token',
+      })
     );
-    expect(args).toContain('https://api.supabase.green');
-    expect(args).toContain('sbp_hosted_token');
   });
 
   it('points the MCP server at the loopback platform-lite port otherwise', async () => {
-    const args = argsOf(
-      await resolveMcpServers({ ...options }, {
-        ...base,
-        kind: 'platform-lite',
-        port: 4321,
-      } as never)
+    await resolveMcpServers({ ...options }, {
+      ...base,
+      kind: 'platform-lite',
+      port: 4321,
+    } as never);
+    expect(mcp.createConfig).toHaveBeenCalledWith(
+      expect.objectContaining({
+        apiUrl: 'http://127.0.0.1:4321',
+        accessToken: 'sbp_hosted_token',
+      })
     );
-    expect(args).toContain('http://127.0.0.1:4321');
-    expect(args).not.toContain('https://api.supabase.green');
   });
 });
 

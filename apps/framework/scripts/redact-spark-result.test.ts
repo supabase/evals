@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sanitizeResult } from './redact-spark-result.js';
+import { redactSecrets, sanitizeResult } from './redact-spark-result.js';
 
 // Dummy JWT signature is base64url for the word "signature".
 const fakeAccessToken = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl';
@@ -57,5 +57,16 @@ describe('Spark result sanitization', () => {
     ).toEqual({
       report: 'Bearer [REDACTED]',
     });
+  });
+});
+
+describe('redactSecrets', () => {
+  it('replaces raw and encoded secrets without touching other values', () => {
+    expect(
+      redactSecrets({ a: ['tok/en', 'tok%2Fen'], b: 'keep', n: 1 }, [
+        'tok/en',
+        '',
+      ])
+    ).toEqual({ a: ['[REDACTED]', '[REDACTED]'], b: 'keep', n: 1 });
   });
 });

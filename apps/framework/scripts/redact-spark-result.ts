@@ -53,6 +53,17 @@ function redact(value: unknown, secrets: readonly string[]): unknown {
   return value;
 }
 
+/** Replaces every occurrence of the given secrets, raw or URL-encoded, anywhere in a JSON value. */
+export function redactSecrets(
+  value: unknown,
+  secrets: readonly string[]
+): unknown {
+  return redact(
+    value,
+    [...new Set(secrets)].filter(Boolean).sort((a, b) => b.length - a.length)
+  );
+}
+
 export function sanitizeResult(
   value: unknown,
   configuredSecrets: readonly string[]

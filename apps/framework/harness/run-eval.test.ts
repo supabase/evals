@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EvalManifest, ExperimentConfig } from './types.js';
-import { runOne } from './run-eval.js';
+import { runOne, serializeResult } from './run-eval.js';
 
 const mocks = vi.hoisted(() => ({
   bootStagingBackend: vi.fn(),
@@ -220,6 +220,29 @@ describe('runOne hosted project dispatch', () => {
       })
     );
     expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('scrubs the staging token and database password from serialized results', async () => {
+    stagingBackend();
+    const { exp } = experiment();
+    await expect(runOne('exp', exp, manifest('staging'), 0)).rejects.toThrow(
+      STOP
+    );
+
+    const text = serializeResult({
+      transcript: [
+        { output: 'SUPABASE_ACCESS_TOKEN=sbp_staging_token' },
+        { output: 'postgres://postgres:db-pass@host/postgres' },
+      ],
+      passed: true,
+    });
+
+    expect(text).not.toContain('sbp_staging_token');
+    expect(text).not.toContain('db-pass');
+    expect(JSON.parse(text).transcript[0].output).toBe(
+      'SUPABASE_ACCESS_TOKEN=[REDACTED]'
+    );
+    expect(JSON.parse(text).passed).toBe(true);
   });
 
   it.each([undefined, false] as const)(

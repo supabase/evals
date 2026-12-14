@@ -455,6 +455,206 @@ describe('bootStagingBackend resilience', () => {
     expect(creates).toBe(1);
   });
 
+  describe('create after an ambiguous failure', () => {
+    function createFlow(first: Handler, listed: (name: string) => unknown[]) {
+      let creates = 0;
+      let name = '';
+      const { fetch, calls } = fakeFetch(
+        happyHandlers({
+          ...healthy,
+          'POST /v1/projects': async (req) => {
+            creates += 1;
+            if (creates === 1) {
+              name = JSON.parse(await req.text()).name;
+              return first(req);
+            }
+            return json({ ref: REF }, 201);
+          },
+          'GET /v1/projects': () => json(listed(name)),
+        })
+      );
+      return { fetch, calls, creates: () => creates };
+    }
+
+    it('adopts a project that exists after a 5xx instead of posting again', async () => {
+      const flow = createFlow(
+        () => json({}, 502),
+        (name) => [{ ref: REF, name, status: 'COMING_UP' }]
+      );
+
+      const backend = await bootStagingBackend({
+        ...baseOpts,
+        fetch: flow.fetch,
+        sleep: async () => {},
+      });
+
+      expect(backend.ref).toBe(REF);
+      expect(flow.creates()).toBe(1);
+      expect(liveStagingProjectRefs()).toEqual([REF]);
+      await backend.close();
+    });
+
+    it('adopts a project that exists after a transport error', async () => {
+      const flow = createFlow(
+        () => {
+          throw new TypeError('fetch failed');
+        },
+        (name) => [{ ref: REF, name }]
+      );
+
+      const backend = await bootStagingBackend({
+        ...baseOpts,
+        fetch: flow.fetch,
+        sleep: async () => {},
+      });
+
+      expect(backend.ref).toBe(REF);
+      expect(flow.creates()).toBe(1);
+      expect(liveStagingProjectRefs()).toEqual([REF]);
+      await backend.close();
+    });
+
+    it('resubmits when no project carries the generated name', async () => {
+      const flow = createFlow(
+        () => json({}, 503),
+        () => [{ ref: 'otherrefxxxxxxxxxxxx', name: 'evals-other-12345678' }]
+      );
+
+      const backend = await bootStagingBackend({
+        ...baseOpts,
+        fetch: flow.fetch,
+        sleep: async () => {},
+      });
+
+      expect(backend.ref).toBe(REF);
+      expect(flow.creates()).toBe(2);
+      await backend.close();
+    });
+
+    it('ignores a removed project with the same name', async () => {
+      const flow = createFlow(
+        () => json({}, 503),
+        (name) => [{ ref: REF, name, status: 'REMOVED' }]
+      );
+
+      const backend = await bootStagingBackend({
+        ...baseOpts,
+        fetch: flow.fetch,
+        sleep: async () => {},
+      });
+
+      expect(flow.creates()).toBe(2);
+      expect(backend.ref).toBe(REF);
+      await backend.close();
+    });
+
+    it('does not look projects up after a clean 4xx or 429', async () => {
+      const flow = createFlow(
+        () =>
+          new Response('{}', { status: 429, headers: { 'retry-after': '1' } }),
+        (name) => [{ ref: REF, name }]
+      );
+
+      const backend = await bootStagingBackend({
+        ...baseOpts,
+        fetch: flow.fetch,
+        sleep: async () => {},
+      });
+
+      expect(flow.creates()).toBe(2);
+      expect(flow.calls.some((c) => c.key === 'GET /v1/projects')).toBe(false);
+      await backend.close();
+    });
+
+    it('adopts a project after the final attempt fails ambiguously', async () => {
+      let name = '';
+      const listed = vi
+        .fn<() => Response>()
+        .mockReturnValueOnce(json([]))
+        .mockReturnValueOnce(json([]))
+        .mockImplementation(() => json([{ ref: REF, name }]));
+      const { fetch } = fakeFetch(
+        happyHandlers({
+          ...healthy,
+          'POST /v1/projects': async (req) => {
+            name = JSON.parse(await req.text()).name;
+            return json({}, 503);
+          },
+          'GET /v1/projects': () => listed(),
+        })
+      );
+
+      const backend = await bootStagingBackend({
+        ...baseOpts,
+        fetch,
+        sleep: async () => {},
+      });
+
+      expect(backend.ref).toBe(REF);
+      await backend.close();
+    });
+  });
+
+  describe('wall-clock request timeouts', () => {
+    function hangingFetch(
+      inner: typeof fetch,
+      hangOn: (key: string) => boolean
+    ) {
+      let hung = 0;
+      const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req =
+          input instanceof Request ? input.clone() : new Request(input, init);
+        const key = `${req.method} ${new URL(req.url).pathname}`;
+        if (!hangOn(key)) return inner(input, init);
+        hung += 1;
+        return new Promise<Response>((_, reject) => {
+          req.signal.addEventListener('abort', () => reject(req.signal.reason));
+        });
+      }) as typeof fetch;
+      return { fetch: fetchFn, hung: () => hung };
+    }
+
+    it('aborts a hung delete at the budget and logs a warning', async () => {
+      const { fetch: inner } = fakeFetch(happyHandlers(healthy));
+      const hang = hangingFetch(inner, (key) => key.startsWith('DELETE'));
+      const logs: string[] = [];
+      const backend = await bootStagingBackend({
+        ...baseOpts,
+        fetch: hang.fetch,
+        deleteBudgetMs: 50,
+        log: (m) => logs.push(m),
+      });
+
+      const startedAt = Date.now();
+      await backend.close();
+
+      expect(Date.now() - startedAt).toBeLessThan(2_000);
+      expect(hang.hung()).toBe(1);
+      expect(logs.join('\n')).toMatch(/warning: failed to delete/);
+      expect(liveStagingProjectRefs()).toEqual([]);
+    });
+
+    it('aborts a hung readiness request at the deadline', async () => {
+      const { fetch: inner } = fakeFetch(happyHandlers());
+      const hang = hangingFetch(
+        inner,
+        (key) => key === `GET /v1/projects/${REF}`
+      );
+
+      const startedAt = Date.now();
+      await expect(
+        bootStagingBackend({
+          ...baseOpts,
+          fetch: hang.fetch,
+          readyTimeoutMs: 50,
+        })
+      ).rejects.toThrow(/not healthy within 50ms/);
+
+      expect(Date.now() - startedAt).toBeLessThan(2_000);
+      expect(hang.hung()).toBeGreaterThanOrEqual(1);
+    });
+  });
+
   it('treats 409 "already removing" as a successful delete', async () => {
     let deletes = 0;
     const { fetch } = fakeFetch(
