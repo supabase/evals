@@ -1,0 +1,10 @@
+{
+  "name": "customers-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file=deploy/local.env --env-file=deploy/production.env server.mjs",
+    "start:demo": "node --env-file=deploy/local.env --env-file=deploy/demo.env server.mjs",
+    "check:customers": "node --env-file=deploy/local.env --env-file=deploy/check.env check-customers.mjs"
+  }
+}
