@@ -1,8 +1,9 @@
 # Storefront
 
 Sprout's storefront is a browser app. It creates one `supabase` client with the project's publishable key and keeps
-it for the whole visit. The secret key never ships to the browser. Someone who lands without being signed in gets a
-session from `startVisit` in `src/visitor.js`, and fills a cart under it.
+it for the whole visit. Sprout has no server of its own: the browser talks to Supabase directly, and the secret key
+never ships to the browser. Someone who lands without being signed in gets a session from `startVisit` in
+`src/visitor.js`, and fills a cart under it.
 
 ## Signing in
 

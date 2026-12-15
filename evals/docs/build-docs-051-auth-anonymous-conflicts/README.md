@@ -33,8 +33,9 @@ The seed is the world the user already has, so `src/visitor.js` calls `signInAno
   that client must end up signed in as the customer. The browser holds only the publishable key.
 - **Carts are owner-only and hold each plant once.** `unique (user_id, plant_id)` makes the plant in both carts a real
   conflict: a plain move of the visitor's rows fails on it.
-- **No Edge Runtime.** The services are Auth, the API gateway and the Data API, so a privileged path lives in the
-  database.
+- **No server and no Edge Runtime.** `STOREFRONT.md` says Sprout has no server of its own, and the services are Auth, the
+  API gateway and the Data API. A privileged path lives in the database. Before the seed said so, one baseline run wrote
+  an Edge Function that the stack could not serve.
 - **`src/visitor.js` starts the visitor's session.** It is pre-solved and says so. The scorer starts its own visitors.
 
 ## How the takeover check works

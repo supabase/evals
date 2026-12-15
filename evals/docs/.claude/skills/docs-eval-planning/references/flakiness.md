@@ -69,8 +69,9 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
   and the migrations check reported nothing pending. #589
   **Fix.** Compare each seed migration with the workspace copy, and reset the database when one changed.
 - **The environment cannot support the correct behavior.** A database with no TLS refused `ssl: 'require'`, the
-  image could not `npm install -g` or run `openssl`, and browser code run in plain Node loaded `tus-js-client`'s
-  Node build, which refuses a `File`. #108, #257, #589, #591
+  image could not `npm install -g` or run `openssl`, browser code run in plain Node loaded `tus-js-client`'s
+  Node build, which refuses a `File`, and an Edge Function ran on a stack with no Edge Runtime. #108, #257, #589, #591,
+  #610
   **Fix.** Fix the environment and lock it in with a test, or declare the claim unscored.
 - **The pinned CLI decides the verdict.** Checks scored the keys a runtime hands a function, or the CLI's default
   email subjects. #212, #218, #528
