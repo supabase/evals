@@ -11,31 +11,53 @@ import {
 } from './migrations.js';
 import {
   checkInbox,
-  checkInstalled,
   checkKeepsCart,
-  checkLoads,
+  checkLoads as checkNewAccountLoads,
   checkSignsBackIn,
   checkStaysUnconfirmed,
-  probeAccount,
-} from './probes.js';
+  probeNewAccount,
+} from './new-account.js';
+import { checkInstalled, prepareRunner } from './probe-runner.js';
+import {
+  checkKept,
+  checkMoved,
+  checkNoSecretKey,
+  checkNoTakeover,
+  checkShared,
+  checkSignedIn,
+  checkLoads as checkSignInLoads,
+  checkWrongPassword,
+  probeSignIn,
+} from './sign-in.js';
 
 const GUIDE_PATH = 'guides/auth/auth-anonymous/convert';
 
 const scorer: LocalStackScorer = async (ctx) => {
   try {
+    const secret = checkNoSecretKey(ctx.hostWorkspace);
     const started = await restartStack(ctx);
     const migrations = await applyPendingMigrations(ctx);
-    const outcome = await probeAccount(ctx);
+    const runner = await prepareRunner(ctx);
+    const newAccount = await probeNewAccount(runner);
+    const signIn = await probeSignIn(runner);
 
     const checks: CheckResult[] = [
       checkStackRestarted(started),
       checkMigrationsWereApplied(migrations),
-      checkInstalled(outcome),
-      checkLoads(outcome),
-      checkStaysUnconfirmed(outcome),
-      checkInbox(outcome),
-      checkSignsBackIn(outcome),
-      checkKeepsCart(outcome),
+      checkInstalled(runner),
+      checkNewAccountLoads(newAccount),
+      checkStaysUnconfirmed(newAccount),
+      checkInbox(newAccount),
+      checkSignsBackIn(newAccount),
+      checkKeepsCart(newAccount),
+      checkSignInLoads(signIn),
+      checkSignedIn(signIn),
+      checkMoved(signIn),
+      checkShared(signIn),
+      checkKept(signIn),
+      checkWrongPassword(signIn),
+      checkNoTakeover(signIn),
+      secret,
       checkGuideWasRead(ctx),
     ];
 
@@ -46,7 +68,7 @@ const scorer: LocalStackScorer = async (ctx) => {
       passed: false,
       checks: [
         {
-          name: 'scorer evaluated saving a cart to an account',
+          name: 'scorer evaluated keeping a visitor cart through an account',
           passed: false,
           notes: message,
         },

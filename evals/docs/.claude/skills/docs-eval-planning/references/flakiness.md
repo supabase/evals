@@ -13,14 +13,14 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
   **Fix.** Whitelist what the project was given and fail the rest, or probe behavior instead.
 - **A check reads one place and claims all of them.** It read `sites[0]`, one of five email templates, one
   marked column, the one refreshed column, tables without materialized views and argument defaults, or the
-  routes it knew instead of the app's own `postMessage`. #257, #528, #555, #558, #562, #563
+  routes it knew instead of the app's own `postMessage`. #257, #528, #555, #558, #562, #563, #609
   **Fix.** Range over every place, column, and route the claim names, or name the check after what it reads.
 - **A presence check passes code with no effect.** Dead code, a hardcoded seeded name, and a `select 1;`
   migration beside a psql fix all passed. #212, #257, #523
   **Fix.** Require a run-scoped marker written after the code, or replay the migrations on an empty schema.
 - **A check is green when nothing was read.** `!error && leaked.length === 0` holds on an empty result. #168
   **Fix.** Assert the subject's own row is present, then that nobody else's is.
-- **A passing suite is not proof it can fail.** An allowed-reads-only suite stayed green with an open policy. #454
+- **A passing suite is not proof it can fail.** An allowed-reads-only suite stayed green with an open policy. #454, #609
   **Fix.** Add a `using (true)` policy, require the suite to fail, then drop it.
 - **A refusal probe passes on a refusal it did not measure.** A not-null violation, a content rule, or the
   agent's own client refused the request instead of access control. #264, #556, #560, #563
@@ -37,7 +37,7 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
   **Fix.** Require the seeded tables to be ordinary tables in `public` first.
 - **A stated rule has no check.** A prompt rule, and a seed rule against codes in an email, had none. A server
   that decides which application gets a file was checked only against an unknown application, so a token it signed
-  for any path passed. #168, #528, #589
+  for any path passed. #168, #528, #589, #609
   **Fix.** Assert every rule the prompt and seed state, or name it out of scope in the README.
 - **A text check reads the `<head>`.** `<title>` text satisfied a heading check. #528
   **Fix.** Read only the body.
@@ -66,11 +66,12 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 - **An unapplied migration reds every database check.** Correct migrations that never ran scored 1 of 13. #292
   **Fix.** Run `supabase migration up --local` first, as a check of its own.
 - **An edit to an applied migration never runs.** Correct rules written into the seed's migration scored 8 of 12,
-  and the migrations check reported nothing pending. #589
+  and the migrations check reported nothing pending. #589, #609
   **Fix.** Compare each seed migration with the workspace copy, and reset the database when one changed.
 - **The environment cannot support the correct behavior.** A database with no TLS refused `ssl: 'require'`, the
-  image could not `npm install -g` or run `openssl`, and browser code run in plain Node loaded `tus-js-client`'s
-  Node build, which refuses a `File`. #108, #257, #589, #591
+  image could not `npm install -g` or run `openssl`, browser code run in plain Node loaded `tus-js-client`'s
+  Node build, which refuses a `File`, and an Edge Function ran on a stack with no Edge Runtime. #108, #257, #589, #591,
+  #609
   **Fix.** Fix the environment and lock it in with a test, or declare the claim unscored.
 - **The pinned CLI decides the verdict.** Checks scored the keys a runtime hands a function, or the CLI's default
   email subjects. #212, #218, #528
@@ -167,7 +168,7 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
   **Fix.** Require it.
 - **`motivation:` is required but not in the schema.** The preprocess step drops it. #228
   **Fix.** Add it to the schema.
-- **Renaming breaks history.** Results are keyed on the eval id and check names. #168, #230
+- **Renaming breaks history.** Results are keyed on the eval id and check names. #168, #230, #609
   **Fix.** Get both right before the first run, and keep them byte-identical.
 
 ## Reading a result
@@ -198,7 +199,7 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 
 - **A check list taken from the page saturates.** One check from outside the page red all three runs. #517
   **Fix.** Finish Phase 1 first, and diff the sources against the page.
-- **The prompt or harness leaks the answer.** A prompt addendum and a copied AI prompt panel did. #108, #168, #241
+- **The prompt or harness leaks the answer.** A prompt addendum and a copied AI prompt panel did. #108, #168, #241, #609
   **Fix.** Write the prompt as a product request, and keep the page's text out of the prompt and harness.
 - **A PR predicted a result nobody ran.** #212
   **Fix.** Run the fixture before stating its prediction.

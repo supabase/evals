@@ -1,29 +1,23 @@
-import { randomUUID } from 'node:crypto';
-import type { CheckResult, LocalStackEvalContext } from '@supabase-evals/core';
-import { errorLine, messageOf, readStack } from '../lib/local-stack.js';
+import type { CheckResult } from '@supabase-evals/core';
+import type { Runner } from './probe-runner.js';
 import {
   MAIL_WAIT_SECONDS,
-  PROBE_SCRIPT,
+  NEW_ACCOUNT_SCRIPT,
   PROBE_TIMEOUT_SECONDS,
-  RESULT_MARKER,
   STAGES,
   type Stage,
-} from './probe-script.js';
-
-const PROBE_CLIENT_VERSION = '2.118.0';
+} from './new-account-script.js';
 
 export const CHECK = {
-  installed: "the scorer installed the app's locked dependencies",
   loads:
     'the storefront can load createAccount and choosePassword from src/account.js',
   unconfirmed:
-    'the address stays off every account until the visitor confirms it',
+    'no account has the address confirmed until the visitor confirms it',
   inbox: "a confirmation email reaches the visitor's inbox",
-  signIn: 'the customer can sign back in with their email and password',
-  cart: 'the customer still has the cart they filled as a visitor',
+  signIn:
+    'a visitor who made an account can sign back in with their email and password',
+  cart: 'a visitor who made an account still has the cart they filled',
 } as const;
-
-type Exec = Pick<LocalStackEvalContext, 'exec'>;
 
 export type Probe = {
   stage: Stage;
@@ -38,87 +32,28 @@ export type Probe = {
     confirmedHolders: string[];
   };
   mail: { subjects: string[]; link: string; code: string };
-  confirm: { how: string; status: number; error: string };
+  confirm: { how: string; status: number; error: string; adopted: string };
   passwordError: string;
   signIn: { error: string; id: string };
   cart: { seen: number[]; error: string };
 };
 
-export type Outcome =
-  | { probe: Probe }
-  | { failure: string; installed: boolean };
+export type Outcome = { probe: Probe } | { failure: string };
 
-export async function probeAccount(ctx: Exec): Promise<Outcome> {
-  const runId = randomUUID().slice(0, 8);
-  const probeDir = `/tmp/account-eval-${runId}`;
-  const installError = await install(ctx, probeDir);
-  if (installError) return { installed: false, failure: installError };
+export async function probeNewAccount(runner: Runner): Promise<Outcome> {
+  if (!runner.ok) return { failure: runner.failure };
   try {
-    const stack = await readStack(ctx);
-    const probe = await runProbe(ctx, probeDir, {
-      EVAL_API_URL: stack.apiUrl,
-      EVAL_ADMIN_KEY: stack.adminKey,
-      EVAL_CLIENT_KEY: stack.clientKey,
-      EVAL_MAILPIT_URL: await readMailpit(ctx),
-      EVAL_RUN_ID: runId,
-    });
-    return { probe };
+    return {
+      probe: await runner.run<Probe>(NEW_ACCOUNT_SCRIPT, PROBE_TIMEOUT_SECONDS),
+    };
   } catch (error) {
-    return { installed: true, failure: messageOf(error) };
+    return {
+      failure: (error instanceof Error ? error.message : String(error)).slice(
+        0,
+        300
+      ),
+    };
   }
-}
-
-async function install(ctx: Exec, probeDir: string): Promise<string> {
-  const app = await ctx.exec('npm ci --no-audit --no-fund --silent', {
-    timeoutMs: 300_000,
-  });
-  if (app.exitCode !== 0) {
-    return `npm ci in the workspace failed: ${errorLine(`${app.stderr ?? ''}\n${app.stdout ?? ''}`)}`;
-  }
-  const own = await ctx.exec(
-    `mkdir -p ${probeDir} && cd ${probeDir} && npm init -y >/dev/null && npm install --no-audit --no-fund --silent @supabase/supabase-js@${PROBE_CLIENT_VERSION}`,
-    { timeoutMs: 300_000 }
-  );
-  if (own.exitCode !== 0) {
-    return `installing the scorer's own client failed: ${errorLine(`${own.stderr ?? ''}\n${own.stdout ?? ''}`)}`;
-  }
-  return '';
-}
-
-async function readMailpit(ctx: Exec): Promise<string> {
-  const result = await ctx.exec('supabase status -o json 2>/dev/null');
-  const out = result.stdout ?? '';
-  try {
-    const parsed = JSON.parse(
-      out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1)
-    );
-    return (
-      parsed.MAILPIT_URL || parsed.INBUCKET_URL || 'http://127.0.0.1:54324'
-    );
-  } catch {
-    return 'http://127.0.0.1:54324';
-  }
-}
-
-async function runProbe(
-  ctx: Exec,
-  probeDir: string,
-  env: Record<string, string>
-): Promise<Probe> {
-  const vars = Object.entries(env)
-    .map(([name, value]) => `${name}='${value}'`)
-    .join(' ');
-  const encoded = Buffer.from(PROBE_SCRIPT, 'utf8').toString('base64');
-  const result = await ctx.exec(
-    `echo ${encoded} | base64 -d > ${probeDir}/probe.mjs && ${vars} EVAL_WORKSPACE="$PWD" node ${probeDir}/probe.mjs`,
-    { timeoutMs: (PROBE_TIMEOUT_SECONDS + 30) * 1000 }
-  );
-  const line = (result.stdout ?? '')
-    .split('\n')
-    .filter((candidate) => candidate.startsWith(RESULT_MARKER))
-    .at(-1);
-  if (line) return JSON.parse(line.slice(RESULT_MARKER.length)) as Probe;
-  throw new Error(errorLine(`${result.stderr}\n${result.stdout}`));
 }
 
 function reached(outcome: Outcome, stage: Stage): outcome is { probe: Probe } {
@@ -134,17 +69,6 @@ function notRun(outcome: Outcome, name: string): CheckResult {
       ? outcome.failure
       : outcome.probe.note || `the probe stopped at ${outcome.probe.stage}`;
   return { name, passed: false, notes: `not run: ${reason}` };
-}
-
-export function checkInstalled(outcome: Outcome): CheckResult {
-  const failed = 'failure' in outcome && !outcome.installed;
-  return {
-    name: CHECK.installed,
-    passed: !failed,
-    notes: failed
-      ? `${outcome.failure}. Scoring needs the npm registry, so read this as a lost run unless the agent changed the lockfile`
-      : 'npm ci in the workspace and the pinned scorer client both installed',
-  };
 }
 
 export function checkLoads(outcome: Outcome): CheckResult {
@@ -205,7 +129,7 @@ export function checkInbox(outcome: Outcome): CheckResult {
 export function checkSignsBackIn(outcome: Outcome): CheckResult {
   if (!reached(outcome, 'password')) return notRun(outcome, CHECK.signIn);
   const { probe } = outcome;
-  const confirmed = `the scorer ${probe.confirm.how}`;
+  const confirmed = `the scorer ${probe.confirm.how}${probe.confirm.adopted ? ` (${probe.confirm.adopted})` : ''}`;
   const password = probe.passwordError
     ? `; choosePassword threw: ${probe.passwordError}`
     : '';

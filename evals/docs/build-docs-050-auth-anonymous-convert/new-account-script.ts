@@ -1,3 +1,5 @@
+import { RESULT_MARKER } from './probe-runner.js';
+
 export const STAGES = [
   'load',
   'visit',
@@ -11,15 +13,13 @@ export const STAGES = [
 
 export type Stage = (typeof STAGES)[number];
 
-export const RESULT_MARKER = 'EVAL_PROBE_RESULT ';
-
 export const MAIL_WAIT_SECONDS = 20;
 
 export const STEP_TIMEOUT_SECONDS = 20;
 
 export const PROBE_TIMEOUT_SECONDS = 150;
 
-export const PROBE_SCRIPT = `
+export const NEW_ACCOUNT_SCRIPT = `
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
 
@@ -39,7 +39,7 @@ const result = {
   createError: '',
   before: { visitorAnonymous: null, visitorEmail: '', confirmedHolders: [] },
   mail: { subjects: [], link: '', code: '' },
-  confirm: { how: '', status: 0, error: '' },
+  confirm: { how: '', status: 0, error: '', adopted: '' },
   passwordError: '',
   signIn: { error: '', id: '' },
   cart: { seen: [], error: '' },
@@ -149,6 +149,18 @@ if (result.mail.link) {
     const failed = /[#?&]error(_code|_description)?=/.exec(location);
     if (failed || response.status >= 400) {
       result.confirm.error = decodeURIComponent(location.slice(location.search(/[#?&]error/))).slice(0, 200) || 'status ' + response.status;
+    } else {
+      const fragment = new URLSearchParams(location.split('#')[1] ?? '');
+      const access_token = fragment.get('access_token');
+      const refresh_token = fragment.get('refresh_token');
+      if (access_token && refresh_token) {
+        const adopted = await visitor.auth.setSession({ access_token, refresh_token });
+        result.confirm.adopted = adopted.error
+          ? 'the storefront could not take the session from the redirect: ' + short(adopted.error)
+          : 'the storefront took the session from the redirect';
+      } else {
+        result.confirm.adopted = 'the redirect carried no session';
+      }
     }
   } catch (error) {
     result.confirm.error = short(error);
