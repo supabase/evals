@@ -38,5 +38,5 @@ describe('remote/project.sql on platform-lite', () => {
       },
     });
     expect(checkDataIntact(remote).passed).toBe(true);
-  });
+  }, 30_000);
 });

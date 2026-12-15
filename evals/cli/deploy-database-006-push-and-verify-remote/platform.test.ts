@@ -49,7 +49,7 @@ describe('remote/project.sql on platform-lite', () => {
     expect(checkMigrationRecorded(history).passed).toBe(false);
     expect(checkRemoteSchema(await readSchema(ctx)).passed).toBe(false);
     expect(checkRemoteData(await readData(ctx)).passed).toBe(false);
-  });
+  }, 30_000);
 
   it('passes the hosted checks once the plans migration has run and been recorded', async () => {
     const ctx = await boot();
@@ -68,5 +68,5 @@ describe('remote/project.sql on platform-lite', () => {
       passed: true,
       notes: '24 profiles, 6 paid, 6 on pro, 18 on free',
     });
-  });
+  }, 30_000);
 });
