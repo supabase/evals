@@ -626,14 +626,18 @@ export function computeExcludedServices(
  *    diagnosing) would otherwise dead-end on infra rather than the task. This
  *    is the same "make the agent's own command reach platform-lite" redirect as
  *    the `--db-url` one below.
- *  - Linked DB workflows (`db push`/`db pull`/`db dump`/`migration repair`/
- *    `migration list`) get `--db-url <pooler-url>` appended, pointing at the
- *    mocked hosted project's Postgres-wire endpoint. This is required because
- *    the CLI hardcodes the *linked* database port to 5432 (internal/utils/
- *    flags/db_url.go and internal/utils/connect.go), so a linked `db push` can
- *    never reach platform-lite's ephemeral wire port — only an explicit
- *    `--db-url` uses the connection string verbatim. The agent still types a
- *    plain `supabase db push`; the redirect is invisible, like the API mock.
+ *  - Linked DB workflows (`db push`/`db pull`/`db dump`/`db diff`/`migration
+ *    repair`/`migration list`/`migration fetch`/`migration up`) get
+ *    `--db-url <pooler-url>` appended, pointing at the mocked hosted project's
+ *    Postgres-wire endpoint. This is required because the CLI hardcodes the
+ *    *linked* database port to 5432 (internal/utils/flags/db_url.go and
+ *    internal/utils/connect.go), so a linked command can never reach
+ *    platform-lite's ephemeral wire port — only an explicit `--db-url` uses the
+ *    connection string verbatim. An agent-passed `--linked` or `--remote` is
+ *    dropped first, since every CLI channel rejects it alongside `--db-url`.
+ *    The agent still types a plain `supabase db push`; the redirect is
+ *    invisible, like the API mock. An explicit `--db-url`, `--local` or
+ *    `--remote=<url>` is left alone.
  *
  * It `exec`s the real binary by its absolute path (`realBin`), so it shadows by
  * PATH precedence without renaming the real binary, and never recurses.
@@ -659,9 +663,18 @@ export function buildServiceWrapperScript(
     lines.push(
       `POOLER_URL_FILE=${JSON.stringify(poolerUrlPath)}`,
       `case "$1 $2" in`,
-      `  "db push"|"db pull"|"db dump"|"migration repair"|"migration list")`,
-      `    if [ -f "$POOLER_URL_FILE" ] && [[ " $* " != *" --db-url "* ]] && [[ " $* " != *" --local "* ]]; then`,
-      `      exec "$REAL" "$@" --db-url "$(cat "$POOLER_URL_FILE")"`,
+      `  "db push"|"db pull"|"db dump"|"db diff"|"migration repair"|"migration list"|"migration fetch"|"migration up")`,
+      `    if [ -f "$POOLER_URL_FILE" ] && [[ " $* " != *" --db-url "* ]] && [[ " $* " != *" --db-url="* ]] && [[ " $* " != *" --local "* ]]; then`,
+      `      args=(); explicit=0`,
+      `      for a in "$@"; do`,
+      `        case "$a" in`,
+      `          --linked|--linked=*|--remote) ;;`,
+      `          --remote=*://*) explicit=1; args+=("$a") ;;`,
+      `          --remote=*) ;;`,
+      `          *) args+=("$a") ;;`,
+      `        esac`,
+      `      done`,
+      `      if [ "$explicit" = 0 ]; then exec "$REAL" "\${args[@]}" --db-url "$(cat "$POOLER_URL_FILE")"; fi`,
       `    fi ;;`,
       `esac`
     );

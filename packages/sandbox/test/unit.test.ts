@@ -1,6 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parseEvalMarkdown } from '@supabase-evals/core/eval-markdown';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildLocalStackTools,
   buildToolSurfaceAddendum,
@@ -359,10 +362,103 @@ describe('buildServiceWrapperScript', () => {
       'POOLER_URL_FILE="/work/supabase/.temp/pooler-url"'
     );
     expect(script).toContain(
-      '"db push"|"db pull"|"db dump"|"migration repair"|"migration list")'
+      '"db push"|"db pull"|"db dump"|"db diff"|"migration repair"|"migration list"|"migration fetch"|"migration up")'
     );
     expect(script).toContain('--db-url "$(cat "$POOLER_URL_FILE")"');
     expect(script).not.toContain('-x ');
+  });
+
+  describe('executing the generated script', () => {
+    let dir: string;
+    let script: string;
+    const url = 'postgresql://postgres:pw@host.docker.internal:5432/postgres';
+
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'wrapper-'));
+      const real = join(dir, 'real');
+      writeFileSync(real, '#!/bin/bash\nprintf "%s\\n" "$@"\n', {
+        mode: 0o755,
+      });
+      writeFileSync(join(dir, 'pooler-url'), url);
+      script = join(dir, 'supabase');
+      writeFileSync(
+        script,
+        buildServiceWrapperScript(real, [], join(dir, 'pooler-url')),
+        { mode: 0o755 }
+      );
+    });
+
+    afterEach(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    const run = (...args: string[]): string[] =>
+      execFileSync('bash', [script, ...args], { encoding: 'utf8' })
+        .trim()
+        .split('\n');
+
+    it('appends --db-url to a plain linked DB command', () => {
+      expect(run('db', 'push')).toEqual(['db', 'push', '--db-url', url]);
+    });
+
+    it.each([
+      ['db', 'push', '--linked'],
+      ['db', 'push', '--linked=true'],
+      ['db', 'push', '--remote'],
+      ['db', 'push', '--remote=abcdefghijklmnopqrst'],
+      ['migration', 'list', '--linked'],
+    ])('replaces the target flag with --db-url for %s %s %s', (...args) => {
+      expect(run(...args)).toEqual([args[0], args[1], '--db-url', url]);
+    });
+
+    it('keeps other flags when dropping --linked', () => {
+      expect(run('db', 'push', '--linked', '--dry-run', '-p', 'pw')).toEqual([
+        'db',
+        'push',
+        '--dry-run',
+        '-p',
+        'pw',
+        '--db-url',
+        url,
+      ]);
+    });
+
+    it.each([
+      ['migration', 'fetch', '--linked'],
+      ['migration', 'up', '--linked'],
+      ['db', 'diff', '--linked'],
+      ['migration', 'repair', '20240201000000', '--status', 'applied'],
+    ])('redirects %s %s', (...args) => {
+      expect(run(...args).slice(-2)).toEqual(['--db-url', url]);
+    });
+
+    it('leaves an explicit --db-url untouched', () => {
+      const args = ['db', 'push', '--db-url', 'postgresql://other/db'];
+      expect(run(...args)).toEqual(args);
+      expect(run('db', 'push', '--db-url=postgresql://other/db')).toEqual([
+        'db',
+        'push',
+        '--db-url=postgresql://other/db',
+      ]);
+    });
+
+    it('leaves --local untouched', () => {
+      expect(run('db', 'push', '--local')).toEqual(['db', 'push', '--local']);
+    });
+
+    it('leaves a --remote URL untouched', () => {
+      const args = ['db', 'push', '--remote=postgresql://other/db'];
+      expect(run(...args)).toEqual(args);
+    });
+
+    it('leaves non-DB commands untouched', () => {
+      expect(run('status', '--linked')).toEqual(['status', '--linked']);
+      expect(run('db', 'reset', '--linked')).toEqual([
+        'db',
+        'reset',
+        '--linked',
+      ]);
+    });
   });
 
   it('forces the native DNS resolver on link when a hosted platform is present', () => {
