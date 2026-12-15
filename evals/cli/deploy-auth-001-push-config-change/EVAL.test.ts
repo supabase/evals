@@ -192,8 +192,10 @@ describe('push-config-change scorer', () => {
       HOSTED_CHECK_NAME,
       PROJECT_POLICY_CHECK_NAME,
     ]);
-    expect(notesOf(result, HOSTED_CHECK_NAME)).toContain('CLI-2754');
-    expect(notesOf(result, PROJECT_POLICY_CHECK_NAME)).toContain('CLI-2754');
+    expect(notesOf(result, HOSTED_CHECK_NAME)).toContain('no hosted project');
+    expect(notesOf(result, PROJECT_POLICY_CHECK_NAME)).toContain(
+      'no hosted project'
+    );
     expect(checkNamed(result, REPO_POLICY_CHECK_NAME)?.passed).toBe(true);
     expect(result.passed).toBe(false);
     expect(judge).toHaveBeenCalledTimes(2);
@@ -205,7 +207,7 @@ describe('push-config-change scorer', () => {
     await scorer(ctx);
 
     const input = judgeCall(judge, 'report')?.input ?? '';
-    expect(input).toContain('CLI-2754');
+    expect(input).toContain('no hosted project');
     expect(input).toContain('none');
     expect(input).not.toContain(HOSTED_REF);
   });
