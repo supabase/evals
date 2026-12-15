@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  ciRunCreatedAt,
   ciRunUrl,
   experimentName,
   judgeMetrics,
   logTranscript,
   relatedPrLines,
-  runDate,
   runViewUrl,
   sandboxMetrics,
   scheduleName,
@@ -160,27 +160,27 @@ describe('scheduleName', () => {
   });
 });
 
-describe('runDate', () => {
-  const now = new Date('2026-12-15T23:30:00-05:00');
-
+describe('ciRunCreatedAt', () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  it('uses EVAL_RUN_DATE when set', () => {
-    vi.stubEnv('EVAL_RUN_DATE', ' 2026-12-01 ');
-    expect(runDate(now)).toBe('2026-12-01');
+  it('reports the workflow run creation time when set', () => {
+    vi.stubEnv('EVAL_CI_RUN_CREATED_AT', ' 2026-12-15T04:20:31Z ');
+    expect(ciRunCreatedAt()).toEqual({
+      ci_run_created_at: '2026-12-15T04:20:31Z',
+    });
   });
 
-  it('rejects a malformed EVAL_RUN_DATE', () => {
-    vi.stubEnv('EVAL_RUN_DATE', '12/01/2026');
-    expect(() => runDate(now)).toThrow('12/01/2026');
+  it('rejects a value that is not a timestamp', () => {
+    vi.stubEnv('EVAL_CI_RUN_CREATED_AT', 'yesterday');
+    expect(() => ciRunCreatedAt()).toThrow('yesterday');
   });
 
-  it('falls back to the UTC date of now when unset or blank', () => {
-    vi.stubEnv('EVAL_RUN_DATE', '  ');
-    expect(runDate(now)).toBe('2026-12-16');
+  it('is omitted when unset, empty, or whitespace', () => {
+    vi.stubEnv('EVAL_CI_RUN_CREATED_AT', '  ');
+    expect(ciRunCreatedAt()).toEqual({});
     vi.unstubAllEnvs();
-    delete process.env.EVAL_RUN_DATE;
-    expect(runDate(now)).toBe('2026-12-16');
+    delete process.env.EVAL_CI_RUN_CREATED_AT;
+    expect(ciRunCreatedAt()).toEqual({});
   });
 });
 

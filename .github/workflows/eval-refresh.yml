@@ -95,7 +95,6 @@ jobs:
       cli_stable_version: ${{ steps.inputs.outputs.cli_stable_version }}
       cli_beta_version: ${{ steps.inputs.outputs.cli_beta_version }}
       cli_next_version: ${{ steps.inputs.outputs.cli_next_version }}
-      run_date: ${{ steps.inputs.outputs.run_date }}
     steps:
       - name: Prepare inputs
         id: inputs
@@ -137,8 +136,6 @@ jobs:
             filter_changed="true"
           fi
 
-          run_date="$(date -u +%F)"
-
           {
             echo "experiments_override=$experiments_override"
             echo "eval=$eval_id"
@@ -150,7 +147,6 @@ jobs:
             echo "cli_stable_version=$cli_stable_version"
             echo "cli_beta_version=$cli_beta_version"
             echo "cli_next_version=$cli_next_version"
-            echo "run_date=$run_date"
           } >> "$GITHUB_OUTPUT"
 
       - name: Checkout
@@ -478,12 +474,17 @@ jobs:
           BRAINTRUST_API_KEY: ${{ secrets.BRAINTRUST_API_KEY }}
           BRAINTRUST_PROJECT_ID: ${{ secrets.BRAINTRUST_PROJECT_ID }}
           EVAL_SCHEDULE_NAME: ${{ github.event_name == 'schedule' && inputs.schedule_name || '' }}
-          EVAL_RUN_DATE: ${{ needs.prepare.outputs.run_date }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$BRAINTRUST_API_KEY" ] || [ -z "$BRAINTRUST_PROJECT_ID" ]; then
             echo "::error::Braintrust credentials are required to upload results."
             exit 1
           fi
+          if ! EVAL_CI_RUN_CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)"; then
+            echo "::warning::Could not read this workflow run's created_at; uploading without ci_run_created_at."
+            EVAL_CI_RUN_CREATED_AT=""
+          fi
+          export EVAL_CI_RUN_CREATED_AT
           pnpm upload-braintrust --runs "${{ needs.prepare.outputs.runs }}"
 
       - name: Require complete results
