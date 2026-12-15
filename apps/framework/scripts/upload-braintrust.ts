@@ -448,7 +448,6 @@ async function loadExperimentRows(
         product: promptData?.product ?? result.product ?? [],
         topic: promptData?.topic ?? result.topic ?? [],
         source_path: sourcePath,
-        ...ciRunCreatedAt(),
         cli_version: result.cliVersion ?? promptData?.cliVersion,
         custom_metadata: promptData
           ? promptData.customMetadata
