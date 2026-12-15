@@ -184,7 +184,7 @@ Common workflows:
 - **Add or change a CLI eval.** Add the scenario under `evals/cli/<id>/` (see [Adding an eval](#adding-an-eval)); set `needsDocker: false` in its `PROMPT.md` frontmatter if it can run without Docker, open a PR, and add the `run-evals-changed` label. Find the results in the workflow run summary.
 - **Refresh every CLI eval.** Dispatch the [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml) workflow on `main` with `suite: cli`. Find the results in the workflow run summary. Leave `cli_stable_version`/`cli_beta_version`/`cli_next_version` blank to resolve npm's latest dist-tags, or pin them to reproduce a specific run.
 - **Analyze results over time.** See [Consuming results](#consuming-results).
-- **Scheduled runs.** The CLI team's schedule calls [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml). Results go to Braintrust.
+- **Scheduled runs.** The CLI team's schedule calls [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml). Results go to Braintrust, where each experiment carries `cadence` (`daily` or `weekly`) and `run_date`, and each row carries the `cli_version` the installed binary reports.
   - Daily, 04:20 UTC: the six `codex-gpt-6-luna-cli-*` arms.
   - Weekly, other models on stable and next. See `.github/workflows/cli-eval-schedule.yml` for the schedule and experiment list.
   - Edit the cadence and experiment lists in `.github/workflows/cli-eval-schedule.yml`.

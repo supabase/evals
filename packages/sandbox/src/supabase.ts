@@ -185,7 +185,13 @@ export async function installSupabaseCli(
     'install the Supabase CLI',
     { asRoot: true }
   );
-  return cliVersion;
+
+  const result = await sandbox.runShellAsRoot('/usr/bin/supabase --version');
+  const version = result.stdout.trim();
+  if (!result.ok || !version) {
+    throw new Error(result.stderr || 'supabase --version returned no output');
+  }
+  return version;
 }
 
 export interface SetupSupabaseSandboxOptions {

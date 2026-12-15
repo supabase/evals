@@ -319,8 +319,25 @@ export function ciRunUrl() {
     : {};
 }
 
+export function cadence() {
+  const value = process.env.EVAL_CADENCE?.trim();
+  return value ? { cadence: value } : {};
+}
+
+export function runDate(now: Date) {
+  const value = process.env.EVAL_RUN_DATE?.trim();
+  if (!value) {
+    return now.toISOString().slice(0, 10);
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new Error(`EVAL_RUN_DATE must be YYYY-MM-DD, got "${value}"`);
+  }
+  return value;
+}
+
 async function* collectGroups(
-  experimentMetadata: Map<string, ExperimentMetadata>
+  experimentMetadata: Map<string, ExperimentMetadata>,
+  date: string
 ): AsyncGenerator<ExperimentGroup> {
   const paths = await findResultPaths({
     includeExperiment: (experiment) =>
@@ -360,7 +377,8 @@ async function* collectGroups(
       files,
       suite,
       experimentMetadata.get(key),
-      promptCache
+      promptCache,
+      date
     );
     if (rows.length) {
       yield { suite, experiment, rows };
@@ -372,7 +390,8 @@ async function loadExperimentRows(
   files: AsyncIterable<ResultFile>,
   suite: EvalSuite,
   meta: ExperimentMetadata | undefined,
-  promptCache: Map<string, PromptData>
+  promptCache: Map<string, PromptData>,
+  date: string
 ): Promise<PendingRow[]> {
   const rows: PendingRow[] = [];
 
@@ -430,6 +449,7 @@ async function loadExperimentRows(
         product: promptData?.product ?? result.product ?? [],
         topic: promptData?.topic ?? result.topic ?? [],
         source_path: sourcePath,
+        run_date: date,
         cli_version: result.cliVersion ?? promptData?.cliVersion,
         custom_metadata: promptData
           ? promptData.customMetadata
@@ -791,7 +811,9 @@ async function main() {
   // Distinguishes repeated runs on the same branch.
   const runId = randomUUID();
   // Shared so every experiment in one upload carries the same time.
-  const stamp = utcStamp(new Date());
+  const now = new Date();
+  const stamp = utcStamp(now);
+  const date = runDate(now);
 
   const braintrust = DRY ? undefined : await import('braintrust');
   let state: BraintrustState | undefined;
@@ -806,7 +828,8 @@ async function main() {
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
 
   for await (const { experiment, suite, rows } of collectGroups(
-    experimentMetadata
+    experimentMetadata,
+    date
   )) {
     matched = true;
     if (!braintrust) {
@@ -840,10 +863,12 @@ async function main() {
           ? {}
           : { expected_runs: EXPECTED_RUNS }),
         run_id: runId,
+        run_date: date,
         // Duplicated from repo_info because grouping only reads metadata.
         ...(info?.branch ? { branch: info.branch } : {}),
         ...prUrl(),
         ...ciRunUrl(),
+        ...cadence(),
       },
     });
 

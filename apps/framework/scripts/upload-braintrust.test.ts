@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  cadence,
   ciRunUrl,
   experimentName,
   judgeMetrics,
   logTranscript,
   relatedPrLines,
+  runDate,
   runViewUrl,
   sandboxMetrics,
   unwrapShell,
@@ -136,6 +138,49 @@ describe('ciRunUrl', () => {
     });
     vi.stubEnv('GITHUB_RUN_ID', '');
     expect(ciRunUrl()).toEqual({});
+  });
+});
+
+describe('cadence', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('reports the dispatching schedule when set', () => {
+    vi.stubEnv('EVAL_CADENCE', ' weekly ');
+    expect(cadence()).toEqual({ cadence: 'weekly' });
+  });
+
+  it('is omitted when unset, empty, or whitespace', () => {
+    vi.stubEnv('EVAL_CADENCE', '');
+    expect(cadence()).toEqual({});
+    vi.stubEnv('EVAL_CADENCE', '  ');
+    expect(cadence()).toEqual({});
+    vi.unstubAllEnvs();
+    delete process.env.EVAL_CADENCE;
+    expect(cadence()).toEqual({});
+  });
+});
+
+describe('runDate', () => {
+  const now = new Date('2026-12-15T23:30:00-05:00');
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('uses EVAL_RUN_DATE when set', () => {
+    vi.stubEnv('EVAL_RUN_DATE', ' 2026-12-01 ');
+    expect(runDate(now)).toBe('2026-12-01');
+  });
+
+  it('rejects a malformed EVAL_RUN_DATE', () => {
+    vi.stubEnv('EVAL_RUN_DATE', '12/01/2026');
+    expect(() => runDate(now)).toThrow('12/01/2026');
+  });
+
+  it('falls back to the UTC date of now when unset or blank', () => {
+    vi.stubEnv('EVAL_RUN_DATE', '  ');
+    expect(runDate(now)).toBe('2026-12-16');
+    vi.unstubAllEnvs();
+    delete process.env.EVAL_RUN_DATE;
+    expect(runDate(now)).toBe('2026-12-16');
   });
 });
 
