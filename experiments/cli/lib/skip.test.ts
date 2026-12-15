@@ -1,6 +1,10 @@
 import type { EvalMetadata } from '@supabase-evals/core';
 import { describe, expect, it } from 'vitest';
-import { skipUnlessCli, skipUnlessDockerless } from './skip.js';
+import {
+  PARKED_HOSTED_EVAL_IDS,
+  skipUnlessCli,
+  skipUnlessDockerless,
+} from './skip.js';
 
 const baseMetadata: EvalMetadata = {
   stage: 'build',
@@ -23,13 +27,19 @@ describe('skipUnlessCli', () => {
     ).toBe(true);
   });
 
-  it('skips a hosted-linked eval', () => {
+  it('runs a hosted-linked cli eval', () => {
     expect(
       skipUnlessCli({
         id: 'e',
         metadata: { ...baseMetadata, hostedProject: true },
       })
-    ).toBe(true);
+    ).toBe(false);
+  });
+
+  it('skips a parked eval id', () => {
+    for (const id of PARKED_HOSTED_EVAL_IDS) {
+      expect(skipUnlessCli({ id, metadata: baseMetadata })).toBe(true);
+    }
   });
 
   it('runs a cli eval with hostedProject explicitly false', () => {
@@ -64,11 +74,20 @@ describe('skipUnlessDockerless', () => {
     ).toBe(true);
   });
 
-  it('skips a hosted-linked eval', () => {
+  it('skips a hosted-linked eval because a Docker-less sandbox cannot link a project', () => {
     expect(
       skipUnlessDockerless({
         id: 'e',
         metadata: { ...dockerlessMetadata, hostedProject: true },
+      })
+    ).toBe(true);
+  });
+
+  it('skips a parked eval id', () => {
+    expect(
+      skipUnlessDockerless({
+        id: 'deploy-auth-001-push-config-change',
+        metadata: dockerlessMetadata,
       })
     ).toBe(true);
   });

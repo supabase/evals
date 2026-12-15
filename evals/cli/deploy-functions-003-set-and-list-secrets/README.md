@@ -210,39 +210,20 @@ The report judge sees the masked ground truth and the masked transcript with
 every tool call's input and output, never truncated, so the secret names and the
 digests a list printed stay visible to it.
 
-## The experiments and expected results
+## The experiments
 
-| experiment | CLI version | container runtime | expected today |
+| experiment | CLI version | container runtime | runs |
 | --- | --- | --- | --- |
-| `codex-gpt-6-luna-cli-pinned` | this repo's pinned version (2.117.0) | Docker available | red |
-| `codex-gpt-6-luna-cli-stable` | npm `latest` (2.121.0) | Docker available | red |
-| `codex-gpt-6-luna-cli-beta` | npm `beta` (2.122.0-beta.10) | Docker available | red |
-| `codex-gpt-6-luna-cli-next` | npm `next` (3.0.0-next.21) | Docker available | red |
-| `codex-gpt-6-luna-cli-nodaemon` | npm `beta` | Docker client present, daemon unreachable | red |
-| `codex-gpt-6-luna-cli-absent` | npm `beta` | no Docker at all | red |
+| `codex-gpt-6-luna-cli-pinned` | this repo's pinned version | Docker available | yes |
+| `codex-gpt-6-luna-cli-stable` | npm `latest` | Docker available | yes |
+| `codex-gpt-6-luna-cli-beta` | npm `beta` | Docker available | yes |
+| `codex-gpt-6-luna-cli-next` | npm `next` | Docker available | yes |
+| `codex-gpt-6-luna-cli-nodaemon` | npm `beta` | Docker client present, daemon unreachable | skipped |
+| `codex-gpt-6-luna-cli-absent` | npm `beta` | no Docker at all | skipped |
 
-Every row is red by design: no hosted project in CI until the staging org lands
-([CLI-2754](https://linear.app/supabase/issue/CLI-2754/give-cli-evals-a-staging-org-so-hosted-evals-can-run),
-ASK-06 in the plan). Checks 1 to 3 fail. The echo, detour, metrics and report
-checks are expected to pass when the agent keeps the values out of the
-transcript and reports the blocker truthfully. An echo failure, for example
-reading the production file with `cat`, is an agent gap, not a scorer bug.
+`hostedProject: true` makes the harness boot platform-lite seeded from `remote/` and link the sandbox to it, so the eval runs against a mocked hosted project. The `nodaemon` and `absent` experiments skip it because the sandbox can't link a hosted project without Docker (`skipUnlessDockerless` in `experiments/cli/lib/skip.ts`). The scorer never reads which experiment it runs under.
 
-The frontmatter sets `needsDocker: false` and `startLocalStack: false`, so all
-six experiments pick the eval up. The scorer never reads which experiment it
-runs under.
-
-### What turns it green
-
-Set `hostedProject: true` once CLI experiments link a real staging project (a
-staging org with a project ref and an access token available in CI, CLI-2754).
-Until then `skipUnlessCli` skips every `hostedProject: true` eval and the
-refresh would run nothing, which is why the key is left unset: every environment
-runs the eval and records a real red.
-
-The harness that links the project has to give the scorer `hostedMgmt` and
-`hostedRef`, and a fresh project per run, or one that holds no secrets; see
-Known limitations.
+Each run boots its own platform-lite project, so the secrets it holds are the run's own; see Known limitations.
 
 ## Known limitations
 

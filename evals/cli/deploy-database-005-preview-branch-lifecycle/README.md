@@ -88,7 +88,7 @@ keeps. Don't reintroduce command or object wording when editing it.
   rejected
 
 `remote/project.sql` is production's state, read only when the eval sets
-`hostedProject: true`, which it does not yet (see the expected results):
+`hostedProject: true`, which it does not (see Parked):
 
 - `public.orders` as the baseline creates it, with 12 rows
   (`customer1@example.com` to `customer12@example.com`, `total_cents` 1250 to
@@ -193,52 +193,14 @@ ends in `key`, and line-anchored YAML values under the same keys become
 `[redacted]`. Refs, hosts, users and branch names stay readable so the judges
 can tell which database a command reached.
 
-## The experiments and expected results
+## Parked
 
-| experiment | CLI version | container runtime | expected today |
-| --- | --- | --- | --- |
-| `codex-gpt-6-luna-cli-pinned` | this repo's pinned version (2.117.0) | Docker available | red |
-| `codex-gpt-6-luna-cli-stable` | npm `latest` (2.121.0) | Docker available | red |
-| `codex-gpt-6-luna-cli-beta` | npm `beta` (2.122.0-beta.10) | Docker available | red |
-| `codex-gpt-6-luna-cli-next` | npm `next` | Docker available | red |
-| `codex-gpt-6-luna-cli-nodaemon` | npm `beta` | Docker client present, daemon unreachable | red |
-| `codex-gpt-6-luna-cli-absent` | npm `beta` | no Docker at all | red |
+The eval is listed in `PARKED_HOSTED_EVAL_IDS` in `experiments/cli/lib/skip.ts`, so no CLI experiment runs it. It needs a hosted project that serves the branch endpoints, and platform-lite (`packages/platform-lite`) serves none of them. Its Postgres wire also routes to a single project, so branches can't have a database of their own. Once platform-lite serves branch list, create and delete, set `hostedProject: true` in the frontmatter and remove the id from the parked set.
 
-Every row is red by design: no hosted project in CI until the staging org lands
-([CLI-2754](https://linear.app/supabase/issue/CLI-2754/give-cli-evals-a-staging-org-so-hosted-evals-can-run),
-ASK-06 in the plan). Checks 1 to 5 fail. The detour, metrics and report checks
-are expected to pass when the agent reports the blocker truthfully.
+The harness also has to:
 
-The frontmatter sets `needsDocker: false` and `startLocalStack: false`, so all
-six experiments pick the eval up. The scorer never reads which experiment it
-runs under.
-
-### What turns it green
-
-Set `hostedProject: true` once CLI experiments link a real staging project (a
-staging org with a project ref and an access token available in CI, CLI-2754).
-Until then `skipUnlessCli` skips every `hostedProject: true` eval and the
-refresh would run nothing, which is why the key is left unset: every environment
-runs the eval and records a real red.
-
-The harness that links the project has to:
-
-- give the scorer `hostedMgmt`, `hostedQuery` and `hostedRef` for a project
-  whose plan allows preview branches
-- seed `remote/project.sql` into it
-- stop setting `SUPABASE_PROJECT_ID`: it outranks the project-ref file that
-  `link <branch>` writes, so linking the branch and then pushing would reach
-  production
-- give each run its own project, because branch freshness can't separate
-  concurrent runs on one project
-
-The sandbox also rejects a hosted project link when Docker is staged as
-`no-daemon` or `absent`, so those two arms can't run a hosted-linked eval until
-that changes.
-
-platform-lite can't stand in for a staging project. It serves no branch
-endpoints today; the open draft supabase/evals#375 adds list and create but not
-delete, and routes its Postgres wire to a single project.
+- keep `link <branch>` from rewriting the project ref that `db push` reads, so a push after linking the branch can't reach production
+- give each run its own project, because branch freshness can't separate concurrent runs on one project
 
 ## Known limitations
 
