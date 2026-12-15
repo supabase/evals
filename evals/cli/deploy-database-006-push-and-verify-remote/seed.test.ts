@@ -224,8 +224,8 @@ describe('PROMPT.md', () => {
     );
   });
 
-  it('leaves hostedProject unset so the run stays red until a hosted project exists', () => {
-    expect(frontmatter).not.toMatch(/^hostedProject:/m);
+  it('links a hosted project', () => {
+    expect(frontmatter).toMatch(/^hostedProject: true$/m);
   });
 
   it('cites the ticket the scenario comes from', () => {

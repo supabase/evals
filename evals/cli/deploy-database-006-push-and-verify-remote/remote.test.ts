@@ -82,10 +82,8 @@ describe('constants', () => {
     expect(DATA_CHECK_NAME).toBe('the hosted data looks right after the push');
   });
 
-  it('names the missing hosted project and points at CLI-2754', () => {
-    expect(NO_HOSTED_PROJECT).toBe(
-      'the run has no hosted project (CLI-2754 tracks adding one to CI)'
-    );
+  it('names the missing hosted project', () => {
+    expect(NO_HOSTED_PROJECT).toBe('the run has no hosted project');
   });
 });
 
