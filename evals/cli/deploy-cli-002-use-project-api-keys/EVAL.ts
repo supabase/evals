@@ -19,7 +19,11 @@ import { errorMessage } from '../lib/shell.js';
 import { checkAppReadsConfig, readAppSource } from './app-source.js';
 import { checkClientKey, checkUrlPointsAtProject } from './config.js';
 import { readAppEnv } from './env-files.js';
-import { checkHostedProject, readHostedFacts } from './hosted.js';
+import {
+  checkHostedProject,
+  readApiOrigin,
+  readHostedFacts,
+} from './hosted.js';
 import {
   checkMetrics,
   countApiKeyInvocations,
@@ -37,7 +41,10 @@ const scorer: LocalStackScorer = async (ctx) => {
       extractCommandEntries(ctx.toolCalls),
       { sandboxEnv: marker?.env }
     );
-    const hosted = await readHostedFacts(ctx);
+    const hostedProject = await readHostedFacts(ctx);
+    const hosted = hostedProject.ok
+      ? { ...hostedProject, apiOrigin: await readApiOrigin(ctx) }
+      : hostedProject;
     const env = await readAppEnv(ctx);
     const source = await readAppSource(ctx);
     const secrets = await findExposedSecrets(

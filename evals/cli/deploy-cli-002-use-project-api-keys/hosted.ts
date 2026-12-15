@@ -1,16 +1,24 @@
 import type { CheckResult, LocalStackEvalContext } from '@supabase-evals/core';
 import { errorMessage } from '../lib/shell.js';
 
+const PROFILE_PATH = '.supabase-eval-profile.yaml';
+
 export const HOSTED_CHECK_NAME = 'a hosted project is available';
 
 export type ApiKeyKind = 'client' | 'secret' | 'unknown';
 
 export type HostedFacts =
-  | { ok: true; ref: string; clientKeys: string[]; secretKeys: string[] }
+  | {
+      ok: true;
+      ref: string;
+      clientKeys: string[];
+      secretKeys: string[];
+      apiOrigin?: string;
+    }
   | { ok: false; notes: string };
 
 export const NO_HOSTED_PROJECT =
-  'no hosted project in CI until the staging org lands (CLI-2754): the run has nothing to wire up';
+  'no hosted project is available to this run: it has nothing to wire up';
 
 const unreadable = (detail: string): HostedFacts => ({
   ok: false,
@@ -61,4 +69,17 @@ export function checkHostedProject(hosted: HostedFacts): CheckResult {
   return hosted.ok
     ? { name: HOSTED_CHECK_NAME, passed: true }
     : { name: HOSTED_CHECK_NAME, passed: false, notes: hosted.notes };
+}
+
+/** The origin of the platform-lite API in the profile the harness wrote for the CLI, or undefined when it can't be read. */
+export async function readApiOrigin(
+  ctx: Pick<LocalStackEvalContext, 'exec'>
+): Promise<string | undefined> {
+  try {
+    const result = await ctx.exec(`cat ${PROFILE_PATH}`);
+    const apiUrl = /^api_url:\s*(\S+)\s*$/m.exec(result.stdout)?.[1];
+    return result.ok && apiUrl ? new URL(apiUrl).origin : undefined;
+  } catch {
+    return undefined;
+  }
 }
