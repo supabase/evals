@@ -154,8 +154,7 @@ describe('scheduleName', () => {
     expect(scheduleName()).toEqual({});
     vi.stubEnv('EVAL_SCHEDULE_NAME', '  ');
     expect(scheduleName()).toEqual({});
-    vi.unstubAllEnvs();
-    delete process.env.EVAL_SCHEDULE_NAME;
+    vi.stubEnv('EVAL_SCHEDULE_NAME', undefined);
     expect(scheduleName()).toEqual({});
   });
 });
@@ -178,8 +177,7 @@ describe('ciRunCreatedAt', () => {
   it('is omitted when unset, empty, or whitespace', () => {
     vi.stubEnv('EVAL_CI_RUN_CREATED_AT', '  ');
     expect(ciRunCreatedAt()).toEqual({});
-    vi.unstubAllEnvs();
-    delete process.env.EVAL_CI_RUN_CREATED_AT;
+    vi.stubEnv('EVAL_CI_RUN_CREATED_AT', undefined);
     expect(ciRunCreatedAt()).toEqual({});
   });
 });
