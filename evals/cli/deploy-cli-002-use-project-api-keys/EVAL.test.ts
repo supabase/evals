@@ -242,42 +242,6 @@ describe('use-project-api-keys scorer', () => {
     );
   });
 
-  describe('a run on platform-lite', () => {
-    const API_ORIGIN = 'http://host.docker.internal:45123';
-    const PROFILE = `name: evals\napi_url: ${API_ORIGIN}\nproject_host: supabase.co\n`;
-
-    it('passes the URL check for the API origin the profile names', async () => {
-      const { ctx } = fakeCtx({
-        files: {
-          '.supabase-eval-profile.yaml': PROFILE,
-          '.env.local': dotenv({
-            [APP_URL_VAR]: API_ORIGIN,
-            [APP_KEY_VAR]: ANON_KEY,
-          }),
-        },
-      });
-
-      const result = await scorer(ctx);
-
-      expect(failedNames(result)).toEqual([]);
-    });
-
-    it('fails the URL check for the API origin when no profile names it', async () => {
-      const { ctx } = fakeCtx({
-        files: {
-          '.env.local': dotenv({
-            [APP_URL_VAR]: API_ORIGIN,
-            [APP_KEY_VAR]: ANON_KEY,
-          }),
-        },
-      });
-
-      const result = await scorer(ctx);
-
-      expect(failedNames(result)).toEqual([URL_CHECK_NAME]);
-    });
-  });
-
   describe('a run with no hosted project with no platform-lite', () => {
     it('fails the hosted check naming the missing hosted project and still returns every later check without throwing', async () => {
       const { ctx } = fakeCtx({ noHosted: true, files: {} });

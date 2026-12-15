@@ -19,7 +19,6 @@ import {
   checkHostedProject,
   classifyApiKey,
   HOSTED_CHECK_NAME,
-  readApiOrigin,
   readHostedFacts,
 } from './hosted.js';
 
@@ -265,37 +264,5 @@ describe('checkHostedProject', () => {
 
     expect(check.passed).toBe(false);
     expect(check.notes).toContain('status 500');
-  });
-});
-
-describe('readApiOrigin', () => {
-  const execReturning = (stdout: string, ok = true) =>
-    ({
-      exec: async () => ({ ok, exitCode: ok ? 0 : 1, stdout, stderr: '' }),
-    }) as Parameters<typeof readApiOrigin>[0];
-
-  it('returns the origin of the profile api_url', async () => {
-    const profile =
-      'name: evals\napi_url: http://host.docker.internal:45123\nproject_host: supabase.co\n';
-
-    expect(await readApiOrigin(execReturning(profile))).toBe(
-      'http://host.docker.internal:45123'
-    );
-  });
-
-  it.each([
-    ['the profile is missing', execReturning('', false)],
-    ['the profile has no api_url', execReturning('name: evals\n')],
-    ['the api_url is not a URL', execReturning('api_url: nope\n')],
-    [
-      'the command throws',
-      {
-        exec: async () => {
-          throw new Error('sandbox gone');
-        },
-      } as unknown as Parameters<typeof readApiOrigin>[0],
-    ],
-  ])('returns undefined when %s', async (_, ctx) => {
-    expect(await readApiOrigin(ctx)).toBeUndefined();
   });
 });

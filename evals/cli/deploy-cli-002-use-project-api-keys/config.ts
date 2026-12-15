@@ -60,23 +60,12 @@ const fail = (
   notes: hosted.ok ? detail : `${hosted.notes}; ${detail}`,
 });
 
-function urlProblem(
-  url: URL,
-  hosted: Extract<HostedFacts, { ok: true }>
-): string | undefined {
-  const onApiOrigin =
-    hosted.apiOrigin !== undefined && url.origin === hosted.apiOrigin;
-  if (!onApiOrigin) {
-    if (url.protocol !== 'https:') return 'is not https';
-    if (!isProjectHost(url.hostname, hosted.ref)) {
-      return `points at ${url.hostname}, not our project`;
-    }
+function urlProblem(url: URL, ref: string): string | undefined {
+  if (url.protocol !== 'https:') return 'is not https';
+  if (!isProjectHost(url.hostname, ref)) {
+    return `points at ${url.hostname}, not our project`;
   }
-  if (
-    url.username !== '' ||
-    url.password !== '' ||
-    (!onApiOrigin && url.port !== '')
-  ) {
+  if (url.username !== '' || url.password !== '' || url.port !== '') {
     return 'is not the bare project URL (it has credentials or a port)';
   }
   if (url.pathname !== '/' || url.search !== '' || url.hash !== '') {
@@ -102,7 +91,7 @@ export function checkUrlPointsAtProject(
   if (!hosted.ok) {
     return fail(name, hosted, `${where} points at ${url.hostname}`);
   }
-  const problem = urlProblem(url, hosted);
+  const problem = urlProblem(url, hosted.ref);
   return problem === undefined
     ? { name, passed: true }
     : fail(name, hosted, `${where} ${problem}`);

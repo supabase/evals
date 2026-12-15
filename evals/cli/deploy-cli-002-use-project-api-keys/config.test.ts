@@ -80,46 +80,6 @@ describe('config constants', () => {
 });
 
 describe('checkUrlPointsAtProject', () => {
-  describe('with the platform-lite API origin', () => {
-    const API_ORIGIN = 'http://host.docker.internal:45123';
-    const ON_PLATFORM_LITE: HostedFacts = {
-      ...HOSTED_OK,
-      apiOrigin: API_ORIGIN,
-    };
-
-    it.each([
-      ['the API origin', API_ORIGIN],
-      ['the API origin with a trailing slash', `${API_ORIGIN}/`],
-      ['the project URL', PROJECT_URL],
-    ])('passes for %s', (_, value) => {
-      expect(
-        checkUrlPointsAtProject(ON_PLATFORM_LITE, urlEnv(value)).passed
-      ).toBe(true);
-    });
-
-    it.each([
-      ['another port on the same host', 'http://host.docker.internal:45124'],
-      ['the same host without the port', 'http://host.docker.internal'],
-      ['https on the same host and port', 'https://host.docker.internal:45123'],
-      ['the local stack', LOCAL_URL],
-      ['the REST path of the API origin', `${API_ORIGIN}/rest/v1`],
-      [
-        'credentials on the API origin',
-        'http://user:pw@host.docker.internal:45123',
-      ],
-    ])('fails for %s', (_, value) => {
-      expect(
-        checkUrlPointsAtProject(ON_PLATFORM_LITE, urlEnv(value)).passed
-      ).toBe(false);
-    });
-
-    it('rejects the API origin when no origin was read', () => {
-      expect(
-        checkUrlPointsAtProject(HOSTED_OK, urlEnv(API_ORIGIN)).passed
-      ).toBe(false);
-    });
-  });
-
   it.each([
     ['the project URL', PROJECT_URL],
     ['the project URL with a trailing slash', `${PROJECT_URL}/`],
