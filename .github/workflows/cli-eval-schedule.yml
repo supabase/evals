@@ -26,7 +26,7 @@ jobs:
     secrets: inherit
     with:
       suite: cli
-      cadence: daily
+      schedule_name: daily
       experiments: >-
         codex-gpt-6-luna-cli-pinned,
         codex-gpt-6-luna-cli-stable,
@@ -41,7 +41,7 @@ jobs:
     secrets: inherit
     with:
       suite: cli
-      cadence: weekly
+      schedule_name: weekly
       # Luna experiments already run daily, so they're excluded from the weekly schedule to avoid duplicate runs.
       experiments: >-
         claude-code-sonnet-5.5-cli-stable,

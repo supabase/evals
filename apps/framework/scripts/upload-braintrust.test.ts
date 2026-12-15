@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  cadence,
   ciRunUrl,
   experimentName,
   judgeMetrics,
@@ -9,6 +8,7 @@ import {
   runDate,
   runViewUrl,
   sandboxMetrics,
+  scheduleName,
   unwrapShell,
   type SpanSink,
   tokenMetrics,
@@ -141,22 +141,22 @@ describe('ciRunUrl', () => {
   });
 });
 
-describe('cadence', () => {
+describe('scheduleName', () => {
   afterEach(() => vi.unstubAllEnvs());
 
   it('reports the dispatching schedule when set', () => {
-    vi.stubEnv('EVAL_CADENCE', ' weekly ');
-    expect(cadence()).toEqual({ cadence: 'weekly' });
+    vi.stubEnv('EVAL_SCHEDULE_NAME', ' weekly ');
+    expect(scheduleName()).toEqual({ schedule_name: 'weekly' });
   });
 
   it('is omitted when unset, empty, or whitespace', () => {
-    vi.stubEnv('EVAL_CADENCE', '');
-    expect(cadence()).toEqual({});
-    vi.stubEnv('EVAL_CADENCE', '  ');
-    expect(cadence()).toEqual({});
+    vi.stubEnv('EVAL_SCHEDULE_NAME', '');
+    expect(scheduleName()).toEqual({});
+    vi.stubEnv('EVAL_SCHEDULE_NAME', '  ');
+    expect(scheduleName()).toEqual({});
     vi.unstubAllEnvs();
-    delete process.env.EVAL_CADENCE;
-    expect(cadence()).toEqual({});
+    delete process.env.EVAL_SCHEDULE_NAME;
+    expect(scheduleName()).toEqual({});
   });
 });
 

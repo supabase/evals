@@ -45,8 +45,8 @@ on:
         type: string
         required: false
         default: ""
-      cadence: &cadence
-        description: "Schedule that dispatched this run (daily or weekly); recorded on each Braintrust experiment"
+      schedule_name: &schedule_name
+        description: "Name of the schedule that dispatched this run (e.g. daily or weekly); recorded on each Braintrust experiment"
         type: string
         required: false
         default: ""
@@ -61,7 +61,7 @@ on:
       cli_stable_version: *cli_stable_version
       cli_beta_version: *cli_beta_version
       cli_next_version: *cli_next_version
-      cadence: *cadence
+      schedule_name: *schedule_name
   pull_request:
     types: [opened, synchronize, labeled]
 
@@ -478,7 +478,7 @@ jobs:
         env:
           BRAINTRUST_API_KEY: ${{ secrets.BRAINTRUST_API_KEY }}
           BRAINTRUST_PROJECT_ID: ${{ secrets.BRAINTRUST_PROJECT_ID }}
-          EVAL_CADENCE: ${{ inputs.cadence }}
+          EVAL_SCHEDULE_NAME: ${{ inputs.schedule_name }}
           EVAL_RUN_DATE: ${{ needs.prepare.outputs.run_date }}
         run: |
           if [ -z "$BRAINTRUST_API_KEY" ] || [ -z "$BRAINTRUST_PROJECT_ID" ]; then

@@ -319,9 +319,9 @@ export function ciRunUrl() {
     : {};
 }
 
-export function cadence() {
-  const value = process.env.EVAL_CADENCE?.trim();
-  return value ? { cadence: value } : {};
+export function scheduleName() {
+  const value = process.env.EVAL_SCHEDULE_NAME?.trim();
+  return value ? { schedule_name: value } : {};
 }
 
 export function runDate(now: Date) {
@@ -868,7 +868,7 @@ async function main() {
         ...(info?.branch ? { branch: info.branch } : {}),
         ...prUrl(),
         ...ciRunUrl(),
-        ...cadence(),
+        ...scheduleName(),
       },
     });
 
