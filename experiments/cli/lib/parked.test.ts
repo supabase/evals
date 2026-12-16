@@ -26,9 +26,12 @@ const list = (evalId: string): string[] =>
   );
 
 describe('parked hosted evals', () => {
-  it.each([...PARKED_HOSTED_EVAL_IDS])('parks an eval that exists: %s', (evalId) => {
-    expect(existsSync(join(CLI_EVALS_DIR, evalId, 'PROMPT.md'))).toBe(true);
-  });
+  it.each([...PARKED_HOSTED_EVAL_IDS])(
+    'parks an eval that exists: %s',
+    (evalId) => {
+      expect(existsSync(join(CLI_EVALS_DIR, evalId, 'PROMPT.md'))).toBe(true);
+    }
+  );
 
   it.each([
     'deploy-auth-001-push-config-change',
