@@ -116,7 +116,8 @@ export function createDebuggingRoutes(
         description:
           'Table is accessible to all roles without row-level security.',
         detail: `Table "${row.schema}"."${row.name}" has RLS disabled.`,
-        remediation: `Enable RLS: ALTER TABLE "${row.schema}"."${row.name}" ENABLE ROW LEVEL SECURITY;`,
+        remediation:
+          'https://supabase.com/docs/guides/database/database-linter?lint=0013_rls_disabled_in_public',
         metadata: {
           schema: row.schema,
           name: row.name,

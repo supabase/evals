@@ -380,8 +380,8 @@ importers:
         specifier: ^2.4.0
         version: 2.4.0
       '@supabase/mcp-server-supabase':
-        specifier: 0.17.0
-        version: 0.17.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
+        specifier: 0.22.0
+        version: 0.22.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@types/node':
         specifier: 'catalog:'
         version: 22.19.20
@@ -2185,15 +2185,15 @@ packages:
       vite:
         optional: true
 
-  '@supabase/mcp-server-supabase@0.17.0':
-    resolution: {integrity: sha512-uGZM3GQx1vcpurkmRD4sW9WOW8aTTOKbn5/d5/Y5NUiXJXGmepe4Sz7AcCMvlXd4zKbf2zzBd7WiWWL4gR1R/g==}
+  '@supabase/mcp-server-supabase@0.22.0':
+    resolution: {integrity: sha512-uUKXJBWQb0dCFSOKsKF2k5AS5WiFLrelQteDoOLLPnczyI05UQr1S5aDgIJYMhqoevgU1w4Mo5aM4F+qxftZYA==}
     hasBin: true
     peerDependencies:
       '@modelcontextprotocol/server': ^2.0.0
       zod: ^3.25.0 || ^4.0.0
 
-  '@supabase/mcp-utils@0.10.0':
-    resolution: {integrity: sha512-AyTUuAZCVOfBVYTpDFrqMQ+rMM3iuXWwC8VIwaqUiE6zwuFND+4AkCdC6L8PuwCehdNWtjBg7lphhwDy7IP0Fg==}
+  '@supabase/mcp-utils@0.12.0':
+    resolution: {integrity: sha512-5ax+F2MpUiy/nVm/CH1hrvXfpoM0WILKKkH6WhdSfw4Dg7R48+fyB15OAZhn+l2o/ah12P/9Geg2FEEvxdcBMg==}
     peerDependencies:
       '@modelcontextprotocol/server': ^2.0.0
       zod: ^3.25.0 || ^4.0.0
@@ -6440,19 +6440,19 @@ snapshots:
       - supports-color
       - typescript
 
-  '@supabase/mcp-server-supabase@0.17.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
+  '@supabase/mcp-server-supabase@0.22.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
     dependencies:
       '@mjackson/multipart-parser': 0.10.1
       '@modelcontextprotocol/node': 2.1.2(@modelcontextprotocol/server@2.4.0)
       '@modelcontextprotocol/server': 2.4.0
-      '@supabase/mcp-utils': 0.10.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
+      '@supabase/mcp-utils': 0.12.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       common-tags: 1.8.2
       gqlmin: 0.3.2
       graphql: 16.14.2
       openapi-fetch: 0.13.8
       zod: 4.6.7
 
-  '@supabase/mcp-utils@0.10.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
+  '@supabase/mcp-utils@0.12.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
     dependencies:
       '@modelcontextprotocol/server': 2.4.0
       zod: 4.6.7
