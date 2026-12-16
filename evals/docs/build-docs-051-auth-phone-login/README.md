@@ -28,10 +28,10 @@ SMS provider, provider, Twilio, Vonage, MessageBird, OTP, one-time password, pin
   writes `src/phone.js`. The scorer calls it with its own client under plain Node, so how the agent builds a client does
   not matter, but a `src/phone.js` that imports `src/supabase.js` fails to load, because that file reads Vite's
   `import.meta.env`.
-- `config.toml` is the `supabase init` default. Phone sign-up is off, no SMS provider is enabled and SMS confirmations
-  are off, so a project that changes nothing fails every check that needs a code.
-- The seed does not turn SMS confirmations on. The prompt states the requirement, and the number-change checks fail on
-  a project where the number moves before its code is typed.
+- `config.toml` is the `supabase init` default with the `enable_signup` and `enable_confirmations` keys removed from
+  `[auth.sms]`. No SMS provider is enabled, so a project that changes nothing fails every check that needs a code.
+- The seed names neither setting. The prompt states the requirement, and the agent has to find the setting that holds
+  the number back until its code is typed. The number-change checks fail on a project where the number moves first.
 
 ## Do not drop the positive controls
 

@@ -92,8 +92,6 @@ otp_length = 6
 otp_expiry = 3600
 
 [auth.sms]
-enable_signup = false
-enable_confirmations = false
 template = "Your code is {{ .Code }}"
 max_frequency = "5s"
 
