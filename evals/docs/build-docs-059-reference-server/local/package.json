@@ -1,0 +1,9 @@
+{
+  "name": "tidepool",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@supabase/server": "1.10.0",
+    "@supabase/supabase-js": "2.118.0"
+  }
+}
