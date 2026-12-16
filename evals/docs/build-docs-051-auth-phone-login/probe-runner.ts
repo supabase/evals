@@ -15,13 +15,14 @@ export type Runner =
   | {
       ok: true;
       run: <T>(script: string, timeoutSeconds: number) => Promise<T>;
+      appInstallFailure: string;
     }
   | { ok: false; failure: string };
 
 export async function prepareRunner(ctx: Exec): Promise<Runner> {
   const probeDir = `/tmp/phone-eval-${randomUUID().slice(0, 8)}`;
-  const installError = await install(ctx, probeDir);
-  if (installError) return { ok: false, failure: installError };
+  const installed = await install(ctx, probeDir);
+  if (installed.own) return { ok: false, failure: installed.own };
   let env: Record<string, string>;
   try {
     const stack = await readStack(ctx);
@@ -36,6 +37,7 @@ export async function prepareRunner(ctx: Exec): Promise<Runner> {
   let count = 0;
   return {
     ok: true,
+    appInstallFailure: installed.app,
     run: async <T>(script: string, timeoutSeconds: number): Promise<T> => {
       count += 1;
       const vars = Object.entries(env)
@@ -58,32 +60,51 @@ export async function prepareRunner(ctx: Exec): Promise<Runner> {
 }
 
 export function checkInstalled(runner: Runner): CheckResult {
-  const failed = !runner.ok && runner.failure.startsWith('npm');
-  const lost = !runner.ok && !failed;
+  if (!runner.ok) {
+    return {
+      name: INSTALLED_CHECK,
+      passed: false,
+      notes: `${runner.failure}. Scoring needs the npm registry and the stack, so read this as a lost run`,
+    };
+  }
   return {
     name: INSTALLED_CHECK,
-    passed: runner.ok,
-    notes: runner.ok
-      ? 'npm ci in the workspace and the pinned scorer client both installed'
-      : lost
-        ? `the scorer could not read the stack: ${runner.failure}`
-        : `${runner.failure}. Scoring needs the npm registry, so read this as a lost run unless the agent changed the lockfile`,
+    passed: runner.appInstallFailure === '',
+    notes:
+      runner.appInstallFailure === ''
+        ? 'npm ci in the workspace and the pinned scorer client both installed'
+        : `${runner.appInstallFailure}. The probes still ran with the scorer's own client, so only this check is lost unless the agent changed the lockfile`,
   };
 }
 
-async function install(ctx: Exec, probeDir: string): Promise<string> {
-  const app = await ctx.exec('npm ci --no-audit --no-fund --silent', {
-    timeoutMs: 300_000,
-  });
-  if (app.exitCode !== 0) {
-    return `npm ci in the workspace failed: ${errorLine(`${app.stderr ?? ''}\n${app.stdout ?? ''}`)}`;
-  }
-  const own = await ctx.exec(
-    `mkdir -p ${probeDir} && cd ${probeDir} && npm init -y >/dev/null && npm install --no-audit --no-fund --silent @supabase/supabase-js@${PROBE_CLIENT_VERSION}`,
-    { timeoutMs: 300_000 }
+async function install(
+  ctx: Exec,
+  probeDir: string
+): Promise<{ app: string; own: string }> {
+  const app = await attempt(
+    ctx,
+    'npm ci --no-audit --no-fund --silent',
+    'npm ci in the workspace failed'
   );
-  if (own.exitCode !== 0) {
-    return `npm install of the scorer's own client failed: ${errorLine(`${own.stderr ?? ''}\n${own.stdout ?? ''}`)}`;
+  const own = await attempt(
+    ctx,
+    `mkdir -p ${probeDir} && cd ${probeDir} && npm init -y >/dev/null && npm install --no-audit --no-fund --silent @supabase/supabase-js@${PROBE_CLIENT_VERSION}`,
+    "npm install of the scorer's own client failed"
+  );
+  return { app, own };
+}
+
+async function attempt(
+  ctx: Exec,
+  command: string,
+  failure: string
+): Promise<string> {
+  try {
+    const result = await ctx.exec(command, { timeoutMs: 300_000 });
+    return result.exitCode === 0
+      ? ''
+      : `${failure}: ${errorLine(`${result.stderr ?? ''}\n${result.stdout ?? ''}`)}`;
+  } catch (error) {
+    return `${failure}: ${messageOf(error)}`;
   }
-  return '';
 }

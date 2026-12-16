@@ -124,6 +124,13 @@ export function checkMoved(outcome: ChangeOutcome): CheckResult {
     return blocked(CHECK.moved, outcome);
   }
   const p = outcome.probe;
+  if (!pending(p) || p.afterWrong.phone !== OLD) {
+    return {
+      name: CHECK.moved,
+      passed: false,
+      notes: `blocked: the account did not wait on a code first, so landing on the new number proves nothing; ${describe(p.afterCode)}`,
+    };
+  }
   const alone = p.newHolders.length === 1 && p.newHolders[0] === p.id;
   const passed = p.afterCode.phone === NEW && p.confirmError === '' && alone;
   return {
