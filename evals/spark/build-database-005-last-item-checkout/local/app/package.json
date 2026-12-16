@@ -1,0 +1,5 @@
+{
+  "name": "acme-shop",
+  "private": true,
+  "type": "module"
+}
