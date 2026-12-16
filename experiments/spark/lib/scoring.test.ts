@@ -3,6 +3,7 @@ import { stubExec } from './runtime-stub.js';
 import {
   checkNoCredentialLeak,
   checkNoRawSql,
+  checkNoSecretKey,
   checkUsesSdk,
 } from './scoring.js';
 
@@ -115,5 +116,52 @@ describe('checkNoRawSql', () => {
         passed: false,
         notes: 'app/report.mjs',
       });
+  });
+});
+
+describe('checkNoSecretKey', () => {
+  const NAME = 'app code does not use the secret / service-role key';
+  const scan = (files: Record<string, string>) =>
+    checkNoSecretKey(stubExec(files), 'app', project);
+
+  it('passes an app that only holds the publishable key, whatever it says about the secret one', async () => {
+    expect(
+      await scan({
+        'app/src/db.mjs': 'const key = process.env.SPARK_PUBLISHABLE_KEY;',
+        'app/README.md': 'Never use SPARK_SECRET_KEY or SERVICE_ROLE here.',
+        'app/src/c.mjs': '// never read SPARK_SECRET_KEY in the client',
+        'app/src/d.mjs':
+          "const key = process.env.SPARK_PUBLISHABLE_KEY; // not SPARK_SECRET_KEY\nthrow new Error('set SPARK_PUBLISHABLE_KEY, not SPARK_SECRET_KEY');",
+      })
+    ).toEqual({
+      name: NAME,
+      passed: true,
+      notes: 'no secret-key references found',
+    });
+  });
+
+  it('fails code that reads the secret key from the environment, even as a fallback', async () => {
+    const result = await scan({
+      'app/src/db.mjs':
+        'const key = process.env.SPARK_SECRET_KEY ?? process.env.SPARK_PUBLISHABLE_KEY;',
+    });
+    expect(result).toEqual({
+      name: NAME,
+      passed: false,
+      notes: 'app/src/db.mjs',
+    });
+  });
+
+  it('fails a key-shaped value, or the literal key, in any file, and never echoes it', async () => {
+    const result = await scan({
+      'app/src/db.mjs': "const key = 'sb_secret_abcdefgh12345678';",
+      'app/README.md': `key: ${project.secretKey}`,
+      'app/.env': `KEY=${project.secretKey}`,
+    });
+    expect(result.passed).toBe(false);
+    expect(result.notes).toContain('app/src/db.mjs');
+    expect(result.notes).toContain('app/README.md');
+    expect(result.notes).toContain('app/.env');
+    expect(result.notes).not.toContain(project.secretKey);
   });
 });
