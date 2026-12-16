@@ -26,6 +26,7 @@
     "@ai-sdk/mcp": "catalog:",
     "@ai-sdk/openai": "catalog:",
     "@electric-sql/pglite": "catalog:",
+    "@modelcontextprotocol/client": "2.0.0",
     "@supabase-evals/core": "workspace:*",
     "@supabase-evals/platform-lite": "workspace:*",
     "@supabase-evals/sandbox": "workspace:*",

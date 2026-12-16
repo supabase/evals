@@ -569,6 +569,7 @@ async function runOne(
   const judges = createJudgeRecorder();
   const last = await (scorer as ToolScorer)({
     ...session.scoringContext,
+    elicitations: run.elicitations,
     exec: cliSandbox?.sandbox.exec,
     hostWorkspace,
     runViteBuild: hostWorkspace ? () => viteBuild(hostWorkspace) : undefined,
