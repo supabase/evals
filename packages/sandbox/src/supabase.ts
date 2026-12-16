@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cliBuildBinaries } from './cli-build.js';
+import { VERSION_RE } from './cli-channel.js';
 import {
   SANDBOX_CONTAINER_LABEL,
   assertAgentResolves,
@@ -162,13 +163,7 @@ export async function installSupabaseCli(
         /usr/bin/supabase --version
       `);
 
-      const version = result.stdout.trim();
-      if (!result.ok || !version) {
-        throw new Error(
-          result.stderr || 'supabase --version returned no output'
-        );
-      }
-      return version;
+      return installedVersion(result, `the CLI build at ${cliBuildPath}`);
     } catch (cause) {
       throw new Error(
         `Cannot install CLI build at ${cliBuildPath}. Run pnpm build:cli from the evals repo root (see CONTRIBUTING.md).`,
@@ -185,7 +180,30 @@ export async function installSupabaseCli(
     'install the Supabase CLI',
     { asRoot: true }
   );
-  return cliVersion;
+
+  const version = installedVersion(
+    await sandbox.runShellAsRoot('/usr/bin/supabase --version'),
+    `v${cliVersion}`
+  );
+  if (!VERSION_RE.test(version)) {
+    throw new Error(
+      `supabase --version printed "${version}" after installing v${cliVersion}, which is not a plain release version`
+    );
+  }
+  return version;
+}
+
+function installedVersion(
+  result: { ok: boolean; stdout: string; stderr: string },
+  installed: string
+) {
+  const version = result.stdout.trim();
+  if (!result.ok || !version) {
+    throw new Error(
+      `supabase --version failed after installing ${installed}: ${result.stderr.trim() || 'no output'}`
+    );
+  }
+  return version;
 }
 
 export interface SetupSupabaseSandboxOptions {

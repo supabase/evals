@@ -319,6 +319,24 @@ export function ciRunUrl() {
     : {};
 }
 
+export function scheduleName() {
+  const value = process.env.EVAL_SCHEDULE_NAME?.trim();
+  return value ? { schedule_name: value } : {};
+}
+
+export function ciRunCreatedAt() {
+  const value = process.env.EVAL_CI_RUN_CREATED_AT?.trim();
+  if (!value) {
+    return {};
+  }
+  if (!z.iso.datetime().safeParse(value).success) {
+    throw new Error(
+      `EVAL_CI_RUN_CREATED_AT must be an ISO 8601 timestamp, got "${value}"`
+    );
+  }
+  return { ci_run_created_at: value };
+}
+
 async function* collectGroups(
   experimentMetadata: Map<string, ExperimentMetadata>
 ): AsyncGenerator<ExperimentGroup> {
@@ -844,6 +862,8 @@ async function main() {
         ...(info?.branch ? { branch: info.branch } : {}),
         ...prUrl(),
         ...ciRunUrl(),
+        ...ciRunCreatedAt(),
+        ...scheduleName(),
       },
     });
 
