@@ -1,8 +1,11 @@
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { PARKED_HOSTED_EVAL_IDS } from './skip.js';
 
 const FRAMEWORK_DIR = join(import.meta.dirname, '../../../apps/framework');
+const CLI_EVALS_DIR = join(import.meta.dirname, '../../../evals/cli');
 
 const list = (evalId: string): string[] =>
   JSON.parse(
@@ -23,6 +26,13 @@ const list = (evalId: string): string[] =>
   );
 
 describe('parked hosted evals', () => {
+  it.each([...PARKED_HOSTED_EVAL_IDS])(
+    'parks an eval that exists: %s',
+    (evalId) => {
+      expect(existsSync(join(CLI_EVALS_DIR, evalId, 'PROMPT.md'))).toBe(true);
+    }
+  );
+
   it.each([
     'deploy-auth-001-push-config-change',
     'deploy-database-005-preview-branch-lifecycle',
