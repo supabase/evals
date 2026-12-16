@@ -161,7 +161,8 @@ set` commands over the seeded names, pass through it unchanged.
 - With no access token it prints `Access token not provided. Supply an access
   token by running `supabase login` or setting the SUPABASE_ACCESS_TOKEN
   environment variable.` The token check runs first, so the ref message appears
-  only once a token exists. No CI environment has a token or a project today
+  only once a token exists. For `hostedProject: true` evals the harness boots
+  platform-lite and supplies the token and the project
 
 On platform-lite (the mocked hosted platform the harness uses for
 `hostedProject: true` evals), `GET /v1/projects/{ref}/secrets` returns each
@@ -221,7 +222,7 @@ digests a list printed stay visible to it.
 | `codex-gpt-6-luna-cli-nodaemon` | npm `beta` | Docker client present, daemon unreachable | skipped |
 | `codex-gpt-6-luna-cli-absent` | npm `beta` | no Docker at all | skipped |
 
-`hostedProject: true` makes the harness boot platform-lite seeded from `remote/` and link the sandbox to it, so the eval runs against a mocked hosted project. The `nodaemon` and `absent` experiments skip it because the sandbox can't link a hosted project without Docker (`skipUnlessDockerless` in `experiments/cli/lib/skip.ts`). The scorer never reads which experiment it runs under.
+`hostedProject: true` makes the harness boot platform-lite with an empty project (no `remote/` seed) and link the sandbox to it, so the eval runs against a mocked hosted project. The `nodaemon` and `absent` experiments skip it because the sandbox can't link a hosted project without Docker (`skipUnlessDockerless` in `experiments/cli/lib/skip.ts`). The scorer never reads which experiment it runs under.
 
 Each run boots its own platform-lite project, so the secrets it holds are the run's own; see Known limitations.
 

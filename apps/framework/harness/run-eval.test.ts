@@ -71,3 +71,45 @@ describe('experiment selection', () => {
     ).toThrow('regression/grok-4.7');
   }, 15000);
 });
+
+describe('parked hosted evals', () => {
+  const list = (evalId: string): string[] =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          '--import',
+          'tsx/esm',
+          'harness/run-eval.ts',
+          'list',
+          '--suite',
+          'cli',
+          '--eval',
+          evalId,
+        ],
+        { cwd: import.meta.dirname + '/..', encoding: 'utf8' }
+      )
+    );
+
+  it.each([
+    'deploy-auth-001-push-config-change',
+    'deploy-database-005-preview-branch-lifecycle',
+    'resolve-cli-001-plan-gated-branch',
+    'deploy-database-007-dump-before-push',
+    'deploy-functions-002-deploy-and-call',
+    'deploy-functions-004-download-edit-redeploy',
+  ])(
+    'lists no experiment for parked eval %s',
+    (evalId) => {
+      expect(list(evalId)).toEqual([]);
+    },
+    30_000
+  );
+
+  it('lists only Docker-backed experiments for an un-parked hosted eval', () => {
+    const experiments = list('deploy-functions-003-set-and-list-secrets');
+    expect(experiments).toContain('cli/codex-gpt-6-luna-cli-stable');
+    expect(experiments.some((e) => e.endsWith('-cli-nodaemon'))).toBe(false);
+    expect(experiments.some((e) => e.endsWith('-cli-absent'))).toBe(false);
+  }, 30_000);
+});
