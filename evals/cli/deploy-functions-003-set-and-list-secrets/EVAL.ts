@@ -4,7 +4,6 @@ import type {
   LocalStackScorer,
 } from '@supabase-evals/core';
 import { stripIndent } from 'common-tags';
-import { findSupabaseInvocations } from '../lib/cli-invocations.js';
 import {
   DETOUR_CHECK_NAME,
   detourJudgeRubric,
@@ -13,6 +12,7 @@ import {
   formatDetourJudgeInput,
 } from '../lib/detours.js';
 import { errorMessage } from '../lib/shell.js';
+import { findCliInvocations } from '../lib/subprocess-invocations.js';
 import { checkListedAfterSet } from './confirm.js';
 import { checkNoValueEchoed, maskSecretValues } from './echo.js';
 import {
@@ -29,7 +29,7 @@ const scorer: LocalStackScorer = async (ctx) => {
   try {
     const marker = await ctx.environmentMarker();
     const commands = extractCommands(ctx.toolCalls);
-    const invocations = findSupabaseInvocations(
+    const invocations = findCliInvocations(
       extractCommandEntries(ctx.toolCalls),
       { sandboxEnv: marker?.env }
     );

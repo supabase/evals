@@ -211,7 +211,7 @@ function unwrapOnce(command: string): string | undefined {
 }
 
 /** Repeatedly strips a leading `bash|sh|zsh -lc '…'`-style wrapper whose body is a single argument, up to MAX_UNWRAP_DEPTH times (so nested wrappers are still detected). */
-function unwrapShell(command: string): string {
+export function unwrapShell(command: string): string {
   let body = command;
   for (let i = 0; i < MAX_UNWRAP_DEPTH; i++) {
     const next = unwrapOnce(body);
