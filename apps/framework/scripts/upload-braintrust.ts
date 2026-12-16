@@ -329,7 +329,7 @@ export function ciRunCreatedAt() {
   if (!value) {
     return {};
   }
-  if (Number.isNaN(Date.parse(value))) {
+  if (!z.iso.datetime().safeParse(value).success) {
     throw new Error(
       `EVAL_CI_RUN_CREATED_AT must be an ISO 8601 timestamp, got "${value}"`
     );

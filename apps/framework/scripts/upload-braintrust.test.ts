@@ -174,6 +174,11 @@ describe('ciRunCreatedAt', () => {
     expect(() => ciRunCreatedAt()).toThrow('yesterday');
   });
 
+  it('rejects a date that parses but is not ISO 8601', () => {
+    vi.stubEnv('EVAL_CI_RUN_CREATED_AT', '12/15/2026');
+    expect(() => ciRunCreatedAt()).toThrow('12/15/2026');
+  });
+
   it('is omitted when unset, empty, or whitespace', () => {
     vi.stubEnv('EVAL_CI_RUN_CREATED_AT', '  ');
     expect(ciRunCreatedAt()).toEqual({});

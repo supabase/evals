@@ -444,18 +444,29 @@ describe('installSupabaseCli release path', () => {
   it('throws when the binary prints no version', async () => {
     const { sandbox } = fakeSandbox({ ok: true, stdout: '\n', stderr: '' });
     await expect(installSupabaseCli(sandbox, '3.7.0')).rejects.toThrow(
-      'supabase --version returned no output'
+      'supabase --version failed after installing v3.7.0: no output'
     );
   });
 
-  it('throws the stderr when the version command fails', async () => {
+  it('throws when the binary prints something other than a plain version', async () => {
+    const { sandbox } = fakeSandbox({
+      ok: true,
+      stdout: 'v3.7.0\n',
+      stderr: '',
+    });
+    await expect(installSupabaseCli(sandbox, '3.7.0')).rejects.toThrow(
+      'supabase --version printed "v3.7.0" after installing v3.7.0'
+    );
+  });
+
+  it('names the requested version when the version command fails', async () => {
     const { sandbox } = fakeSandbox({
       ok: false,
       stdout: '',
-      stderr: 'exec format error',
+      stderr: 'exec format error\n',
     });
     await expect(installSupabaseCli(sandbox, '3.7.0')).rejects.toThrow(
-      'exec format error'
+      'supabase --version failed after installing v3.7.0: exec format error'
     );
   });
 });
