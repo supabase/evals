@@ -213,7 +213,7 @@ The eval is listed in `PARKED_HOSTED_EVAL_IDS` in `experiments/cli/lib/skip.ts`,
 - platform-lite serves no function URL to the sandbox, so the "call the function" check can never pass.
 - Every experiment that would run it has Docker, so the CLI's default deploy bundles an eszip. platform-lite can't invoke an eszip unless the agent picks `--use-api` itself.
 
-Un-park it when platform-lite serves function URLs to the sandbox and can run an eszip deploy, or when the eval scopes to `--use-api`. Then remove the id from the parked set.
+Un-park it once platform-lite serves function URLs to the sandbox, whichever deploy path the eval takes: it also needs platform-lite to run an eszip deploy, or the eval to scope to `--use-api`. Then remove the id from the parked set.
 
 ## Known limitations
 
