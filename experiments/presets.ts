@@ -97,3 +97,26 @@ export const opencodeQwen4 = {
   localStack: localStackRuntime(),
   skills,
 } satisfies ExperimentPreset;
+
+// Diagnostic: Qwen with less reasoning per turn, to see how much of its
+// per-turn latency is thinking tokens.
+export const opencodeQwen4Low = {
+  ...opencodeQwen4,
+  agent: opencodeAgent({
+    model: 'alibaba/qwen4-35b-a3b',
+    declareModel: true,
+    reasoningEffort: 'low',
+  }),
+} satisfies ExperimentPreset;
+
+// Diagnostic: a fast closed model through OpenCode, to separate harness
+// overhead from model and provider speed.
+export const opencodeSonnet55 = {
+  agent: opencodeAgent({
+    model: 'anthropic/claude-sonnet-5.5',
+    declareModel: true,
+  }),
+  runtime: defaultRuntime(),
+  localStack: localStackRuntime(),
+  skills,
+} satisfies ExperimentPreset;
