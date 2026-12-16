@@ -265,7 +265,7 @@ The eval is listed in `PARKED_HOSTED_EVAL_IDS` in `experiments/cli/lib/skip.ts`,
 
 - The default `functions download` unbundles with Docker and expects an eszip, but platform-lite's `/body` always answers multipart.
 - A Docker-bundled redeploy keeps the previous files, so the seeded source keeps running and the fix reads as missing (pinned by `platform.test.ts`).
-- Every experiment that runs it has Docker, so an agent following CLI defaults is scored wrong.
+- Every experiment that would run it has Docker, so an agent following CLI defaults is scored wrong.
 
 Un-park it when platform-lite handles the Docker and eszip path, or when the eval is rescoped to `--use-api` and checked end to end on that path. Then remove the id from the parked set.
 
