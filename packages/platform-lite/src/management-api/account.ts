@@ -1,5 +1,6 @@
 import { ProjectInstance } from '../project/ProjectInstance.js';
 import type { ProjectStore } from '../project-store.js';
+import type { OrganizationPlan } from '../types.js';
 import {
   createManagementApiRoutes,
   type ManagementApiRoutes,
@@ -15,7 +16,7 @@ const DEFAULT_ORG = {
 
 export function createAccountRoutes(
   store: ProjectStore,
-  plan: 'free' | 'pro' = 'free'
+  plan: OrganizationPlan = 'free'
 ): ManagementApiRoutes {
   const org = { ...DEFAULT_ORG, plan };
   const routes = createManagementApiRoutes();

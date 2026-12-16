@@ -35,6 +35,7 @@ import {
   loadFunctionSeeds,
   MCP_SERVER_VERSION,
   type ManagementApiClient,
+  type OrganizationPlan,
   type PgServerHandle,
   type PlatformHandle,
   type ProjectInstance,
@@ -1027,7 +1028,7 @@ export type McpServerDefinition = {
 };
 
 export function platformLiteRuntime(options: {
-  organizationPlan?: 'free' | 'pro';
+  organizationPlan?: OrganizationPlan;
   mcpServers: McpServerDefinition[];
 }): EvalRuntime {
   return {
@@ -1507,7 +1508,7 @@ export interface PlatformBackend {
 }
 
 export async function bootPlatformBackend(opts: {
-  organizationPlan?: 'free' | 'pro';
+  organizationPlan?: OrganizationPlan;
   projectSeedSql?: string;
   logsSeedJsonl?: string;
   functionsSeedDir?: string;
