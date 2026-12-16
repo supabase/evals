@@ -24,6 +24,7 @@ export type ProjectSeed = {
 };
 
 export type AppOptions = {
+  organizationPlan?: 'free' | 'pro';
   seedDir?: string;
   projects?: ProjectSeed[];
   accessToken?: string;
