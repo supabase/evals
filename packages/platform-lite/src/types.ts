@@ -1,3 +1,9 @@
+import type { components } from './management-api/types.js';
+
+export type OrganizationPlan = NonNullable<
+  components['schemas']['V1OrganizationSlugResponse']['plan']
+>;
+
 export type LogRow = {
   id?: string;
   ts: Date;
@@ -24,7 +30,7 @@ export type ProjectSeed = {
 };
 
 export type AppOptions = {
-  organizationPlan?: 'free' | 'pro';
+  organizationPlan?: OrganizationPlan;
   seedDir?: string;
   projects?: ProjectSeed[];
   accessToken?: string;
