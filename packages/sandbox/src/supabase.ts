@@ -342,7 +342,7 @@ export async function setupSupabaseSandbox(
       sandbox,
       options.includeServices,
       poolerUrlPath,
-      options.hosted !== undefined
+      options.hosted?.ref
     );
   }
   return cliVersion;
@@ -626,18 +626,14 @@ export function computeExcludedServices(
  *    diagnosing) would otherwise dead-end on infra rather than the task. This
  *    is the same "make the agent's own command reach platform-lite" redirect as
  *    the `--db-url` one below.
- *  - Linked DB workflows (`db push`/`db pull`/`db dump`/`db diff`/`migration
- *    repair`/`migration list`/`migration fetch`/`migration up`) get
- *    `--db-url <pooler-url>` appended, pointing at the mocked hosted project's
- *    Postgres-wire endpoint. This is required because the CLI hardcodes the
- *    *linked* database port to 5432 (internal/utils/flags/db_url.go and
- *    internal/utils/connect.go), so a linked command can never reach
- *    platform-lite's ephemeral wire port — only an explicit `--db-url` uses the
- *    connection string verbatim. An agent-passed `--linked` or `--remote` is
- *    dropped first, since every CLI channel rejects it alongside `--db-url`.
- *    The agent still types a plain `supabase db push`; the redirect is
- *    invisible, like the API mock. An explicit `--db-url`, `--local` or
- *    `--remote=<url>` is left alone.
+ *  - DB commands (`db push`/`pull`/`dump`/`diff`, `migration list`/`repair`/
+ *    `fetch`/`up`) get the target flag dropped and `--db-url <pooler-url>`
+ *    appended, but only when the target the agent picked would reach the hosted
+ *    fixture on the installed CLI major: `--linked`, or on 3.x `--remote` /
+ *    `--project-ref` naming the fixture, or on 2.x a bare command that defaults
+ *    to linked. The CLI hardcodes the linked port, so only `--db-url` reaches
+ *    platform-lite's wire port. Anything targeting local or another database is
+ *    left untouched.
  *
  * It `exec`s the real binary by its absolute path (`realBin`), so it shadows by
  * PATH precedence without renaming the real binary, and never recurses.
@@ -646,7 +642,8 @@ export function buildServiceWrapperScript(
   realBin: string,
   excluded: readonly SupabaseService[],
   poolerUrlPath?: string,
-  hosted?: boolean
+  hosted?: boolean,
+  hostedRef?: string
 ): string {
   const lines = ['#!/bin/bash', `REAL=${JSON.stringify(realBin)}`];
   if (excluded.length > 0) {
@@ -662,21 +659,49 @@ export function buildServiceWrapperScript(
   if (poolerUrlPath) {
     lines.push(
       `POOLER_URL_FILE=${JSON.stringify(poolerUrlPath)}`,
-      `case "$1 $2" in`,
-      `  "db push"|"db pull"|"db dump"|"db diff"|"migration repair"|"migration list"|"migration fetch"|"migration up")`,
-      `    if [ -f "$POOLER_URL_FILE" ] && [[ " $* " != *" --db-url "* ]] && [[ " $* " != *" --db-url="* ]] && [[ " $* " != *" --local "* ]]; then`,
-      `      args=(); explicit=0`,
-      `      for a in "$@"; do`,
-      `        case "$a" in`,
-      `          --linked|--linked=*|--remote) ;;`,
-      `          --remote=*://*) explicit=1; args+=("$a") ;;`,
-      `          --remote=*) ;;`,
-      `          *) args+=("$a") ;;`,
-      `        esac`,
-      `      done`,
-      `      if [ "$explicit" = 0 ]; then exec "$REAL" "\${args[@]}" --db-url "$(cat "$POOLER_URL_FILE")"; fi`,
-      `    fi ;;`,
-      `esac`
+      `FIXTURE_REF=${JSON.stringify(hostedRef ?? '')}`,
+      'case "$1 $2" in',
+      '  "db push"|"db pull"|"db dump"|"db diff"|"migration repair"|"migration list"|"migration fetch"|"migration up")',
+      '    if [ -f "$POOLER_URL_FILE" ]; then',
+      '      orig=("$@"); cmd="$1 $2"; shift 2',
+      '      major=$(cat "$POOLER_URL_FILE.major" 2>/dev/null)',
+      '      if [ -z "$major" ]; then',
+      '        major=$("$REAL" --version 2>/dev/null | grep -o "[0-9]*" | head -n 1)',
+      '        [ -n "$major" ] && echo "$major" > "$POOLER_URL_FILE.major"',
+      '      fi',
+      '      major=${major:-3}',
+      '      operands=0; case "$cmd" in "db pull"|"migration repair") operands=1 ;; esac',
+      '      args=(); redirect=0',
+      '      while [ $# -gt 0 ]; do',
+      '        a=$1; shift',
+      '        case "$a" in',
+      '          --db-url|--db-url=*|--local|--local=*) exec "$REAL" "${orig[@]}" ;;',
+      '          --linked|--linked=true) redirect=1 ;;',
+      '          --remote|--remote=*|--project-ref|--project-ref=*)',
+      '            [ "$major" -ge 3 ] || exec "$REAL" "${orig[@]}"',
+      '            target=true',
+      '            case "$a" in',
+      '              --remote=*|--project-ref=*) target=${a#*=} ;;',
+      '              --project-ref) target=${1:-}; shift ;;',
+      '              --remote)',
+      '                if [ $# -gt 0 ] && [[ $1 != -* ]] && { [ "$operands" = 0 ] || [[ $1 == *://* || $1 == true || $1 == false ]]; }; then',
+      '                  target=$1; shift',
+      '                fi ;;',
+      '            esac',
+      '            case "$target" in',
+      '              true|"$FIXTURE_REF") redirect=1 ;;',
+      '              *) exec "$REAL" "${orig[@]}" ;;',
+      '            esac ;;',
+      '          *) args+=("$a") ;;',
+      '        esac',
+      '      done',
+      '      case "$cmd" in',
+      '        "db push"|"db pull"|"db dump"|"migration list"|"migration repair"|"migration fetch") [ "$major" -lt 3 ] && redirect=1 ;;',
+      '      esac',
+      '      if [ "$redirect" = 1 ]; then exec "$REAL" "${orig[0]}" "${orig[1]}" "${args[@]}" --db-url "$(cat "$POOLER_URL_FILE")"; fi',
+      '      set -- "${orig[@]}"',
+      '    fi ;;',
+      'esac'
     );
   }
   lines.push(`exec "$REAL" "$@"`);
@@ -694,12 +719,13 @@ async function installSupabaseCliWrapper(
   sandbox: DockerSandbox,
   includeServices: readonly string[] | undefined,
   poolerUrlPath?: string,
-  hosted?: boolean
+  hostedRef?: string
 ): Promise<void> {
   const excluded = computeExcludedServices(includeServices);
   // Nothing to do: no services to exclude, no hosted wire to route at, and no
   // hosted platform to fix `link`'s DNS resolver for.
-  if (excluded.length === 0 && !poolerUrlPath && !hosted) return;
+  if (excluded.length === 0 && !poolerUrlPath && hostedRef === undefined)
+    return;
 
   // Resolve the real binary before the shim shadows it (so this can't resolve to
   // the shim); the shim then execs this absolute path and never recurses.
@@ -714,7 +740,13 @@ async function installSupabaseCliWrapper(
 
   await sandbox.writeRootFile(
     SUPABASE_SHIM_PATH,
-    buildServiceWrapperScript(real, excluded, poolerUrlPath, hosted),
+    buildServiceWrapperScript(
+      real,
+      excluded,
+      poolerUrlPath,
+      hostedRef !== undefined,
+      hostedRef
+    ),
     '0755'
   );
   await assertAgentResolves(sandbox, 'supabase', SUPABASE_SHIM_PATH);

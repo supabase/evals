@@ -209,14 +209,19 @@ which experiment it runs under.
 
 The CLI hardcodes the linked database port to 5432, which isn't platform-lite's
 Postgres-wire port, so the CLI wrapper (`buildServiceWrapperScript` in
-`packages/sandbox/src/supabase.ts`) drops any `--linked` or `--remote` from
-`db push`, `db pull`, `db dump`, `db diff`, `migration repair`,
-`migration list`, `migration fetch` and `migration up`, and appends
-`--db-url <hosted wire URL>`. An explicit `--db-url`, `--local` or
-`--remote=<url>` is left alone. next accepts `--db-url` with a deprecation
-warning, and on next `migration repair`, `migration fetch` and `db push` against
-it need `--yes`. The wrapper matches the first two arguments, so
-`supabase --debug migration list` isn't redirected.
+`packages/sandbox/src/supabase.ts`) swaps the target flag for
+`--db-url <hosted wire URL>` on `db push`, `db pull`, `db dump`, `db diff`,
+`migration repair`, `migration list`, `migration fetch` and `migration up`, but
+only when the agent's target would reach the hosted project: `--linked` on any
+version, a bare `db push`, `db pull`, `db dump`, `migration repair`,
+`migration list` or `migration fetch` on 2.x (pinned), and on 3.x and later (stable, beta,
+next) `--remote` or `--project-ref` naming the hosted ref. Everything else is
+left alone: `--db-url`, `--local`, a `--remote` at another ref, branch or URL, a
+bare command on 3.x (which targets the local stack), and bare `migration up` and
+`db diff` on any version. `--db-url` is deprecated since 3.0.0. On 3.x a hosted
+`migration repair` and `db push` need `--yes`; `migration fetch` doesn't, though
+it can still prompt before overwriting local migration files. The wrapper matches
+the first two arguments, so `supabase --debug migration list` isn't redirected.
 
 ## Known limitations
 

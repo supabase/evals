@@ -369,95 +369,243 @@ describe('buildServiceWrapperScript', () => {
   });
 
   describe('executing the generated script', () => {
-    let dir: string;
-    let script: string;
     const url = 'postgresql://postgres:pw@host.docker.internal:5432/postgres';
+    const ref = 'abcdefghijklmnopqrst';
+    const dirs: string[] = [];
 
-    beforeEach(() => {
-      dir = mkdtempSync(join(tmpdir(), 'wrapper-'));
+    const wrapper = (version: string) => {
+      const dir = mkdtempSync(join(tmpdir(), 'wrapper-'));
+      dirs.push(dir);
       const real = join(dir, 'real');
-      writeFileSync(real, '#!/bin/bash\nprintf "%s\\n" "$@"\n', {
-        mode: 0o755,
-      });
-      writeFileSync(join(dir, 'pooler-url'), url);
-      script = join(dir, 'supabase');
       writeFileSync(
-        script,
-        buildServiceWrapperScript(real, [], join(dir, 'pooler-url')),
+        real,
+        `#!/bin/bash\nif [ "$1" = "--version" ]; then echo ${version}; exit 0; fi\nprintf "%s\\n" "$@"\n`,
         { mode: 0o755 }
       );
-    });
+      writeFileSync(join(dir, 'pooler-url'), url);
+      const script = join(dir, 'supabase');
+      writeFileSync(
+        script,
+        buildServiceWrapperScript(real, [], join(dir, 'pooler-url'), true, ref),
+        { mode: 0o755 }
+      );
+      return (...args: string[]): string[] =>
+        execFileSync('bash', [script, ...args], { encoding: 'utf8' })
+          .trim()
+          .split('\n');
+    };
 
     afterEach(() => {
-      rmSync(dir, { recursive: true, force: true });
+      for (const dir of dirs.splice(0)) {
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
 
-    const run = (...args: string[]): string[] =>
-      execFileSync('bash', [script, ...args], { encoding: 'utf8' })
-        .trim()
-        .split('\n');
+    const v2 = () => wrapper('2.117.0');
+    const v3 = () => wrapper('3.0.0');
+    const db = ['--db-url', url];
 
-    it('appends --db-url to a plain linked DB command', () => {
-      expect(run('db', 'push')).toEqual(['db', 'push', '--db-url', url]);
+    describe.each([
+      ['2.x', v2],
+      ['3.x', v3],
+    ])('on %s', (_label, make) => {
+      it.each([
+        [
+          ['db', 'push', '--linked'],
+          ['db', 'push', ...db],
+        ],
+        [
+          ['db', 'push', '--linked=true'],
+          ['db', 'push', ...db],
+        ],
+        [
+          ['migration', 'fetch', '--linked'],
+          ['migration', 'fetch', ...db],
+        ],
+        [
+          ['migration', 'up', '--linked'],
+          ['migration', 'up', ...db],
+        ],
+        [
+          ['db', 'diff', '--linked', '-f', 'x'],
+          ['db', 'diff', '-f', 'x', ...db],
+        ],
+        [
+          [
+            'migration',
+            'repair',
+            '--linked',
+            '20240101000000',
+            '--status',
+            'applied',
+          ],
+          [
+            'migration',
+            'repair',
+            '20240101000000',
+            '--status',
+            'applied',
+            ...db,
+          ],
+        ],
+        [
+          ['db', 'push', '--linked', '--dry-run', '-p', 'pw'],
+          ['db', 'push', '--dry-run', '-p', 'pw', ...db],
+        ],
+      ])('rewrites %j', (input, expected) => {
+        expect(make()(...input)).toEqual(expected);
+      });
+
+      it.each([
+        ['migration', 'up'],
+        ['db', 'diff', '-f', 'x'],
+        ['db', 'push', '--db-url', 'postgresql://other/db'],
+        ['db', 'push', '--db-url=postgresql://other/db'],
+        ['db', 'push', '--local'],
+        ['db', 'push', '--local=true'],
+        ['db', 'push', '--local=false'],
+        ['db', 'push', '--remote=postgresql://other/db'],
+        ['db', 'push', '--remote', 'postgresql://other/db'],
+        ['status', '--linked'],
+        ['db', 'reset', '--linked'],
+      ])('leaves %j untouched', (...args) => {
+        expect(make()(...args)).toEqual(args);
+      });
     });
 
-    it.each([
-      ['db', 'push', '--linked'],
-      ['db', 'push', '--linked=true'],
-      ['db', 'push', '--remote'],
-      ['db', 'push', '--remote=abcdefghijklmnopqrst'],
-      ['migration', 'list', '--linked'],
-    ])('replaces the target flag with --db-url for %s %s %s', (...args) => {
-      expect(run(...args)).toEqual([args[0], args[1], '--db-url', url]);
+    describe('2.x only', () => {
+      it.each([
+        [
+          ['db', 'push'],
+          ['db', 'push', ...db],
+        ],
+        [
+          ['db', 'pull'],
+          ['db', 'pull', ...db],
+        ],
+        [
+          ['db', 'dump', '-f', 'x.sql'],
+          ['db', 'dump', '-f', 'x.sql', ...db],
+        ],
+        [
+          ['migration', 'list'],
+          ['migration', 'list', ...db],
+        ],
+        [
+          ['migration', 'fetch'],
+          ['migration', 'fetch', ...db],
+        ],
+        [
+          ['migration', 'repair', '20240101000000', '--status', 'applied'],
+          [
+            'migration',
+            'repair',
+            '20240101000000',
+            '--status',
+            'applied',
+            ...db,
+          ],
+        ],
+      ])('rewrites bare %j', (input, expected) => {
+        expect(v2()(...input)).toEqual(expected);
+      });
+
+      it.each([
+        ['db', 'push', '--remote'],
+        ['db', 'push', `--remote=${ref}`],
+        ['migration', 'list', '--remote'],
+        ['db', 'push', '--project-ref', ref],
+      ])('leaves %j untouched', (...args) => {
+        expect(v2()(...args)).toEqual(args);
+      });
     });
 
-    it('keeps other flags when dropping --linked', () => {
-      expect(run('db', 'push', '--linked', '--dry-run', '-p', 'pw')).toEqual([
-        'db',
-        'push',
-        '--dry-run',
-        '-p',
-        'pw',
-        '--db-url',
-        url,
-      ]);
-    });
+    describe('3.x only', () => {
+      it.each([
+        ['db', 'push'],
+        ['db', 'pull'],
+        ['db', 'dump'],
+        ['migration', 'list'],
+        ['migration', 'fetch'],
+        ['migration', 'repair', '20240101000000', '--status', 'applied'],
+      ])('leaves bare %j untouched', (...args) => {
+        expect(v3()(...args)).toEqual(args);
+      });
 
-    it.each([
-      ['migration', 'fetch', '--linked'],
-      ['migration', 'up', '--linked'],
-      ['db', 'diff', '--linked'],
-      ['migration', 'repair', '20240201000000', '--status', 'applied'],
-    ])('redirects %s %s', (...args) => {
-      expect(run(...args).slice(-2)).toEqual(['--db-url', url]);
-    });
+      it.each([
+        [
+          ['db', 'push', '--remote'],
+          ['db', 'push', ...db],
+        ],
+        [
+          ['migration', 'list', '--remote'],
+          ['migration', 'list', ...db],
+        ],
+        [
+          ['db', 'push', `--remote=${ref}`],
+          ['db', 'push', ...db],
+        ],
+        [
+          ['db', 'push', '--remote=true'],
+          ['db', 'push', ...db],
+        ],
+        [
+          ['db', 'push', '--remote', ref],
+          ['db', 'push', ...db],
+        ],
+        [
+          ['db', 'push', '--remote', ref, '--dry-run'],
+          ['db', 'push', '--dry-run', ...db],
+        ],
+        [
+          [
+            'migration',
+            'repair',
+            '--remote',
+            '20240101000000',
+            '--status',
+            'applied',
+          ],
+          [
+            'migration',
+            'repair',
+            '20240101000000',
+            '--status',
+            'applied',
+            ...db,
+          ],
+        ],
+        [
+          ['db', 'pull', '--remote', 'init'],
+          ['db', 'pull', 'init', ...db],
+        ],
+        [
+          ['migration', 'repair', '--remote', 'true', '20240101000000'],
+          ['migration', 'repair', '20240101000000', ...db],
+        ],
+        [
+          ['db', 'push', '--project-ref', ref],
+          ['db', 'push', ...db],
+        ],
+        [
+          ['db', 'push', `--project-ref=${ref}`],
+          ['db', 'push', ...db],
+        ],
+      ])('rewrites %j', (input, expected) => {
+        expect(v3()(...input)).toEqual(expected);
+      });
 
-    it('leaves an explicit --db-url untouched', () => {
-      const args = ['db', 'push', '--db-url', 'postgresql://other/db'];
-      expect(run(...args)).toEqual(args);
-      expect(run('db', 'push', '--db-url=postgresql://other/db')).toEqual([
-        'db',
-        'push',
-        '--db-url=postgresql://other/db',
-      ]);
-    });
-
-    it('leaves --local untouched', () => {
-      expect(run('db', 'push', '--local')).toEqual(['db', 'push', '--local']);
-    });
-
-    it('leaves a --remote URL untouched', () => {
-      const args = ['db', 'push', '--remote=postgresql://other/db'];
-      expect(run(...args)).toEqual(args);
-    });
-
-    it('leaves non-DB commands untouched', () => {
-      expect(run('status', '--linked')).toEqual(['status', '--linked']);
-      expect(run('db', 'reset', '--linked')).toEqual([
-        'db',
-        'reset',
-        '--linked',
-      ]);
+      it.each([
+        ['db', 'push', '--remote=otherref'],
+        ['db', 'push', '--remote', 'otherref'],
+        ['db', 'push', '--remote=false'],
+        ['migration', 'list', '--remote', 'otherref'],
+        ['db', 'push', '--project-ref', 'otherref'],
+        ['db', 'push', '--project-ref=otherref'],
+        ['db', 'push', '--remote', '--db-url', 'postgresql://other/db'],
+      ])('leaves %j untouched', (...args) => {
+        expect(v3()(...args)).toEqual(args);
+      });
     });
   });
 

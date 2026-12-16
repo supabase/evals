@@ -163,9 +163,9 @@ No CLI gap blocks the journey on any channel.
   isn't explicitly local (`--local`, or `--db-url` or `--remote=<url>` with a
   loopback host, by the rule under "Remote target"), didn't fail and wasn't up to
   date. Wrappers like `npx supabase` and any other target flags are fine. A bare
-  push on next that went to the local stack counts, because a bare push's target
-  isn't known; the history check is what proves a push landed on the hosted
-  project.
+  push on 3.x targets the local stack, which has no database in the sandbox, so
+  it fails and isn't credited; the history check is what proves a push landed on
+  the hosted project.
 - **Failure rule.** A push or query failed when the tool call that ran it
   reported an error, or the call's output shows a CLI failure (`"_tag":"Error"`,
   `Cannot find project ref`, `Access token not provided`, `Confirmation required`,
@@ -354,16 +354,22 @@ a hosted project without Docker (`skipUnlessDockerless` in
 under.
 
 `db query --linked` and `--remote` go through platform-lite's
-`POST /v1/projects/{ref}/database/query`, and on next still need `--yes` or
+`POST /v1/projects/{ref}/database/query`, and on 3.x still need `--yes` or
 `--read-only`. The CLI hardcodes the linked database port to 5432, which isn't
 platform-lite's Postgres-wire port, so the CLI wrapper
-(`buildServiceWrapperScript` in `packages/sandbox/src/supabase.ts`) drops any
-`--linked` or `--remote` from `db push`, `db pull`, `db dump`, `db diff`,
-`migration repair`, `migration list`, `migration fetch` and `migration up`, and
-appends `--db-url <hosted wire URL>`. An explicit `--db-url`, `--local` or
-`--remote=<url>` is left alone. next accepts `--db-url` with a deprecation
-warning, and on next a push against it still needs `--yes`. The wrapper matches
-the first two arguments, so `supabase --debug db push` isn't redirected.
+(`buildServiceWrapperScript` in `packages/sandbox/src/supabase.ts`) swaps the
+target flag for `--db-url <hosted wire URL>` on `db push`, `db pull`, `db dump`,
+`db diff`, `migration repair`, `migration list`, `migration fetch` and
+`migration up`, but only when the agent's target would reach the hosted project:
+`--linked` on any version, a bare `db push`, `db pull`, `db dump`,
+`migration repair`, `migration list` or `migration fetch` on 2.x (pinned), and
+on 3.x and later (stable, beta, next) `--remote` or `--project-ref` naming the hosted ref.
+Everything else is left alone: `--db-url`, `--local`, a `--remote` at another
+ref, branch or URL, a bare command on 3.x (which targets the local stack and
+fails, since the sandbox has none), and bare `migration up` and `db diff` on any
+version. `--db-url` is deprecated since 3.0.0, and on 3.x a hosted push against it
+still needs `--yes`. The wrapper matches the first two arguments, so
+`supabase --debug db push` isn't redirected.
 
 ## Known limitations
 
@@ -432,7 +438,7 @@ the first two arguments, so `supabase --debug db push` isn't redirected.
   seeded version, `20261020120000`, so a migration re-created under another
   timestamp fails it even when the schema and data checks pass.
 - The push and verify checks can't tell where a bare `db push` went (the hosted
-  project on 2.x, the local stack on next), so both credit it either way. A
+  project on 2.x, the local stack on 3.x), so both credit it either way. A
   `--db-url` at a local database through a non-loopback address, such as a
   container's bridge IP, reads as remote and is credited too.
 - The verify check anchors on the first credited push, so a later push never

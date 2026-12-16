@@ -14,7 +14,11 @@ import {
   readHistory,
   readSchema,
 } from './remote.js';
-import { BASE_MIGRATION_VERSION, PLANS_MIGRATION_FILE } from './seed.js';
+import {
+  BASE_MIGRATION_VERSION,
+  PLANS_MIGRATION_FILE,
+  PLANS_MIGRATION_VERSION,
+} from './seed.js';
 
 const PROJECT_SQL = fileURLToPath(
   new URL('./remote/project.sql', import.meta.url)
@@ -54,8 +58,12 @@ describe('remote/project.sql on platform-lite', () => {
   it('passes the hosted checks once the plans migration has run and been recorded', async () => {
     const ctx = await boot();
     await backend?.query(PLANS_MIGRATION);
+    const name = PLANS_MIGRATION_FILE.replace(
+      `${PLANS_MIGRATION_VERSION}_`,
+      ''
+    ).replace(/\.sql$/, '');
     await backend?.query(
-      "insert into supabase_migrations.schema_migrations (version, name) values ('20261020120000', 'add_plans')"
+      `insert into supabase_migrations.schema_migrations (version, name) values ('${PLANS_MIGRATION_VERSION}', '${name}')`
     );
 
     expect(checkMigrationRecorded(await readHistory(ctx))).toMatchObject({
