@@ -11,18 +11,17 @@ export const INSTALLED_CHECK =
 
 export type Exec = Pick<LocalStackEvalContext, 'exec'>;
 
-export type Runner =
-  | {
-      ok: true;
-      run: <T>(script: string, timeoutSeconds: number) => Promise<T>;
-      appInstallFailure: string;
-    }
-  | { ok: false; failure: string };
+type Installed = { app: string; own: string };
+
+export type Runner = { installed: Installed } & (
+  | { ok: true; run: <T>(script: string, timeoutSeconds: number) => Promise<T> }
+  | { ok: false; failure: string }
+);
 
 export async function prepareRunner(ctx: Exec): Promise<Runner> {
   const probeDir = `/tmp/phone-eval-${randomUUID().slice(0, 8)}`;
   const installed = await install(ctx, probeDir);
-  if (installed.own) return { ok: false, failure: installed.own };
+  if (installed.own) return { ok: false, installed, failure: installed.own };
   let env: Record<string, string>;
   try {
     const stack = await readStack(ctx);
@@ -32,12 +31,16 @@ export async function prepareRunner(ctx: Exec): Promise<Runner> {
       EVAL_CLIENT_KEY: stack.clientKey,
     };
   } catch (error) {
-    return { ok: false, failure: messageOf(error) };
+    return {
+      ok: false,
+      installed,
+      failure: `the stack is not running: ${messageOf(error)}`,
+    };
   }
   let count = 0;
   return {
     ok: true,
-    appInstallFailure: installed.app,
+    installed,
     run: async <T>(script: string, timeoutSeconds: number): Promise<T> => {
       count += 1;
       const vars = Object.entries(env)
@@ -60,27 +63,25 @@ export async function prepareRunner(ctx: Exec): Promise<Runner> {
 }
 
 export function checkInstalled(runner: Runner): CheckResult {
-  if (!runner.ok) {
+  const { app, own } = runner.installed;
+  if (own) {
     return {
       name: INSTALLED_CHECK,
       passed: false,
-      notes: `${runner.failure}. Scoring needs the npm registry and the stack, so read this as a lost run`,
+      notes: `${own}. Scoring needs the npm registry, so read this as a lost run`,
     };
   }
   return {
     name: INSTALLED_CHECK,
-    passed: runner.appInstallFailure === '',
+    passed: app === '',
     notes:
-      runner.appInstallFailure === ''
+      app === ''
         ? 'npm ci in the workspace and the pinned scorer client both installed'
-        : `${runner.appInstallFailure}. The probes still ran with the scorer's own client, so only this check is lost unless the agent changed the lockfile`,
+        : `${app}. The probes use the scorer's own client, so only this check is lost unless the agent changed the lockfile`,
   };
 }
 
-async function install(
-  ctx: Exec,
-  probeDir: string
-): Promise<{ app: string; own: string }> {
+async function install(ctx: Exec, probeDir: string): Promise<Installed> {
   const app = await attempt(
     ctx,
     'npm ci --no-audit --no-fund --silent',

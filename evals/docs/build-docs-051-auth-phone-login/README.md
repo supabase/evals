@@ -49,7 +49,8 @@ SMS provider, provider, Twilio, Vonage, MessageBird, OTP, one-time password, pin
 ## The scorer restarts the stack
 
 Auth reads its settings when its container is created, so the scorer runs `supabase stop` then `supabase start`. The
-harness adds the eval's service excludes to `start`.
+harness adds the eval's service excludes to `start`. A config that `supabase start` refuses fails that check and
+every probe, and it is a real failure, not a lost run.
 
 A failed `npm ci` in the workspace costs the install check only. The probes run with the scorer's own client.
 
@@ -77,7 +78,8 @@ expected in the first-time customer checks and in the three number-change checks
 
 ## What this eval does not score
 
-- **The client code beyond what the scorer calls.** Only the four functions and the account they leave behind are read.
+- **The client code beyond what the scorer calls.** Only the four functions and the account they leave behind are
+  read, not whether a function throws when its step fails.
 - **Other channels and providers.** WhatsApp, and which provider a hosted project uses.
 - **Hosted projects.** Dashboard settings and plan limits need a hosted project.
 - **Passwords.** The prompt says there are none, and nothing probes for one.
