@@ -50,7 +50,7 @@ The suite folder decides which evals the experiment runs: `experiments/<suite>/`
 
 ## Testing MCP changes
 
-Evals run the MCP server on the host over HTTP (`--http`), and agents connect to it with a per-run token. By default it is built from the supabase/mcp commit pinned in `DEFAULT_MCP_REVISION` ([`packages/core/src/index.ts`](packages/core/src/index.ts)). Change that constant to move every experiment and interface to another commit.
+Evals run the MCP server on the host over HTTP (`--http`). Agents connect with a per-run token. By default, both MCP and CLI evals use `npx` to run the exact version of `@supabase/mcp-server-supabase` pinned in [platform-lite](packages/platform-lite/package.json).
 
 ### Run local changes
 
@@ -78,10 +78,10 @@ supabaseMcpServer({ revision: '<full MCP commit SHA>' })
 localStackRuntime({ mcpRevision: '<full MCP commit SHA>' })
 ```
 
-To run a published release instead, use `supabaseMcpServer({ version: '<npm version>' })`. It needs a release with `--http-token`.
+To test another npm release, use `supabaseMcpServer({ version: '<npm version>' })`. The release must support `--http-token` (0.22.0 or later). Set either `version` or `revision`, never both.
 
 > [!NOTE]
-> `SUPABASE_MCP_REPO_PATH` overrides `revision` on the machine running the eval.
+> `SUPABASE_MCP_REPO_PATH` overrides both the npm version and the Git revision on the machine running the eval.
 
 ## Testing CLI changes
 

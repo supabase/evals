@@ -33,6 +33,7 @@ import {
   createManagementApiClient,
   createPlatform,
   loadFunctionSeeds,
+  MCP_SERVER_VERSION,
   type ManagementApiClient,
   type PgServerHandle,
   type PlatformHandle,
@@ -1121,19 +1122,13 @@ const MCP_ELICITATION_TOOLS = [
   'delete_notebook',
 ];
 
-// supabase/mcp main with the --http flags from supabase/mcp#680. Use the 0.22.0 release once it is on npm.
-export const DEFAULT_MCP_REVISION = '627ee4968208b9ee8c4f3b23292b09e2c463d036';
-
 /** Runs one host-side `--http` server per session, which sandboxed agents reach over the network. */
 export function supabaseMcpServer(
   options: {
     features?: string[];
-    /** Published npm version. Needs `--http-token` (supabase/mcp#680). */
+    /** Defaults to platform-lite's npm pin. Requires `--http-token`. */
     version?: string;
-    /**
-     * Branch, tag, or full commit SHA from supabase/mcp. Defaults to
-     * DEFAULT_MCP_REVISION. SUPABASE_MCP_REPO_PATH takes precedence.
-     */
+    /** Build a supabase/mcp branch, tag, or full commit SHA instead. */
     revision?: string;
     /** Tools that run without a confirmation elicitation. Defaults to all. */
     skipElicitations?: string[];
@@ -1151,10 +1146,6 @@ export function supabaseMcpServer(
     'functions',
     'feedback',
   ];
-  const revision =
-    options.version === undefined
-      ? (options.revision ?? DEFAULT_MCP_REVISION)
-      : undefined;
 
   return {
     name: 'supabase-mcp',
@@ -1242,6 +1233,7 @@ export function supabaseMcpServer(
         return start(process.execPath, [entry]);
       }
 
+      const { revision } = options;
       if (revision !== undefined) {
         const build = await buildMcpRevision(revision);
         console.log(`Using MCP revision ${revision} (${build.commitSha})`);
@@ -1256,7 +1248,7 @@ export function supabaseMcpServer(
       // No TTY on the host to confirm a package install.
       return start('npx', [
         '-y',
-        `@supabase/mcp-server-supabase@${options.version}`,
+        `@supabase/mcp-server-supabase@${options.version ?? MCP_SERVER_VERSION}`,
       ]);
     },
   };
