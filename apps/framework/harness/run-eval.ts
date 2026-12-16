@@ -30,6 +30,7 @@ import { validateCustomMetadata } from '../lib/custom-metadata.js';
 import { discoverExperimentFiles } from '../lib/experiment-files.js';
 import { bootPlatformBackend } from './platform-backend.js';
 import { viteBuild, vitestRun } from './project-runner.js';
+import { type McpTrace, runWithMcpTrace } from './mcp-trace.js';
 import { buildSystemPrompt } from './system-prompt.js';
 import {
   buildDocsResult,
@@ -346,6 +347,8 @@ async function runOne(
     docs: DocsResult;
     toolCalls: ToolCallRecord[];
     transcript: TranscriptPart[];
+    mcpTrace: McpTrace;
+    modelInputs?: Record<string, unknown>;
     agentReport: string;
     stoppedReason: string;
     /**
@@ -435,7 +438,7 @@ async function runOne(
       agent: exp.agent.id,
       addendum: session.promptAddendum,
     });
-    const run = await exp.agent.run({
+    const run = await runWithMcpTrace(exp.agent, {
       systemPrompt,
       userPrompt: prompt,
       tools: session.tools,
@@ -490,6 +493,8 @@ async function runOne(
       toolCalls: run.toolCalls,
       transcript: run.transcript,
       agentReport: run.agentReport,
+      mcpTrace: run.mcpTrace,
+      modelInputs: run.modelInputs,
       stoppedReason: run.stoppedReason,
       systemPrompt,
       usage: run.usage,
@@ -533,7 +538,7 @@ async function runOne(
       ? undefined
       : buildToolsSkillsPrompt(toolsSkills),
   });
-  const run = await exp.agent.run({
+  const run = await runWithMcpTrace(exp.agent, {
     systemPrompt,
     userPrompt: prompt,
     tools: agentRunsInSandbox ? undefined : buildLoadSkillTool(toolsSkills),
@@ -589,6 +594,8 @@ async function runOne(
     toolCalls: run.toolCalls,
     transcript: run.transcript,
     agentReport: run.agentReport,
+    mcpTrace: run.mcpTrace,
+    modelInputs: run.modelInputs,
     stoppedReason: run.stoppedReason,
     systemPrompt,
     usage: run.usage,

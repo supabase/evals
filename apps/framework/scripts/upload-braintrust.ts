@@ -35,6 +35,7 @@ import {
   type PromptData,
   type ResultFile,
 } from '../lib/result-files.js';
+import { type McpTrace, mcpTraceSchema } from '../harness/mcp-trace.js';
 import type { BraintrustState, Span } from 'braintrust';
 
 const rawArgs = process.argv.slice(2);
@@ -95,6 +96,8 @@ interface PendingRow {
   modelId?: string;
   modelProvider?: string;
   transcript: TranscriptPart[];
+  mcpTrace?: McpTrace;
+  modelInputs?: Record<string, unknown>;
   toolLabels: (string | undefined)[];
   metadata: Record<string, unknown>;
   metrics: Record<string, number>;
@@ -428,6 +431,12 @@ async function loadExperimentRows(
       modelId: display?.modelId,
       modelProvider: display?.modelProvider,
       transcript,
+      mcpTrace: mcpTraceSchema.catch([]).parse(result.mcpTrace),
+      modelInputs: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .catch(undefined)
+        .parse(result.modelInputs),
       toolLabels: toolLabels(result.toolCalls),
       sessionArchivePath: existsSync(sessionArchivePath)
         ? sessionArchivePath
@@ -521,6 +530,45 @@ export interface SpanSink {
   end(args?: { endTime?: number }): unknown;
 }
 
+function logMcpTrace(parent: SpanSink, trace: McpTrace) {
+  const group = parent.startSpan({
+    name: 'MCP (JSON-RPC)',
+    type: 'task',
+    startTime: Math.min(...trace.map((rpc) => rpc.start)) / 1000,
+  });
+  for (const { server, from, request, response, start, end } of trace) {
+    // https://github.com/braintrustdata/braintrust-spec/blob/main/skills/instrumentation-spec/references/features/mcp-servers.md#span-model
+    const method = request.method;
+    const name =
+      method === 'tools/call' || method === 'prompts/get'
+        ? z.object({ name: z.string() }).safeParse(request.params).data?.name
+        : undefined;
+    const span = group.startSpan({
+      name: name ? `${method} ${name}` : method,
+      type: method === 'tools/call' ? 'tool' : 'function',
+      startTime: start / 1000,
+    });
+    span.log({
+      input: request,
+      output: response,
+      metadata: {
+        server,
+        from,
+        'mcp.method.name': method,
+        ...(request.id != null
+          ? { 'jsonrpc.request.id': String(request.id) }
+          : {}),
+        ...(method === 'tools/call' && name
+          ? { 'gen_ai.tool.name': name }
+          : {}),
+      },
+      ...(response?.error ? { error: JSON.stringify(response.error) } : {}),
+    });
+    span.end({ endTime: end / 1000 });
+  }
+  group.end({ endTime: Math.max(...trace.map((rpc) => rpc.end)) / 1000 });
+}
+
 /**
  * Mirrors Braintrust's Claude Code tracing under the Eval() `task` span: one
  * LLM span per model request, with its tool calls as siblings, and the score
@@ -564,6 +612,8 @@ export function logTranscript(
     | 'modelId'
     | 'modelProvider'
     | 'transcript'
+    | 'mcpTrace'
+    | 'modelInputs'
     | 'toolLabels'
     | 'startTime'
     | 'endTime'
@@ -572,6 +622,7 @@ export function logTranscript(
     | 'scoringEndTime'
   >
 ): void {
+  if (row.mcpTrace?.length) logMcpTrace(parent, row.mcpTrace);
   const [first] = row.transcript;
   const promptTime =
     row.promptTime ??
@@ -719,9 +770,9 @@ export function logTranscript(
     span.end({ endTime });
   }
 
-  for (const { span, endTime, inputLength, message, usage } of requests) {
+  for (const { id, span, endTime, inputLength, message, usage } of requests) {
     span.log({
-      input: history.slice(0, inputLength),
+      input: (id && row.modelInputs?.[id]) ?? history.slice(0, inputLength),
       output: [message],
       ...(usage
         ? { metrics: tokenMetrics([{ model: row.modelId ?? '', ...usage }]) }
@@ -868,10 +919,16 @@ async function main() {
     });
 
     for (const row of rows) {
+      const startTime = row.mcpTrace?.length
+        ? Math.min(
+            row.startTime ?? Infinity,
+            ...row.mcpTrace.map((rpc) => rpc.start / 1000)
+          )
+        : row.startTime;
       const root = bt.startSpan({
         name: row.evalId,
         type: 'eval',
-        ...(row.startTime ? { startTime: row.startTime } : {}),
+        ...(startTime ? { startTime } : {}),
       });
       root.log({
         input: row.prompt,

@@ -1,3 +1,4 @@
+import type { McpTrace } from '../harness/mcp-trace.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ciRunCreatedAt,
@@ -203,11 +204,13 @@ describe('runViewUrl', () => {
 });
 
 interface RecordedSpan {
+  type?: string;
   name?: string;
   start?: number;
   end?: number;
   metrics?: unknown;
   input?: unknown;
+  output?: unknown;
   children: RecordedSpan[];
 }
 
@@ -216,6 +219,7 @@ function recorder(node: RecordedSpan): SpanSink {
     startSpan(args) {
       const child: RecordedSpan = {
         name: args?.name,
+        type: args?.type,
         start: args?.startTime,
         children: [],
       };
@@ -223,6 +227,10 @@ function recorder(node: RecordedSpan): SpanSink {
       return recorder(child);
     },
     log(event) {
+      if (node.name?.startsWith('tools/')) {
+        node.input = event.input;
+        node.output = event.output;
+      }
       if (event.metrics) {
         node.metrics = event.metrics;
       }
@@ -237,6 +245,74 @@ function recorder(node: RecordedSpan): SpanSink {
 }
 
 describe('logTranscript', () => {
+  it('keeps the advertised tools separate from the model request', () => {
+    const root: RecordedSpan = { children: [] };
+    const input = { tools: [{ name: 'get_cost' }] };
+    const request: McpTrace[number]['request'] = {
+      jsonrpc: '2.0',
+      method: 'tools/list',
+      id: 1,
+    };
+    const response: McpTrace[number]['response'] = {
+      jsonrpc: '2.0',
+      id: 1,
+      result: { tools: [...input.tools, { name: 'create_project' }] },
+    };
+    logTranscript(recorder(root), {
+      prompt: 'go',
+      agentReport: 'done',
+      checks: [],
+      judgeCalls: [],
+      passed: true,
+      modelId: 'm',
+      toolLabels: [],
+      transcript: [
+        { type: 'message', role: 'assistant', content: 'done', requestId: '0' },
+      ],
+      modelInputs: { '0': input },
+      mcpTrace: [
+        {
+          server: 'supabase',
+          from: 'client',
+          start: 1000,
+          end: 1100,
+          request,
+          response,
+        },
+        {
+          server: 'supabase',
+          from: 'client',
+          start: 1200,
+          end: 1400,
+          request: {
+            jsonrpc: '2.0',
+            method: 'tools/call',
+            id: 2,
+            params: { name: 'get_cost' },
+          },
+        },
+      ],
+    });
+    expect(root.children[0]).toMatchObject({
+      name: 'MCP (JSON-RPC)',
+      type: 'task',
+      start: 1,
+      end: 1.4,
+      children: [
+        {
+          name: 'tools/list',
+          type: 'function',
+          start: 1,
+          end: 1.1,
+          input: request,
+          output: response,
+        },
+        { name: 'tools/call get_cost', type: 'tool', start: 1.2, end: 1.4 },
+      ],
+    });
+    expect(root.children[1].children[0]).toMatchObject({ name: 'm', input });
+  });
+
   it('logs back-to-back LLM spans per request, with teardown and score after task', () => {
     const root: RecordedSpan = { children: [] };
     const ms = (s: number) => (100 + s) * 1000;
@@ -296,11 +372,13 @@ describe('logTranscript', () => {
       ],
     });
     const span = (
+      type: string,
       name: string,
       start: number,
       end: number,
       ...children: RecordedSpan[]
     ) => ({
+      type,
       name,
       start: 100 + start,
       end: 100 + end,
@@ -327,23 +405,24 @@ describe('logTranscript', () => {
     expect(root.children).toEqual([
       span(
         'task',
+        'task',
         0,
         38,
         {
-          ...span('m', 0, 4),
+          ...span('llm', 'm', 0, 4),
           input: [prompt],
           metrics: { prompt_tokens: 10, completion_tokens: 2, tokens: 12 },
         },
-        span('Skill', 4, 5),
-        { ...span('m', 5, 8), input: [prompt, first, skillResult] },
-        span('Bash', 8, 31),
+        span('tool', 'Skill', 4, 5),
+        { ...span('llm', 'm', 5, 8), input: [prompt, first, skillResult] },
+        span('tool', 'Bash', 8, 31),
         {
-          ...span('m', 31, 38),
+          ...span('llm', 'm', 31, 38),
           input: [prompt, first, skillResult, second, bashResult],
         }
       ),
-      span('teardown', 38, 40),
-      span('passed', 40, 50),
+      span('task', 'teardown', 38, 40),
+      span('score', 'passed', 40, 50),
     ]);
   });
 
