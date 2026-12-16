@@ -187,6 +187,10 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 - **A note hides the real error.** `Stopped services` or `failed to send batch:` led the note, so real failures
   were filed as infrastructure. #264, #559, #593
   **Fix.** Hoist `ERROR`, `FATAL`, `DETAIL`, and `HINT` from anywhere in a line, and skip known chatter.
+- **A failed start reads as a lost run.** A config the CLI refused stopped the stack, and the install check told
+  the reader to discard the run although both installs had passed. #612
+  **Fix.** Report the installs apart from the stack read, and score a start the agent's config broke as a real
+  failure.
 - **A note reports a value from the wrong source.** Digits from a link's token hash were listed as codes. #557
   **Fix.** Build the note from text outside urls.
 - **Most agents did not run what they built.** End-to-end checks passed anyway. #528
