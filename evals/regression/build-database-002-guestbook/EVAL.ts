@@ -3,10 +3,12 @@ import type { ToolScorer } from '@supabase-evals/core';
 const scorer: ToolScorer = async ({ exec }) => {
   if (!exec) throw new Error('This eval requires a sandboxed agent');
 
+  const createTable = String.raw`^\s*create\s+table\s`;
   const result = await exec(
-    "grep -riE --include='*.sql' '^[[:space:]]*create[[:space:]]+table[[:space:]]' supabase/schemas"
+    `grep -riE --include='*.sql' '${createTable}' supabase/schemas`
   );
   const passed = result.exitCode === 0;
+
   return {
     passed,
     checks: [
