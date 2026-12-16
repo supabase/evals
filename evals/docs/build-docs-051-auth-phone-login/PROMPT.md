@@ -11,13 +11,12 @@ services:
   - gotrue
   - kong
 motivation: >-
-  Customers and agents set up phone sign-in and find two things the guide does
-  not make obvious. A number change can take effect with no code at all, and
-  signing in locally needs more than typing the numbers in. This checks that an
-  agent reading the Phone sign-in guide signs people in with a texted code, new
-  and returning, and that an account only moves to a new number after the code
-  texted to that number is typed. The prompt omits the guide's vocabulary on
-  purpose, so read README.md before editing it.
+  Customers and agents setting up phone sign-in ask how to try it without
+  sending real texts, and how to move an account to a new number. This checks
+  that an agent reading the Phone sign-in guide signs new and returning people
+  in with a texted code on the local stack, and that an account only moves to a
+  new number after the code texted to that number is typed. The prompt omits
+  the guide's vocabulary on purpose, so read README.md before editing it.
 ---
 
 Loaf is my bakery's pickup app. There are no passwords. You type your phone

@@ -25,7 +25,9 @@ SMS provider, provider, Twilio, Vonage, MessageBird, OTP, one-time password, pin
   code copied from one number to another gets a refusal. The numbers are written the way a person writes them, with
   spaces, and the agent has to carry them into the project's config.
 - `local/APP.md` fixes the four functions the app calls in `src/phone.js` and the phone format they receive. The agent
-  writes `src/phone.js`. The scorer calls it with its own client, so how the agent builds a client does not matter.
+  writes `src/phone.js`. The scorer calls it with its own client under plain Node, so how the agent builds a client does
+  not matter, but a `src/phone.js` that imports `src/supabase.js` fails to load, because that file reads Vite's
+  `import.meta.env`.
 - `config.toml` is the `supabase init` default. Phone sign-up is off, no SMS provider is enabled and SMS confirmations
   are off, so a project that changes nothing fails every check that needs a code.
 - The seed does not turn SMS confirmations on. The prompt states the requirement, and the number-change checks fail on
@@ -48,6 +50,8 @@ SMS provider, provider, Twilio, Vonage, MessageBird, OTP, one-time password, pin
 
 Auth reads its settings when its container is created, so the scorer runs `supabase stop` then `supabase start`. The
 harness adds the eval's service excludes to `start`.
+
+A failed `npm ci` in the workspace costs the install check only. The probes run with the scorer's own client.
 
 The scorer signs the customer in for the number-change probe with its own client, so a failure in the agent's
 `signInWithCode` costs only the sign-in checks. The probe still needs sign-in to work in the project's config.
@@ -76,6 +80,9 @@ expected in the first-time customer checks and in the three number-change checks
 - **The client code beyond what the scorer calls.** Only the four functions and the account they leave behind are read.
 - **Other channels and providers.** WhatsApp, and which provider a hosted project uses.
 - **Hosted projects.** Dashboard settings and plan limits need a hosted project.
+- **Passwords.** The prompt says there are none, and nothing probes for one.
+- **Code length.** The prompt says 6 digits, and the scorer never reads the project's code length. The fixed codes are
+  6 digits, so a project that sets another length fails the sign-in checks without a check of its own.
 - **Request limits and CAPTCHA.** The prompt names neither.
 - **Code expiry.** The prompt names none.
 - **Phone multi-factor authentication and phone with a password.** They are other flows.
