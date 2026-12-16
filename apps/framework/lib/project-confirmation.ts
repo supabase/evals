@@ -15,12 +15,11 @@ export async function projectConfirmationTools(
 
   // The connector lists legacy cost tools but can show a form at creation time.
   const catalog = await createMCPClient({ transport });
-  // Stateless HTTP needs the 2026 protocol to carry form support on tools/call.
   const runtime = new Client(
     { name: 'eval', version: '1' },
     {
       capabilities: { elicitation: { form: {} } },
-      versionNegotiation: { mode: { pin: '2026-07-28' } },
+      versionNegotiation: { mode: 'auto' },
     }
   );
   const close = async () => {
@@ -38,6 +37,10 @@ export async function projectConfirmationTools(
         requestInit: { headers: transport.headers },
       })
     );
+    // Stateless HTTP needs modern MCP to carry form support on tools/call.
+    if (runtime.getProtocolEra() !== 'modern') {
+      throw new Error('Project confirmation requires modern MCP negotiation');
+    }
     const tools: ToolSet = await catalog.tools();
     for (const tool of Object.values(tools)) tool.strict = false;
     tools.create_project.execute = async (input) =>
