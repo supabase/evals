@@ -143,6 +143,8 @@ An experiment can pass `localStackRuntime({ docker: 'no-daemon' })` or `'absent'
 
 An experiment can pass `localStackRuntime({ env: { SUPABASE_EXPERIMENTAL_STACK: '1' } })` to turn on feature-flagged CLI behaviour for every eval it runs. The eval itself stays flag-agnostic, so once the feature graduates you drop the entry and the eval's history carries on. Names the harness manages itself (`PATH`, `HOME`, `DOCKER_HOST`, hosted-link credentials and so on) are rejected.
 
+An experiment can set `fallbackConfig: { localStack: <runtime> }` (only `localStack` is accepted, and the experiment must have its own `localStack`) to rerun a failed local-stack eval once in a fresh session on that runtime. The reported result is always the first attempt, so `passed` never changes; the fallback is recorded beside it as `result.fallback` (`{ outcome, runtime, passed, checks, usage, judgeCalls }`) and surfaces in Braintrust as the `fallback_passed` score and `fallback_outcome` metadata, with its model spend under a `fallback attempt` span. A fallback that errors is recorded as `outcome: 'errored'`. Its session archive and workspace are written with a `-fallback` suffix. CLI experiments use it through `cliRuntime({ ..., experimental: true })` in `experiments/cli/lib/cli-runtime.ts`, which sets `SUPABASE_EXPERIMENTAL=true` in the sandbox, plus `SUPABASE_EXPERIMENTAL_STACK=1` when the eval leaves the stack stopped (`startLocalStack: false`).
+
 Test the sandbox plumbing without an agent run (Docker required, not part of `pnpm test`):
 
 ```bash
