@@ -247,16 +247,29 @@ describe('logTranscript', () => {
   it('keeps the advertised tools separate from the model request', () => {
     const root: RecordedSpan = { children: [] };
     const input = { tools: [{ name: 'get_cost' }] };
-    const request: McpTrace[number]['request'] = {
+    type Exchange = McpTrace[number];
+    const request: Exchange['request'] = {
       jsonrpc: '2.0',
       method: 'tools/list',
       id: 1,
     };
-    const response: McpTrace[number]['response'] = {
+    const response: Exchange['response'] = {
       jsonrpc: '2.0',
       id: 1,
       result: { tools: [...input.tools, { name: 'create_project' }] },
     };
+    const call = {
+      ...request,
+      method: 'tools/call',
+      id: 2,
+      params: { name: 'get_cost' },
+    };
+    const result = { ...response, id: 2, result: { content: [] } };
+    const ping = { ...request, method: 'ping', id: 3 };
+    const client = { server: 'supabase', from: 'client' } satisfies Pick<
+      Exchange,
+      'server' | 'from'
+    >;
     logTranscript(recorder(root), {
       prompt: 'go',
       agentReport: 'done',
@@ -270,74 +283,42 @@ describe('logTranscript', () => {
       ],
       modelInputs: { '0': input },
       mcpTrace: [
-        {
-          server: 'supabase',
-          from: 'client',
-          start: 1000,
-          end: 1100,
-          request,
-          response,
-        },
-        {
-          server: 'supabase',
-          from: 'client',
-          start: 1200,
-          end: 1400,
-          response: { jsonrpc: '2.0', id: 2, result: { content: [] } },
-          request: {
-            jsonrpc: '2.0',
-            method: 'tools/call',
-            id: 2,
-            params: { name: 'get_cost' },
-          },
-        },
-        {
-          server: 'supabase',
-          from: 'client',
-          start: 1400,
-          end: 1400,
-          request: { jsonrpc: '2.0', method: 'ping', id: 3 },
-        },
+        { ...client, start: 1000, end: 1100, request, response },
+        { ...client, start: 1200, end: 1400, request: call, response: result },
+        { ...client, start: 1400, end: 1400, request: ping },
       ],
     });
     const [agent, score] = root.children;
-    expect(agent).toMatchObject({
-      name: 'agent',
-      type: 'function',
-      start: 1,
-      end: 1.4,
-    });
+    const [group, task] = agent.children;
+    const bounds = { start: 1, end: 1.4 };
+    expect(agent).toMatchObject({ name: 'agent', type: 'function', ...bounds });
     expect(score.name).toBe('passed');
-    expect(agent.children[0]).toMatchObject({
+    expect(group).toMatchObject({
       name: 'MCP (JSON-RPC)',
       type: 'task',
-      start: 1,
-      end: 1.4,
-      children: [
-        {
-          name: 'tools/list',
-          type: 'function',
-          start: 1,
-          end: 1.1,
-          input: request,
-          output: response,
-          metadata: { responseCaptured: true },
-        },
-        {
-          name: 'tools/call get_cost',
-          type: 'tool',
-          start: 1.2,
-          end: 1.4,
-        },
-        {
-          name: 'ping',
-          start: 1.4,
-          end: 1.4,
-          metadata: { responseCaptured: false },
-        },
-      ],
+      ...bounds,
     });
-    expect(agent.children[1]).toMatchObject({
+    expect(
+      group.children.map(({ name, type, start, end }) => [
+        name,
+        type,
+        start,
+        end,
+      ])
+    ).toEqual([
+      ['tools/list', 'function', 1, 1.1],
+      ['tools/call get_cost', 'tool', 1.2, 1.4],
+      ['ping', 'function', 1.4, 1.4],
+    ]);
+    expect(group.children[0]).toMatchObject({
+      input: request,
+      output: response,
+      metadata: { responseCaptured: true },
+    });
+    expect(group.children[2].metadata).toMatchObject({
+      responseCaptured: false,
+    });
+    expect(task).toMatchObject({
       name: 'task',
       children: [{ name: 'm', input }],
     });
@@ -485,18 +466,13 @@ describe('logTranscript', () => {
         { type: 'message', role: 'assistant', content: 'a', ts: 108_000 },
       ],
     });
-    expect(
-      root.children[0].children.map(({ name, start, end }) => [
-        name,
-        start,
-        end,
-      ])
-    ).toEqual([
+    const { children } = root.children[0];
+    expect(children.map(({ name, start, end }) => [name, start, end])).toEqual([
       ['setup', 100, at],
       ['task', at, 108],
       ['teardown', 108, 110],
     ]);
-    expect(root.children[0].children[1]?.children[0]).toMatchObject({
+    expect(children[1]?.children[0]).toMatchObject({
       name: 'm',
       start: at,
       end: 108,
@@ -569,18 +545,13 @@ describe('logTranscript', () => {
         { type: 'message', role: 'assistant', content: 'a', ts: 108_000 },
       ],
     });
-    expect(
-      root.children[0].children.map(({ name, start, end }) => [
-        name,
-        start,
-        end,
-      ])
-    ).toEqual([
+    const { children } = root.children[0];
+    expect(children.map(({ name, start, end }) => [name, start, end])).toEqual([
       ['setup', 100, 103],
       ['task', 103, 108],
       ['teardown', 108, 110],
     ]);
-    expect(root.children[0].children[1]?.children.map((c) => c.name)).toEqual([
+    expect(children[1]?.children.map((c) => c.name)).toEqual([
       'system',
       'assistant',
     ]);

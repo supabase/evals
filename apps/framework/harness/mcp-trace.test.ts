@@ -1,5 +1,6 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
+import { text } from 'node:stream/consumers';
 import { expect, it, vi } from 'vitest';
 import { createMcpTrace } from './mcp-trace.js';
 
@@ -61,17 +62,11 @@ it('pairs a streamed elicitation and its reply separately from the tool call wit
       res.writeHead(401).end();
       return;
     }
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    if (JSON.parse(body).method) {
+    if (JSON.parse(await text(req)).method) {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.write('data: ' + JSON.stringify(form).slice(0, 10));
-      res.end(
-        JSON.stringify(form).slice(10) +
-          '\n\ndata: ' +
-          JSON.stringify(result) +
-          '\n\n'
-      );
+      const event = `data: ${JSON.stringify(form)}\n\n`;
+      res.write(event.slice(0, 16));
+      res.end(event.slice(16) + `data: ${JSON.stringify(result)}\n\n`);
     } else res.writeHead(202).end();
   });
   await using tracing = createMcpTrace(false);
@@ -95,9 +90,7 @@ it('keeps unanswered requests and JSON-RPC errors returned with HTTP 400', async
     error: { code: -32600, message: 'Invalid Request' },
   };
   await using server = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    if (JSON.parse(body).id === first.id) res.destroy();
+    if (JSON.parse(await text(req)).id === first.id) res.destroy();
     else res.writeHead(400).end(JSON.stringify(error));
   });
   await using tracing = createMcpTrace(false);

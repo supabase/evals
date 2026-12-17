@@ -434,9 +434,7 @@ async function loadExperimentRows(
       mcpTrace: mcpTraceSchema.catch([]).parse(result.mcpTrace),
       modelInputs: z
         .record(z.string(), z.unknown())
-        .optional()
-        .catch(undefined)
-        .parse(result.modelInputs),
+        .safeParse(result.modelInputs).data,
       toolLabels: toolLabels(result.toolCalls),
       sessionArchivePath: existsSync(sessionArchivePath)
         ? sessionArchivePath
@@ -557,23 +555,20 @@ function logMcpTrace(parent: SpanSink, trace: McpTrace) {
       type: method === 'tools/call' ? 'tool' : 'function',
       startTime: start / 1000,
     });
+    const metadata: Record<string, unknown> = {
+      server,
+      from,
+      'mcp.method.name': method,
+    };
+    if (request.id != null) {
+      metadata['jsonrpc.request.id'] = String(request.id);
+      metadata.responseCaptured = response !== undefined;
+    }
+    if (method === 'tools/call' && name) metadata['gen_ai.tool.name'] = name;
     span.log({
       input: request,
       output: response,
-      metadata: {
-        server,
-        from,
-        'mcp.method.name': method,
-        ...(request.id != null
-          ? {
-              'jsonrpc.request.id': String(request.id),
-              responseCaptured: response !== undefined,
-            }
-          : {}),
-        ...(method === 'tools/call' && name
-          ? { 'gen_ai.tool.name': name }
-          : {}),
-      },
+      metadata,
       ...(response?.error ? { error: JSON.stringify(response.error) } : {}),
     });
     span.end({ endTime: end / 1000 });

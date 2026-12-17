@@ -60,14 +60,14 @@ function recorder(
     if (!parsed.success) return;
     const rpc = parsed.data;
     const now = Date.now();
-    const clientRequest = rpc.method ? from === 'client' : from === 'server';
-    const pending = clientRequest ? calls : elicitations;
     if (rpc.method) {
       const exchange = { server, from, start: now, end: now, request: rpc };
       trace.push(exchange);
+      const pending = from === 'client' ? calls : elicitations;
       if (rpc.id != null) pending.set(rpc.id, exchange);
     } else {
       if (rpc.id == null) return;
+      const pending = from === 'server' ? calls : elicitations;
       const exchange = pending.get(rpc.id);
       if (!exchange) return;
       exchange.response = rpc;
@@ -98,24 +98,16 @@ function createTraceProxy(
     }
     const record = recorder(server, trace, elicitations);
     observe(req, (data) => record('client', data));
-    const upstream = forward(
-      target,
-      {
-        method: req.method,
-        headers: {
-          ...headers,
-          host: target.host,
-          'accept-encoding': 'identity',
-        },
-      },
-      (response) => {
-        res.writeHead(response.statusCode ?? 502, response.headers);
-        res.flushHeaders();
-        observe(response, (data) => record('server', data));
-        response.on('error', () => res.destroy());
-        response.pipe(res);
-      }
-    );
+    headers.host = target.host;
+    headers['accept-encoding'] = 'identity';
+    const upstream = forward(target, { method: req.method, headers });
+    upstream.on('response', (response) => {
+      res.writeHead(response.statusCode ?? 502, response.headers);
+      res.flushHeaders();
+      observe(response, (data) => record('server', data));
+      response.on('error', () => res.destroy());
+      response.pipe(res);
+    });
     upstream.on('error', (error: NodeJS.ErrnoException) => {
       if (res.destroyed) return;
       console.warn(

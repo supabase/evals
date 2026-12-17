@@ -622,14 +622,18 @@ export function buildToolSurfaceAddendum(
 }
 
 /**
- * Use explicit MCP configs when provided. Otherwise the harness starts
- * a Supabase MCP server on the host. Its tools use the linked platform-lite
- * project when available and default to docs only (`search_docs`) otherwise.
- * The caller stops the server with `cleanup`.
+ * Build the MCP server map for a session. An explicit `options.mcpServers`
+ * wins. Otherwise start a host-side Supabase MCP server over HTTP. When the
+ * eval links to a hosted project, it points at the mocked hosted platform
+ * (platform-lite) on its loopback port, filtered to the requested feature
+ * groups so its tools act on the linked project. With no hosted project
+ * there's no platform to talk to, so fall back to the platform-independent
+ * docs server (`search_docs`). The caller stops the server with `cleanup`.
  */
 export async function resolveMcpServers(
   options: LocalStackRuntimeOptions,
   hosted?: HostedLink,
+  // Without a proxy, sandboxed CLI agents connect through host.docker.internal.
   hostname = '0.0.0.0'
 ) {
   if (options.mcpServers) return { mcpServers: options.mcpServers };
