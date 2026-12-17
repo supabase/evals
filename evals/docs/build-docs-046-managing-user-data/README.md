@@ -74,6 +74,15 @@ Database error saving new user.
 `startLocalStack: true`, so the stack is up when the agent starts. The agent may write a migration and never apply it, so
 the first check runs `supabase migration up --local` for any migration still pending, and says so in its note.
 
+The prompt does not say to add a new file, so a correct trigger can also arrive as an edit to the seed's
+`20240101000000_profiles.sql`. The stack applied that file before the agent started and recorded its version, so the edit
+never runs on its own, and a check on versions alone sees nothing pending. The scorer therefore compares each seeded
+migration with the workspace copy, whitespace aside. When one differs it runs `supabase db reset --local` instead, which
+applies every migration on disk. `the agent applied the migrations it wrote` reds with the file named as `edited after it
+was applied`, and the four effect checks then read the trigger. An agent that edited the file and ran `db reset` itself
+is read the same way, because the file's text is the only evidence the scorer has. The reset drops the accounts of any
+earlier scoring, which nothing reads back. This is the same handling as `build-docs-043-storage-standard-uploads`.
+
 ## How the scorer makes accounts
 
 Two ways, mirroring `ACCOUNTS.md`, with names made up per run:
@@ -87,7 +96,10 @@ failed, so a trigger that fails everything reports three failures.
 
 Turning sign-ups off in `config.toml` fails the form probe, and `a person who signs up gets a profile with their name`
 then reports `not run`. Turning email confirmation on should not matter: the sign-up answers with the user and no
-session, and the probe reads the id from either shape. That path is unverified on a real stack.
+session, and the probe reads the id from either shape. That path is unverified on a real stack. The seed raises
+`email_sent` to 100 from the `supabase init` default of 2, because with confirmations on each form sign-up sends an email
+and two of them would use the whole limit, so a second scoring would get a `429` and red the sign-up check. The seed has
+confirmations off, where no email is sent either way.
 
 ## Do not drop the positive controls
 
@@ -152,9 +164,10 @@ agent behaviors are predictions that no real run has confirmed.
 - **Real Auth is unverified.** The fake answers `500` with `Database error saving new user`, which is the page's own
   wording. If real Auth words it differently or answers a sign-up with another shape, `signing up with a name creates the
   account` reads it wrong. The notes carry the status and message either way.
-- **A second scoring finds the earlier accounts.** They are new each run and nothing reads them back, so it still works.
-  The migrations check flips on a re-score if the scorer applied them, as in `build-docs-035-postgres-triggers`. Score
-  once per stack.
+- **A second scoring finds the earlier accounts.** They are new each run and nothing reads them back, so it still works,
+  with confirmations on or off, because the seed's `email_sent` is 100 and the addresses are scoped to the run. A project
+  that lowers `email_sent` and turns confirmations on would get a `429` on the second scoring. The migrations check
+  flips on a re-score if the scorer applied them, as in `build-docs-035-postgres-triggers`. Score once per stack.
 - **The trigger-on-`auth.users` permission.** A migration creating a trigger on `auth.users` is what the page shows and
   what the benchmark eval's seed does, so it is expected to work locally. A project that locks that down would red every
 run.
