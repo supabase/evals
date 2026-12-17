@@ -1,5 +1,9 @@
 # AFDS evaluation cases
 
+For paired product tasks, use the [comparison instructions](../../scripts/afds/README.md). The task snapshots and independent scoring material stay with the evaluator. The two native cases below exercise the test machinery. Their scores alone cannot establish that a design skill helped.
+
+For a written decision, run the [Studio readiness probe](../../scripts/afds/readiness/README.md) separately. It checks a reviewed answer without starting an agent or browser.
+
 ## Validate the evaluator
 
 Use these two offline tasks to check the evaluation method. The CSV picker exercises state and keyboard interaction. The service report exercises data accuracy and readability at narrow widths. Both start with one HTML file. Neither case measures production component or token reuse.

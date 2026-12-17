@@ -1,0 +1,1 @@
+In Studio, an admin needs to permanently remove a scheduled export by typing its exact name. What should we use to open the dialog and for the final confirmation action? Specify the component, button emphasis, and how to handle a failed request. Distinguish documented answers from anything you can’t determine. Cite the guidance used.
