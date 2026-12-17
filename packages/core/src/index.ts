@@ -516,20 +516,9 @@ export type SandboxMount = {
   readonly?: boolean;
 };
 
-export type McpHttpEndpoint = {
-  url: string;
-  bindAddress: string;
-  authorization: string;
-};
-
-/** Only launchers that own the server can move it to loopback behind a proxy. */
-export type McpHttpProxy = (
-  name: string,
-  endpoint: McpHttpEndpoint
-) => Promise<string>;
-
 export type LocalStackSessionArgs = {
-  proxyMcp?: McpHttpProxy;
+  /** The harness binds upstream servers to loopback when it proxies MCP. */
+  mcpHostname?: string;
   /**
    * The agent harness this session serves. Only `ai-sdk` calls the session's
    * in-process `tools`, so only it gets the prompt addendum describing them.
@@ -996,7 +985,8 @@ export type EvalRuntime = {
 };
 
 export type EvalSessionArgs = {
-  proxyMcp?: McpHttpProxy;
+  /** The harness binds upstream servers to loopback when it proxies MCP. */
+  mcpHostname?: string;
   projectSeedSql?: string;
   logsSeedJsonl?: string;
   functionsSeedDir?: string;
@@ -1028,7 +1018,6 @@ export type EvalSession = {
 };
 
 export type PlatformLiteMcpContext = {
-  proxyMcp?: (endpoint: McpHttpEndpoint) => Promise<string>;
   // Both optional: a docs-only Supabase MCP server is platform-independent, so
   // it needs neither a project api-url nor a real token.
   apiUrl?: string;
@@ -1085,8 +1074,7 @@ export function platformLiteRuntime(options: {
           const resolved = await mcpServer.createConfig({
             apiUrl: backend.url,
             accessToken: backend.accessToken,
-            hostname: args.hostname,
-            proxyMcp: args.proxyMcp?.bind(null, mcpServer.name),
+            hostname: args.mcpHostname ?? args.hostname,
           });
           mcpServers[mcpServer.name] = resolved.config;
           mounts.push(...(resolved.mounts ?? []));
@@ -1197,12 +1185,7 @@ export function supabaseMcpServer(
 
   return {
     name: 'supabase-mcp',
-    async createConfig({
-      apiUrl,
-      accessToken,
-      hostname = '127.0.0.1',
-      proxyMcp,
-    } = {}) {
+    async createConfig({ apiUrl, accessToken, hostname } = {}) {
       // The server targets production when no apiUrl is given, so feedback
       // would reach the real feedback project.
       const targetsProduction =
@@ -1225,7 +1208,7 @@ export function supabaseMcpServer(
         // `docs` queries the public docs API, so a docs-only server needs no `--api-url`.
         ...(apiUrl ? ['--api-url', apiUrl] : []),
         '--bind-address',
-        proxyMcp ? '127.0.0.1' : hostname,
+        hostname ?? '127.0.0.1',
         '--allowed-host',
         'host.docker.internal',
         '--http-token',
@@ -1258,20 +1241,11 @@ export function supabaseMcpServer(
           },
           secrets: [token, httpToken],
         });
-        const authorization = `Bearer ${httpToken}`;
-        let url = server.url;
-        try {
-          if (proxyMcp)
-            url = await proxyMcp({ url, bindAddress: hostname, authorization });
-        } catch (error) {
-          await server.close();
-          throw error;
-        }
         return {
           config: {
             type: 'http',
-            url,
-            headers: { Authorization: authorization },
+            url: server.url,
+            headers: { Authorization: `Bearer ${httpToken}` },
           },
           cleanup: server.close,
         };

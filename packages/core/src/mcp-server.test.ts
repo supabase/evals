@@ -106,7 +106,10 @@ describe('supabaseMcpServer().createConfig', () => {
     const runtime = platformLiteRuntime({
       mcpServers: [supabaseMcpServer({ revision: 'a'.repeat(40) })],
     });
-    const session = await runtime.startSession({});
+    const session = await runtime.startSession({
+      hostname: '0.0.0.0',
+      mcpHostname: '127.0.0.1',
+    });
     try {
       expect(build).toHaveBeenCalledWith('a'.repeat(40));
       expect(console.log).toHaveBeenCalledWith(
@@ -118,7 +121,9 @@ describe('supabaseMcpServer().createConfig', () => {
           commitSha: 'b'.repeat(40),
         },
       });
-      expect(start.mock.calls[0]?.[0].args[0]).toBe(fixtureEntry);
+      const args = start.mock.calls[0][0].args;
+      expect(args[0]).toBe(fixtureEntry);
+      expect(args[args.indexOf('--bind-address') + 1]).toBe('127.0.0.1');
       expect(session.mcpServers['supabase-mcp']).toMatchObject({
         type: 'http',
         url: 'http://127.0.0.1:4321/mcp',
@@ -144,39 +149,6 @@ describe('supabaseMcpServer().createConfig', () => {
       `@supabase/mcp-server-supabase@${expected}`,
     ]);
     expect(launched.args).toContain('--api-url');
-  });
-
-  it('binds only the proxy to the sandbox-facing address', async () => {
-    clearEnv();
-    const url = 'http://127.0.0.1:5678/mcp';
-    const proxyMcp = vi.fn(async () => url);
-    const { launched, config } = await launch(
-      {},
-      { hostname: '0.0.0.0', proxyMcp }
-    );
-    expect(launched.args[launched.args.indexOf('--bind-address') + 1]).toBe(
-      '127.0.0.1'
-    );
-    assert(config.type === 'http');
-    expect(config.url).toBe(url);
-    expect(proxyMcp).toHaveBeenCalledWith({
-      url: 'http://127.0.0.1:4321/mcp',
-      bindAddress: '0.0.0.0',
-      authorization: config.headers?.Authorization,
-    });
-  });
-
-  it('closes the upstream server if the proxy fails to start', async () => {
-    clearEnv();
-    const close = vi.fn(async () => {});
-    mockStart().mockResolvedValue({ url: 'http://127.0.0.1:4321/mcp', close });
-    const proxyMcp = async () => {
-      throw new Error('bind failed');
-    };
-    await expect(
-      supabaseMcpServer().createConfig({ proxyMcp })
-    ).rejects.toThrow('bind failed');
-    expect(close).toHaveBeenCalledOnce();
   });
 
   it('prefers the local checkout over an explicit version', async () => {

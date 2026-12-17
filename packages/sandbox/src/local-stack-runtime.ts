@@ -11,7 +11,6 @@ import {
   type LocalStackScoringContext,
   type LocalStackStatus,
   type McpServerConfig,
-  type McpHttpProxy,
 } from '@supabase-evals/core';
 import { isRecord } from '@supabase-evals/core/json';
 import {
@@ -169,7 +168,7 @@ export function localStackRuntime(
         ? options.cliVersion
         : undefined,
     async startSession({
-      proxyMcp,
+      mcpHostname,
       agent,
       cliVersion,
       localDir,
@@ -221,7 +220,7 @@ export function localStackRuntime(
           : undefined;
 
       if (docker === 'available') {
-        const mcp = await resolveMcpServers(options, hosted, proxyMcp);
+        const mcp = await resolveMcpServers(options, hosted, mcpHostname);
         return withMcpCleanup(mcp.cleanup, async () => {
           const env = await createAgentEnvironment({
             cliVersion: version,
@@ -306,7 +305,7 @@ export function localStackRuntime(
         );
       }
 
-      const mcp = await resolveMcpServers(options, undefined, proxyMcp);
+      const mcp = await resolveMcpServers(options, undefined, mcpHostname);
       return withMcpCleanup(mcp.cleanup, async () => {
         const image = await ensureSupabaseSandboxImage();
         const sandbox = await DockerSandbox.create({
@@ -623,7 +622,7 @@ export function buildToolSurfaceAddendum(
 }
 
 /**
- * Explicit `options.mcpServers` bypass tracing. Otherwise the harness starts
+ * Use explicit MCP configs when provided. Otherwise the harness starts
  * a Supabase MCP server on the host. Its tools use the linked platform-lite
  * project when available and default to docs only (`search_docs`) otherwise.
  * The caller stops the server with `cleanup`.
@@ -631,7 +630,7 @@ export function buildToolSurfaceAddendum(
 export async function resolveMcpServers(
   options: LocalStackRuntimeOptions,
   hosted?: HostedLink,
-  proxyMcp?: McpHttpProxy
+  hostname = '0.0.0.0'
 ) {
   if (options.mcpServers) return { mcpServers: options.mcpServers };
 
@@ -648,9 +647,7 @@ export async function resolveMcpServers(
           accessToken: hosted.accessToken,
         }
       : {}),
-    // Sandboxed CLI agents reach it through host.docker.internal.
-    hostname: '0.0.0.0',
-    proxyMcp: proxyMcp?.bind(null, 'supabase'),
+    hostname,
   });
   return { mcpServers: { supabase: config }, repoSources, cleanup };
 }

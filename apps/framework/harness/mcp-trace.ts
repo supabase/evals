@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, request, type IncomingMessage } from 'node:http';
+import { request as requestHttps } from 'node:https';
 import { StringDecoder } from 'node:string_decoder';
-import type { McpHttpProxy } from '@supabase-evals/core';
+import type { McpServerConfig } from '@supabase-evals/core';
 import { createParser } from 'eventsource-parser';
 import { z } from 'zod';
 
@@ -78,33 +80,47 @@ function recorder(
 function createTraceProxy(
   server: string,
   target: URL,
-  authorization: string,
+  token: string,
   trace: McpTrace
 ) {
   const elicitations = new Map<string | number, Exchange>();
+  const forward = target.protocol === 'https:' ? requestHttps : request;
   return createServer((req, res) => {
-    // Only observe this run's traffic. The server handles authentication.
-    const record =
-      req.headers.authorization === authorization
-        ? recorder(server, trace, elicitations)
-        : undefined;
-    if (record) observe(req, (data) => record('client', data));
-    const upstream = request(
+    const { 'x-eval-proxy': key, ...headers } = req.headers;
+    if (key !== token) {
+      res.writeHead(403).end();
+      return;
+    }
+    // The sandbox should only reach the configured endpoint on the host.
+    if (req.url !== target.pathname + target.search) {
+      res.writeHead(404).end();
+      return;
+    }
+    const record = recorder(server, trace, elicitations);
+    observe(req, (data) => record('client', data));
+    const upstream = forward(
       target,
       {
-        path: req.url,
         method: req.method,
-        headers: { ...req.headers, 'accept-encoding': 'identity' },
+        headers: {
+          ...headers,
+          host: target.host,
+          'accept-encoding': 'identity',
+        },
       },
       (response) => {
         res.writeHead(response.statusCode ?? 502, response.headers);
         res.flushHeaders();
-        if (record) observe(response, (data) => record('server', data));
+        observe(response, (data) => record('server', data));
         response.on('error', () => res.destroy());
         response.pipe(res);
       }
     );
-    upstream.on('error', () => {
+    upstream.on('error', (error: NodeJS.ErrnoException) => {
+      if (res.destroyed) return;
+      console.warn(
+        `MCP proxy for ${server} failed (${error.code ?? error.name})`
+      );
       if (res.headersSent) res.destroy();
       else res.writeHead(502).end();
     });
@@ -113,28 +129,41 @@ function createTraceProxy(
   });
 }
 
-export function createMcpTrace() {
+export function createMcpTrace(inSandbox: boolean) {
   const trace: McpTrace = [];
   const proxies: ReturnType<typeof createServer>[] = [];
-  const proxy: McpHttpProxy = async (
-    name,
-    { url, bindAddress, authorization }
-  ) => {
-    const target = new URL(url);
-    const listener = createTraceProxy(name, target, authorization, trace);
-    listener.listen(0, bindAddress);
-    await once(listener, 'listening');
-    proxies.push(listener);
-    const address = listener.address();
-    if (!address || typeof address === 'string')
-      throw new Error('Missing MCP proxy port');
-    const endpoint = new URL(url);
-    endpoint.port = String(address.port);
-    return endpoint.href;
-  };
+
+  async function wrap(servers: Record<string, McpServerConfig> = {}) {
+    const wrapped = { ...servers };
+    for (const [name, server] of Object.entries(servers)) {
+      if (server.type !== 'http') continue;
+      const target = new URL(server.url);
+      if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+        throw new Error(
+          `Unsupported HTTP MCP protocol for ${name}: ${target.protocol}`
+        );
+      }
+      // A sandbox-facing proxy needs its own credential even if the upstream has none.
+      const token = randomUUID();
+      const listener = createTraceProxy(name, target, token, trace);
+      listener.listen(0, inSandbox ? '0.0.0.0' : '127.0.0.1');
+      await once(listener, 'listening');
+      proxies.push(listener);
+      const address = listener.address();
+      if (!address || typeof address === 'string')
+        throw new Error('Missing MCP proxy port');
+      wrapped[name] = {
+        ...server,
+        url: `http://127.0.0.1:${address.port}${target.pathname}${target.search}`,
+        headers: { ...server.headers, 'x-eval-proxy': token },
+      };
+    }
+    return wrapped;
+  }
+
   return {
     trace,
-    proxy,
+    wrap,
     async [Symbol.asyncDispose]() {
       for (const listener of proxies) {
         listener.closeAllConnections();

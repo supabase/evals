@@ -386,7 +386,7 @@ async function runOne(
     ev.mode === 'tools' && !agentRunsInSandbox
       ? loadToolsSkills(ev.metadata.skills ?? exp.skills)
       : [];
-  await using tracing = createMcpTrace();
+  await using tracing = createMcpTrace(agentRunsInSandbox);
   const scorer = (await import(pathToFileURL(ev.evalPath).href)).default as
     | ToolScorer
     | LocalStackScorer;
@@ -414,7 +414,7 @@ async function runOne(
       : undefined;
     await using session = disposable(
       await exp.localStack.startSession({
-        proxyMcp: tracing.proxy,
+        mcpHostname: '127.0.0.1',
         agent: exp.agent.id,
         cliVersion: ev.metadata.cliVersion,
         localDir: ev.localDir,
@@ -445,7 +445,7 @@ async function runOne(
       userPrompt: prompt,
       tools: session.tools,
       sandbox: session.sandbox,
-      mcpServers: session.mcpServers,
+      mcpServers: await tracing.wrap(session.mcpServers),
       timeoutSec: TIMEOUT_SEC,
       sessionArchivePath: sessionArchivePath(expName, ev.id, runIndex),
     });
@@ -514,7 +514,7 @@ async function runOne(
 
   await using session = disposable(
     await exp.runtime.startSession({
-      proxyMcp: tracing.proxy,
+      mcpHostname: '127.0.0.1',
       ...readSessionSeedArgs(ev),
       hostname: agentRunsInSandbox ? '0.0.0.0' : undefined,
     })
@@ -545,7 +545,7 @@ async function runOne(
     systemPrompt,
     userPrompt: prompt,
     tools: agentRunsInSandbox ? undefined : buildLoadSkillTool(toolsSkills),
-    mcpServers: session.mcpServers,
+    mcpServers: await tracing.wrap(session.mcpServers),
     sandbox: cliSandbox?.sandbox,
     timeoutSec: TIMEOUT_SEC,
     sessionArchivePath: sessionArchivePath(expName, ev.id, runIndex),
