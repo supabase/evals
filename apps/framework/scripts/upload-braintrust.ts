@@ -565,7 +565,10 @@ function logMcpTrace(parent: SpanSink, trace: McpTrace) {
         from,
         'mcp.method.name': method,
         ...(request.id != null
-          ? { 'jsonrpc.request.id': String(request.id) }
+          ? {
+              'jsonrpc.request.id': String(request.id),
+              responseCaptured: response !== undefined,
+            }
           : {}),
         ...(method === 'tools/call' && name
           ? { 'gen_ai.tool.name': name }
@@ -575,7 +578,9 @@ function logMcpTrace(parent: SpanSink, trace: McpTrace) {
     });
     span.end({ endTime: end / 1000 });
   }
-  group.end({ endTime: Math.max(...trace.map((rpc) => rpc.end)) / 1000 });
+  const endTime = Math.max(...trace.map((rpc) => rpc.end)) / 1000;
+  group.end({ endTime });
+  return endTime;
 }
 
 /**
@@ -661,7 +666,9 @@ export function logTranscript(
     });
     setup.end({ endTime: setupEnd });
   }
-  if (row.mcpTrace?.length) logMcpTrace(agent, row.mcpTrace);
+  const mcpEnd = row.mcpTrace?.length
+    ? logMcpTrace(agent, row.mcpTrace)
+    : undefined;
   const taskStart = setupEnd ?? row.startTime;
   const task = agent.startSpan({
     name: 'task',
@@ -810,9 +817,6 @@ export function logTranscript(
   }
   task.end({ endTime: latestTime });
 
-  const mcpEnd = row.mcpTrace?.length
-    ? Math.max(...row.mcpTrace.map((rpc) => rpc.end)) / 1000
-    : undefined;
   const agentEnd = latest(latest(latestTime, row.agentEndTime), mcpEnd);
   if (row.agentEndTime !== undefined) {
     const teardown = agent.startSpan({

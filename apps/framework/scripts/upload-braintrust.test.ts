@@ -209,6 +209,7 @@ interface RecordedSpan {
   start?: number;
   end?: number;
   metrics?: unknown;
+  metadata?: unknown;
   input?: unknown;
   output?: unknown;
   children: RecordedSpan[];
@@ -227,16 +228,14 @@ function recorder(node: RecordedSpan): SpanSink {
       return recorder(child);
     },
     log(event) {
-      if (node.name?.startsWith('tools/')) {
+      if (event.metadata && 'mcp.method.name' in event.metadata) {
         node.input = event.input;
         node.output = event.output;
+        node.metadata = event.metadata;
       }
-      if (event.metrics) {
-        node.metrics = event.metrics;
-      }
-      if (event.input !== undefined && node.name === 'm') {
+      if (node.type === 'llm' && event.input !== undefined)
         node.input = event.input;
-      }
+      if (event.metrics) node.metrics = event.metrics;
     },
     end(args) {
       node.end = args?.endTime;
@@ -284,12 +283,20 @@ describe('logTranscript', () => {
           from: 'client',
           start: 1200,
           end: 1400,
+          response: { jsonrpc: '2.0', id: 2, result: { content: [] } },
           request: {
             jsonrpc: '2.0',
             method: 'tools/call',
             id: 2,
             params: { name: 'get_cost' },
           },
+        },
+        {
+          server: 'supabase',
+          from: 'client',
+          start: 1400,
+          end: 1400,
+          request: { jsonrpc: '2.0', method: 'ping', id: 3 },
         },
       ],
     });
@@ -314,8 +321,20 @@ describe('logTranscript', () => {
           end: 1.1,
           input: request,
           output: response,
+          metadata: { responseCaptured: true },
         },
-        { name: 'tools/call get_cost', type: 'tool', start: 1.2, end: 1.4 },
+        {
+          name: 'tools/call get_cost',
+          type: 'tool',
+          start: 1.2,
+          end: 1.4,
+        },
+        {
+          name: 'ping',
+          start: 1.4,
+          end: 1.4,
+          metadata: { responseCaptured: false },
+        },
       ],
     });
     expect(agent.children[1]).toMatchObject({

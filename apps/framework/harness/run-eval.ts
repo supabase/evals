@@ -30,7 +30,7 @@ import { validateCustomMetadata } from '../lib/custom-metadata.js';
 import { discoverExperimentFiles } from '../lib/experiment-files.js';
 import { bootPlatformBackend } from './platform-backend.js';
 import { viteBuild, vitestRun } from './project-runner.js';
-import { type McpTrace, runWithMcpTrace } from './mcp-trace.js';
+import { type McpTrace, createMcpTrace } from './mcp-trace.js';
 import { buildSystemPrompt } from './system-prompt.js';
 import {
   buildDocsResult,
@@ -386,6 +386,7 @@ async function runOne(
     ev.mode === 'tools' && !agentRunsInSandbox
       ? loadToolsSkills(ev.metadata.skills ?? exp.skills)
       : [];
+  await using tracing = createMcpTrace();
   const scorer = (await import(pathToFileURL(ev.evalPath).href)).default as
     | ToolScorer
     | LocalStackScorer;
@@ -413,6 +414,7 @@ async function runOne(
       : undefined;
     await using session = disposable(
       await exp.localStack.startSession({
+        proxyMcp: tracing.proxy,
         agent: exp.agent.id,
         cliVersion: ev.metadata.cliVersion,
         localDir: ev.localDir,
@@ -438,7 +440,7 @@ async function runOne(
       agent: exp.agent.id,
       addendum: session.promptAddendum,
     });
-    const run = await runWithMcpTrace(exp.agent, {
+    const run = await exp.agent.run({
       systemPrompt,
       userPrompt: prompt,
       tools: session.tools,
@@ -493,7 +495,7 @@ async function runOne(
       toolCalls: run.toolCalls,
       transcript: run.transcript,
       agentReport: run.agentReport,
-      mcpTrace: run.mcpTrace,
+      mcpTrace: tracing.trace,
       modelInputs: run.modelInputs,
       stoppedReason: run.stoppedReason,
       systemPrompt,
@@ -512,6 +514,7 @@ async function runOne(
 
   await using session = disposable(
     await exp.runtime.startSession({
+      proxyMcp: tracing.proxy,
       ...readSessionSeedArgs(ev),
       hostname: agentRunsInSandbox ? '0.0.0.0' : undefined,
     })
@@ -538,7 +541,7 @@ async function runOne(
       ? undefined
       : buildToolsSkillsPrompt(toolsSkills),
   });
-  const run = await runWithMcpTrace(exp.agent, {
+  const run = await exp.agent.run({
     systemPrompt,
     userPrompt: prompt,
     tools: agentRunsInSandbox ? undefined : buildLoadSkillTool(toolsSkills),
@@ -594,7 +597,7 @@ async function runOne(
     toolCalls: run.toolCalls,
     transcript: run.transcript,
     agentReport: run.agentReport,
-    mcpTrace: run.mcpTrace,
+    mcpTrace: tracing.trace,
     modelInputs: run.modelInputs,
     stoppedReason: run.stoppedReason,
     systemPrompt,

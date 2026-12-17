@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { createServer, request, type IncomingMessage } from 'node:http';
 import { StringDecoder } from 'node:string_decoder';
-import type { AgentHarness, AgentRunArgs } from '@supabase-evals/core';
+import type { McpHttpProxy } from '@supabase-evals/core';
 import { createParser } from 'eventsource-parser';
 import { z } from 'zod';
 
@@ -78,30 +78,28 @@ function recorder(
 function createTraceProxy(
   server: string,
   target: URL,
-  token: string,
+  authorization: string,
   trace: McpTrace
 ) {
   const elicitations = new Map<string | number, Exchange>();
   return createServer((req, res) => {
-    if (req.headers.authorization !== token) {
-      res.writeHead(401).end();
-      return;
-    }
-    if (req.url !== target.pathname + target.search) {
-      res.writeHead(404).end();
-      return;
-    }
-    const record = recorder(server, trace, elicitations);
+    // Only observe this run's traffic. The server handles authentication.
+    const record =
+      req.headers.authorization === authorization
+        ? recorder(server, trace, elicitations)
+        : undefined;
+    if (record) observe(req, (data) => record('client', data));
     const upstream = request(
       target,
       {
+        path: req.url,
         method: req.method,
         headers: { ...req.headers, 'accept-encoding': 'identity' },
       },
       (response) => {
         res.writeHead(response.statusCode ?? 502, response.headers);
         res.flushHeaders();
-        observe(response, (data) => record('server', data));
+        if (record) observe(response, (data) => record('server', data));
         response.on('error', () => res.destroy());
         response.pipe(res);
       }
@@ -111,47 +109,37 @@ function createTraceProxy(
       else res.writeHead(502).end();
     });
     res.on('close', () => upstream.destroy());
-    observe(req, (data) => record('client', data));
     req.pipe(upstream);
   });
 }
 
-export async function runWithMcpTrace(
-  agent: Pick<AgentHarness, 'run' | 'runsInSandbox'>,
-  args: AgentRunArgs
-) {
+export function createMcpTrace() {
   const trace: McpTrace = [];
-  const servers = { ...args.mcpServers };
-  const listeners: ReturnType<typeof createServer>[] = [];
-  try {
-    for (const [server, config] of Object.entries(servers)) {
-      if (config.type !== 'http') continue;
-      const target = new URL(config.url);
-      const token = config.headers?.Authorization;
-      if (
-        target.protocol !== 'http:' ||
-        target.hostname !== '127.0.0.1' ||
-        !token?.startsWith('Bearer ')
-      )
-        continue;
-
-      const proxy = createTraceProxy(server, target, token, trace);
-      proxy.listen(0, agent.runsInSandbox ? '0.0.0.0' : '127.0.0.1');
-      listeners.push(proxy);
-      await once(proxy, 'listening');
-      const address = proxy.address();
-      if (!address || typeof address === 'string')
-        throw new Error('Missing MCP proxy port');
-      const url = new URL(target);
-      url.port = String(address.port);
-      servers[server] = { ...config, url: url.href };
-    }
-    const run = await agent.run({ ...args, mcpServers: servers });
-    return { ...run, mcpTrace: trace };
-  } finally {
-    for (const proxy of listeners) {
-      proxy.closeAllConnections();
-      await proxy[Symbol.asyncDispose]();
-    }
-  }
+  const proxies: ReturnType<typeof createServer>[] = [];
+  const proxy: McpHttpProxy = async (
+    name,
+    { url, bindAddress, authorization }
+  ) => {
+    const target = new URL(url);
+    const listener = createTraceProxy(name, target, authorization, trace);
+    listener.listen(0, bindAddress);
+    await once(listener, 'listening');
+    proxies.push(listener);
+    const address = listener.address();
+    if (!address || typeof address === 'string')
+      throw new Error('Missing MCP proxy port');
+    const endpoint = new URL(url);
+    endpoint.port = String(address.port);
+    return endpoint.href;
+  };
+  return {
+    trace,
+    proxy,
+    async [Symbol.asyncDispose]() {
+      for (const listener of proxies) {
+        listener.closeAllConnections();
+        await listener[Symbol.asyncDispose]();
+      }
+    },
+  };
 }
