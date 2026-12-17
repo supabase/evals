@@ -50,7 +50,7 @@ The suite folder decides which evals the experiment runs: `experiments/<suite>/`
 
 ## Testing MCP changes
 
-Evals run the MCP server on the host over HTTP (`--http`), and agents connect to it with a per-run token. By default it is built from the supabase/mcp commit pinned in `DEFAULT_MCP_REVISION` ([`packages/core/src/index.ts`](packages/core/src/index.ts)). Change that constant to move every experiment and interface to another commit.
+Evals run the MCP server on the host over HTTP (`--http`). Agents connect with a per-run token. By default, both MCP and CLI evals use `npx` to run the exact version of `@supabase/mcp-server-supabase` pinned in [platform-lite](packages/platform-lite/package.json).
 
 ### Run local changes
 
@@ -78,10 +78,10 @@ supabaseMcpServer({ revision: '<full MCP commit SHA>' })
 localStackRuntime({ mcpRevision: '<full MCP commit SHA>' })
 ```
 
-To run a published release instead, use `supabaseMcpServer({ version: '<npm version>' })`. It needs a release with `--http-token`.
+To test another npm release, use `supabaseMcpServer({ version: '<npm version>' })`. The release must support `--http-token` (0.22.0 or later). Set either `version` or `revision`, never both.
 
 > [!NOTE]
-> `SUPABASE_MCP_REPO_PATH` overrides `revision` on the machine running the eval.
+> `SUPABASE_MCP_REPO_PATH` overrides both the npm version and the Git revision on the machine running the eval.
 
 ## Testing CLI changes
 
@@ -184,7 +184,7 @@ Common workflows:
 - **Add or change a CLI eval.** Add the scenario under `evals/cli/<id>/` (see [Adding an eval](#adding-an-eval)); set `needsDocker: false` in its `PROMPT.md` frontmatter if it can run without Docker, open a PR, and add the `run-evals-changed` label. Find the results in the workflow run summary.
 - **Refresh every CLI eval.** Dispatch the [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml) workflow on `main` with `suite: cli`. Find the results in the workflow run summary. Leave `cli_stable_version`/`cli_beta_version`/`cli_next_version` blank to resolve npm's latest dist-tags, or pin them to reproduce a specific run.
 - **Analyze results over time.** See [Consuming results](#consuming-results).
-- **Scheduled runs.** The CLI team's schedule calls [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml). Results go to Braintrust.
+- **Scheduled runs.** The CLI team's schedule calls [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml). Results go to Braintrust. Each experiment carries `ci_run_created_at` (when GitHub created the workflow run) when the GitHub API lookup succeeds, and `schedule_name` (`daily` or `weekly`) only when the run was triggered by cron, not dispatched by hand. Each row carries the `cli_version` the installed binary reports.
   - Daily, 04:20 UTC: the six `codex-gpt-6-luna-cli-*` arms.
   - Weekly, other models on stable and next. See `.github/workflows/cli-eval-schedule.yml` for the schedule and experiment list.
   - Edit the cadence and experiment lists in `.github/workflows/cli-eval-schedule.yml`.

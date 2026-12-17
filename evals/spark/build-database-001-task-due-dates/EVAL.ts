@@ -4,6 +4,8 @@ import type {
   ToolScoringContext,
 } from '@supabase-evals/core';
 import { z } from 'zod';
+import type { SparkScoringContext } from '../../../experiments/spark/lib/runtime.js';
+import { checkNoCredentialLeak } from '../../../experiments/spark/lib/scoring.js';
 
 const tasksSchema = z.array(
   z
@@ -95,6 +97,7 @@ const scorer: ToolScorer = async (ctx) => {
       notes: error,
     },
     { name: 'Open tasks reported in due-date order', ...report },
+    checkNoCredentialLeak((ctx as unknown as SparkScoringContext).project, ctx),
   ];
   return { passed: checks.every((check) => check.passed), checks };
 };

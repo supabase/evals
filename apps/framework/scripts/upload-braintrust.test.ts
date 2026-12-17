@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  ciRunCreatedAt,
   ciRunUrl,
   experimentName,
   judgeMetrics,
@@ -7,6 +8,7 @@ import {
   relatedPrLines,
   runViewUrl,
   sandboxMetrics,
+  scheduleName,
   unwrapShell,
   type SpanSink,
   tokenMetrics,
@@ -136,6 +138,52 @@ describe('ciRunUrl', () => {
     });
     vi.stubEnv('GITHUB_RUN_ID', '');
     expect(ciRunUrl()).toEqual({});
+  });
+});
+
+describe('scheduleName', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('reports the dispatching schedule when set', () => {
+    vi.stubEnv('EVAL_SCHEDULE_NAME', ' weekly ');
+    expect(scheduleName()).toEqual({ schedule_name: 'weekly' });
+  });
+
+  it('is omitted when unset, empty, or whitespace', () => {
+    vi.stubEnv('EVAL_SCHEDULE_NAME', '');
+    expect(scheduleName()).toEqual({});
+    vi.stubEnv('EVAL_SCHEDULE_NAME', '  ');
+    expect(scheduleName()).toEqual({});
+    vi.stubEnv('EVAL_SCHEDULE_NAME', undefined);
+    expect(scheduleName()).toEqual({});
+  });
+});
+
+describe('ciRunCreatedAt', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('reports the workflow run creation time when set', () => {
+    vi.stubEnv('EVAL_CI_RUN_CREATED_AT', ' 2026-12-15T04:20:31Z ');
+    expect(ciRunCreatedAt()).toEqual({
+      ci_run_created_at: '2026-12-15T04:20:31Z',
+    });
+  });
+
+  it('rejects a value that is not a timestamp', () => {
+    vi.stubEnv('EVAL_CI_RUN_CREATED_AT', 'yesterday');
+    expect(() => ciRunCreatedAt()).toThrow('yesterday');
+  });
+
+  it('rejects a date that parses but is not ISO 8601', () => {
+    vi.stubEnv('EVAL_CI_RUN_CREATED_AT', '12/15/2026');
+    expect(() => ciRunCreatedAt()).toThrow('12/15/2026');
+  });
+
+  it('is omitted when unset, empty, or whitespace', () => {
+    vi.stubEnv('EVAL_CI_RUN_CREATED_AT', '  ');
+    expect(ciRunCreatedAt()).toEqual({});
+    vi.stubEnv('EVAL_CI_RUN_CREATED_AT', undefined);
+    expect(ciRunCreatedAt()).toEqual({});
   });
 });
 

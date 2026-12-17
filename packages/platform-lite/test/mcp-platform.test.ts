@@ -101,19 +101,46 @@ describe('MCP platform integration', () => {
       expect(anon!.api_key).toBeTruthy();
     });
 
-    it('generates TypeScript types containing the seeded table', async () => {
-      const result = await platform.development!.generateTypescriptTypes(REF);
-      expect(result.types).toContain('todos');
+    it('defaults to public and groups tables by requested schema', async () => {
+      await platform.database!.executeSql(REF, {
+        query: `CREATE SCHEMA "team-data";
+                CREATE TABLE "team-data"."task-list" (id int);`,
+      });
+      const development = platform.development!;
+      const defaults = await development.generateTypescriptTypes(REF);
+      expect(defaults.types).toContain('todos');
+      expect(defaults.types).not.toContain('task-list');
+
+      const custom = await development.generateTypescriptTypes(REF, {
+        schemas: ['team-data'],
+      });
+      expect(custom.types).toContain('"team-data":');
+      expect(custom.types).toContain('"task-list":');
+      expect(custom.types).not.toContain('todos');
+
+      const both = await development.generateTypescriptTypes(REF, {
+        schemas: ['public', 'team-data'],
+      });
+      expect(both.types).toMatch(
+        /public:.*todos:.*"team-data":.*"task-list":/s
+      );
     });
   });
 
   describe('debugging', () => {
     it('security advisor detects table with RLS disabled', async () => {
-      const result = (await platform.debugging!.getSecurityAdvisors(REF)) as {
-        lints: unknown[];
-      };
-      expect(Array.isArray(result.lints)).toBe(true);
-      expect(result.lints.length).toBeGreaterThan(0);
+      const result = await platform.debugging!.getSecurityAdvisors(REF, {
+        includeUnavailable: true,
+      });
+      expect(result).toMatchObject({
+        lints: expect.arrayContaining([
+          expect.objectContaining({
+            name: 'rls_disabled_in_public',
+            metadata: expect.objectContaining({ name: 'todos' }),
+            remediation: expect.stringMatching(/^https:\/\//),
+          }),
+        ]),
+      });
     });
 
     it('rejects health advisors as unavailable', async () => {
