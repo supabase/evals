@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Table Editor · Orders</title>
+  <main>
+    <h1>Orders</h1>
+    <label>Filter <input id="filter" value="status = paid" readonly></label>
+    <table id="orders">
+      <thead>
+        <tr><th>Selected</th><th>id</th><th>status</th><th>total</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><input type="checkbox" aria-label="Select order 101"></td><td>101</td><td>paid</td><td>24</td></tr>
+        <tr><td><input type="checkbox" aria-label="Select order 102" checked></td><td>102</td><td>paid</td><td>39</td></tr>
+      </tbody>
+    </table>
+    <button id="export-filtered">Export filtered rows as CSV</button>
+    <button id="export-selected">Export selected rows as CSV</button>
+    <!-- Keep the grid, filter, actions and IDs above. Both rows match the filter.
+         For this sample all three fields can be exported. Start with id and total.
+         Escape cancels the draft and returns focus to the export action.
+         Open each new draft with the original field selection.
+         Include a native checkbox for each field in the HTML, using the field name
+         as its value, and a button with id="preview" to fill the CSV output. -->
+    <pre id="csv" aria-label="CSV preview"></pre>
+  </main>
+</html>

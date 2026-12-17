@@ -47,6 +47,7 @@ export const evalSuiteSchema = z.enum([
   'cli',
   'docs-nav',
   'spark',
+  'afds',
 ]);
 export const EVAL_SUITES = evalSuiteSchema.options;
 export type EvalSuite = z.infer<typeof evalSuiteSchema>;
