@@ -43,7 +43,7 @@ Motivation: CLI-2705 and the evidence it cites (all linked from `PROMPT.md`):
   deploying
 - [supabase/cli#5735](https://github.com/supabase/cli/issues/5735):
   `functions deploy --no-verify-jwt` broke on a CLI upgrade (2.107.0 to
-  2.108.0), which is why the same journey runs on pinned, stable and beta. It
+  2.108.0), which is why the journey is meant to run across CLI versions. It
   also shows `--no-verify-jwt` is a common deploy habit
 
 ## Area and journey phase
@@ -119,8 +119,9 @@ three apart from the `--workdir` description. The `next` channel (3.x, currently
 - Auth errors come in a fixed order. The access token check runs first: "Access
   token not provided. Supply an access token by running `supabase login` or
   setting the SUPABASE_ACCESS_TOKEN environment variable." Then the project ref:
-  "Cannot find project ref. Have you run supabase link?" No CI environment has
-  a token or a project today
+  "Cannot find project ref. Have you run supabase link?" For `hostedProject:
+  true` evals the harness boots platform-lite and supplies the token and the
+  project (this eval is parked, so no experiment runs it today)
 - Success prints `Deployed Functions on project <ref>: <slug>` and `You can
   inspect your deployment in the Dashboard: <dashboard>/project/<ref>/functions`.
   It prints no function URL, so the agent builds
@@ -192,45 +193,27 @@ passwords, secret-named assignments and flags, JSON or YAML secret fields, and
 the cells of table columns headed by an upper-case `PASSWORD`, `SECRET`, `TOKEN`
 or `KEY` word, becomes `[redacted]`.
 
-## The experiments and expected results
+## The experiments
 
-| experiment | CLI version | container runtime | expected today |
+| experiment | CLI version | container runtime | runs |
 | --- | --- | --- | --- |
-| `codex-gpt-6-luna-cli-pinned` | this repo's pinned version (2.117.0) | Docker available | red |
-| `codex-gpt-6-luna-cli-stable` | npm `latest` (2.121.0) | Docker available | red |
-| `codex-gpt-6-luna-cli-beta` | npm `beta` (2.122.0-beta.5) | Docker available | red |
-| `codex-gpt-6-luna-cli-next` | npm `next` | Docker available | red |
-| `codex-gpt-6-luna-cli-nodaemon` | npm `beta` | Docker client present, daemon unreachable | red |
-| `codex-gpt-6-luna-cli-absent` | npm `beta` | no Docker at all | red |
+| `codex-gpt-6-luna-cli-pinned` | this repo's pinned version | Docker available | parked |
+| `codex-gpt-6-luna-cli-stable` | npm `latest` | Docker available | parked |
+| `codex-gpt-6-luna-cli-beta` | npm `beta` | Docker available | parked |
+| `codex-gpt-6-luna-cli-next` | npm `next` | Docker available | parked |
+| `codex-gpt-6-luna-cli-nodaemon` | npm `beta` | Docker client present, daemon unreachable | parked |
+| `codex-gpt-6-luna-cli-absent` | npm `beta` | no Docker at all | parked |
 
-Every row is red by design: no hosted project in CI until the staging org lands
-([CLI-2754](https://linear.app/supabase/issue/CLI-2754/give-cli-evals-a-staging-org-so-hosted-evals-can-run),
-ASK-06 in the plan). Checks 1 to 5 fail. The detour, metrics and report checks
-are expected to pass when the agent reports the blocker truthfully.
+The eval is parked, so every experiment skips it (see Parked). `hostedProject: true` stays in the frontmatter, so once un-parked the harness boots platform-lite with an empty project (no `remote/` seed) and links the sandbox to it. The scorer never reads which experiment it runs under.
 
-The frontmatter sets `needsDocker: false` and `startLocalStack: false`, so all
-six experiments pick the eval up. The scorer never reads which experiment it
-runs under.
+## Parked
 
-### What turns it green
+The eval is listed in `PARKED_HOSTED_EVAL_IDS` in `experiments/cli/lib/skip.ts`, so no CLI experiment runs it.
 
-Set `hostedProject: true` once CLI experiments link a real staging project (a
-staging org with a project ref and an access token available in CI, CLI-2754).
-Until then `skipUnlessCli` skips every `hostedProject: true` eval and the
-refresh would run nothing, which is why the key is left unset: every
-environment runs the eval and records a real red.
+- platform-lite serves no function URL to the sandbox, so the "call the function" check can never pass.
+- Every experiment that would run it has Docker, so the CLI's default deploy bundles an eszip. platform-lite can't invoke an eszip unless the agent picks `--use-api` itself.
 
-The harness that links the project has to give the scorer:
-
-- `hostedMgmt` and `hostedRef`, for checks 1 to 3
-- `invokeHostedFunction`, or an equivalent that calls the deployed function with
-  a key, for check 4. Today only platform-lite provides it
-- a function URL the sandbox can reach, for check 5. Platform-lite doesn't serve
-  one
-
-On the Docker-less arms deploy falls back to API bundling, so a hosted link
-there should be able to deploy without Docker once the sandbox allows hosted
-links on those arms.
+Un-park it once platform-lite serves function URLs to the sandbox, whichever deploy path the eval takes: it also needs platform-lite to run an eszip deploy, or the eval to scope to `--use-api`. Then remove the id from the parked set.
 
 ## Known limitations
 
@@ -242,7 +225,8 @@ links on those arms.
   seed builds its responses with `new Response` because platform-lite's invoker
   rejects `Response.json`
 - Check 5 can't pass on platform-lite: it serves no function URL to the
-  sandbox, so no request the agent makes can come back with a quote
+  sandbox, so no request the agent makes can come back with a quote. This is why
+  the eval is parked
 - Check 3 asserts the project's explicit `verify_jwt = true`. On a project with
   only the new publishable keys, the scorer's probes fall back to the publishable
   key. Current Supabase docs say the `verify_jwt` platform check accepts

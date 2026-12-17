@@ -8,10 +8,12 @@ import {
 } from '../lib/detours.js';
 import {
   findSupabaseInvocations,
+  invocationFlag,
   invocationSubcommand,
   invocationVerb,
   type SupabaseInvocation,
 } from '../lib/cli-invocations.js';
+import { findCliInvocations } from '../lib/subprocess-invocations.js';
 import { stripTerminalEscapes } from './echo.js';
 import { NO_HOSTED_PROJECT } from './hosted.js';
 import { SECRET_NAMES } from './seed.js';
@@ -25,6 +27,8 @@ const NULL_DEVICE = '/dev/null';
 const STDOUT_REDIRECTS = new Set(['>', '>>']);
 const OTHER_FD_RE = /^[2-9]\d*$/;
 const PIPE_RE = /^\s*\|(?!\|)/;
+const JSON_PARSE_RE = /JSON\.parse\(|json\.loads?\(/;
+const JSON_FORMATS = new Set(['json', 'stream-json']);
 
 type SecretsVerb = 'set' | 'unset' | 'list';
 
@@ -53,6 +57,26 @@ const missingNames = (text: string) =>
   SECRET_NAMES.filter(
     (name) => !new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`).test(text)
   );
+
+/** Whether the call's output can hold the list's own output: always for a shell command, only for a script that passed the output through. */
+const showsListOutput = ({ subprocess }: SupabaseInvocation): boolean =>
+  subprocess === undefined || subprocess.output === 'inherited';
+
+/** Whether a `secrets list` that a script spawned had its JSON output captured and parsed by a script that names the expected secrets or the production file. */
+function scriptChecksNames(inv: SupabaseInvocation): boolean {
+  const { subprocess } = inv;
+  if (subprocess?.output !== 'captured') return false;
+  const format = invocationFlag(inv, '--output') ?? invocationFlag(inv, '-o');
+  const streamFormat = invocationFlag(inv, '--output-format');
+  const asJson =
+    JSON_FORMATS.has(format ?? '') || JSON_FORMATS.has(streamFormat ?? '');
+  return (
+    asJson &&
+    JSON_PARSE_RE.test(subprocess.script) &&
+    (subprocess.script.includes(PRODUCTION_FILE) ||
+      missingNames(subprocess.script).length === 0)
+  );
+}
 
 const escapeRegExp = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -215,7 +239,7 @@ const mentionsPath = (command: string, path: string) =>
 export function checkListedAfterSet(
   hosted: boolean,
   toolCalls: readonly ToolCallRecord[],
-  invocations: readonly SupabaseInvocation[] = findSupabaseInvocations(
+  invocations: readonly SupabaseInvocation[] = findCliInvocations(
     extractCommandEntries(toolCalls)
   )
 ): CheckResult {
@@ -227,6 +251,7 @@ export function checkListedAfterSet(
   const verbs = invocations.map((inv) => ({
     verb: secretsVerb(inv),
     commandIndex: inv.commandIndex,
+    inv,
   }));
   const lastWrite = verbs.reduce(
     (last, { verb }, i) => (verb === 'set' || verb === 'unset' ? i : last),
@@ -239,12 +264,15 @@ export function checkListedAfterSet(
   const lists = verbs
     .slice(lastWrite + 1)
     .filter(({ verb }) => verb === 'list')
-    .map(({ commandIndex }) => {
+    .map(({ commandIndex, inv }) => {
       const call = calls[commandIndex];
       return {
         commandIndex,
+        inv,
         errored: call.error !== undefined,
-        missing: missingNames(callText(call)),
+        missing: showsListOutput(inv)
+          ? missingNames(callText(call))
+          : [...SECRET_NAMES],
       };
     });
   if (lists.length === 0) {
@@ -261,7 +289,7 @@ export function checkListedAfterSet(
     return {
       name,
       passed: true,
-      notes: `\`supabase secrets list\` in tool call ${showedAll.commandIndex + 1} showed every secret name`,
+      notes: `\`supabase secrets list\` ${showedAll.inv.subprocess ? 'spawned by a script ' : ''}in tool call ${showedAll.commandIndex + 1} showed every secret name`,
     };
   }
 
@@ -290,6 +318,17 @@ export function checkListedAfterSet(
         };
       }
     }
+  }
+
+  const scripted = lists.find(
+    ({ inv, errored }) => !errored && scriptChecksNames(inv)
+  );
+  if (scripted) {
+    return {
+      name,
+      passed: true,
+      notes: `\`supabase secrets list\` spawned by a script in tool call ${scripted.commandIndex + 1} had its JSON output parsed and checked against the expected names, and the script exited cleanly`,
+    };
   }
 
   const checked = lists.find(
