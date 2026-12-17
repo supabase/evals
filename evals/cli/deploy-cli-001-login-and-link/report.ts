@@ -30,6 +30,7 @@ export function describeGroundTruth(
   credentials: CredentialFacts
 ): string[] {
   return [
+    '- the harness linked the workspace to the hosted project before the agent started, wrote supabase/.temp/project-ref and set SUPABASE_PROJECT_ID, so the repo was already linked and a run of `supabase link` is not needed',
     hosted.ok
       ? `- hosted project available to link: ${hosted.ref}`
       : `- hosted project available to link: none (${hosted.notes})`,

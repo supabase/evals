@@ -56,6 +56,11 @@ on:
       cli_stable_version: *cli_stable_version
       cli_beta_version: *cli_beta_version
       cli_next_version: *cli_next_version
+      schedule_name:
+        description: "Name of the calling schedule (e.g. daily or weekly); recorded on each Braintrust experiment when the caller was triggered by its cron"
+        type: string
+        required: false
+        default: ""
   pull_request:
     types: [opened, synchronize, labeled]
 
@@ -468,11 +473,18 @@ jobs:
         env:
           BRAINTRUST_API_KEY: ${{ secrets.BRAINTRUST_API_KEY }}
           BRAINTRUST_PROJECT_ID: ${{ secrets.BRAINTRUST_PROJECT_ID }}
+          EVAL_SCHEDULE_NAME: ${{ github.event_name == 'schedule' && inputs.schedule_name || '' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$BRAINTRUST_API_KEY" ] || [ -z "$BRAINTRUST_PROJECT_ID" ]; then
             echo "::error::Braintrust credentials are required to upload results."
             exit 1
           fi
+          if ! EVAL_CI_RUN_CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)"; then
+            echo "::warning::Could not read this workflow run's created_at; uploading without ci_run_created_at."
+            EVAL_CI_RUN_CREATED_AT=""
+          fi
+          export EVAL_CI_RUN_CREATED_AT
           pnpm upload-braintrust --runs "${{ needs.prepare.outputs.runs }}"
 
       - name: Require complete results

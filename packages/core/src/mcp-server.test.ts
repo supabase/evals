@@ -11,7 +11,10 @@ import {
 } from 'vitest';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createPlatform } from '@supabase-evals/platform-lite';
+import {
+  createPlatform,
+  MCP_SERVER_VERSION,
+} from '@supabase-evals/platform-lite';
 import { rewriteLoopback } from './agents/shared.js';
 import {
   mkdirSync,
@@ -23,11 +26,7 @@ import {
 } from 'node:fs';
 import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
-import {
-  DEFAULT_MCP_REVISION,
-  platformLiteRuntime,
-  supabaseMcpServer,
-} from './index.js';
+import { platformLiteRuntime, supabaseMcpServer } from './index.js';
 import * as mcpHttpServer from './mcp-http-server.js';
 import * as mcpRevision from './mcp-revision.js';
 
@@ -129,34 +128,29 @@ describe('supabaseMcpServer().createConfig', () => {
     }
   });
 
-  it('defaults to the pinned MCP revision', async () => {
+  it.each([
+    ['platform-lite pin', undefined, MCP_SERVER_VERSION],
+    ['explicit version', '0.22.x', '0.22.x'],
+  ] as const)('launches the %s via npx', async (_, version, expected) => {
     clearEnv();
-    const build = vi.spyOn(mcpRevision, 'buildMcpRevision').mockResolvedValue({
-      entry: fixtureEntry,
-      root: fixtureDir,
-      commitSha: DEFAULT_MCP_REVISION,
-    });
-    const { launched, repoSources } = await launch();
-    expect(build).toHaveBeenCalledWith(DEFAULT_MCP_REVISION);
-    expect(launched.command).toBe(process.execPath);
-    expect(launched.args[0]).toBe(fixtureEntry);
-    expect(repoSources?.['supabase/mcp']?.revision).toBe(DEFAULT_MCP_REVISION);
-  });
-
-  it('launches a published version via npx', async () => {
-    clearEnv();
-    const build = vi.spyOn(mcpRevision, 'buildMcpRevision');
-    const { launched } = await launch(
-      { version: '0.22.0' },
+    const { launched, repoSources } = await launch(
+      { version },
       { apiUrl: 'http://api.test' }
     );
-    expect(build).not.toHaveBeenCalled();
+    expect(repoSources).toBeUndefined();
     expect(launched.command).toBe('npx');
     expect(launched.args.slice(0, 2)).toEqual([
       '-y',
-      '@supabase/mcp-server-supabase@0.22.0',
+      `@supabase/mcp-server-supabase@${expected}`,
     ]);
     expect(launched.args).toContain('--api-url');
+  });
+
+  it('prefers the local checkout over an explicit version', async () => {
+    vi.stubEnv('SUPABASE_MCP_REPO_PATH', fixtureDir);
+    const { launched } = await launch({ version: '0.22.0' });
+    expect(launched.command).toBe(process.execPath);
+    expect(launched.args[0]).toBe(fixtureEntry);
   });
 
   it('launches the built server from the configured repo root', async () => {

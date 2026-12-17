@@ -26,10 +26,7 @@ describe('readHostedFacts', () => {
 
     expect(facts.ok).toBe(false);
     if (facts.ok) return;
-    expect(facts.notes).toContain('CLI-2754');
-    expect(facts.notes).toContain(
-      'no hosted project in CI until the staging org lands'
-    );
+    expect(facts.notes).toContain('no hosted project is available');
   });
 
   it('treats an empty ref as no hosted project', () => {
@@ -42,19 +39,16 @@ describe('readHostedFacts', () => {
 describe('checkHostedProject', () => {
   it('passes when a hosted project is available', () => {
     expect(checkHostedProject(HOSTED_OK)).toMatchObject({
-      name: 'a hosted project is available to link',
+      name: 'a hosted project is available',
       passed: true,
     });
   });
 
-  it('fails and names CLI-2754 when the run has no hosted project', () => {
+  it('fails and says none is available when the run has no hosted project', () => {
     const check = checkHostedProject(readHostedFacts({}));
 
     expect(check).toMatchObject({ name: HOSTED_CHECK_NAME, passed: false });
-    expect(check.notes).toContain('CLI-2754');
-    expect(check.notes).toContain(
-      'no hosted project in CI until the staging org lands'
-    );
+    expect(check.notes).toContain('no hosted project is available');
   });
 
   it('carries the reason from the hosted facts into the notes', () => {

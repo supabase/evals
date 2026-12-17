@@ -76,7 +76,7 @@ export interface LocalStackRuntimeOptions {
    * (`search_docs`), since the other groups need a platform to talk to.
    */
   mcpFeatures?: string[];
-  /** MCP branch, tag, or full commit SHA. Defaults to DEFAULT_MCP_REVISION. SUPABASE_MCP_REPO_PATH takes precedence. */
+  /** Build this MCP branch, tag, or commit instead of the npm pin. SUPABASE_MCP_REPO_PATH takes precedence. */
   mcpRevision?: string;
   /**
    * Explicit MCP server map, keyed by name. When set it overrides the default

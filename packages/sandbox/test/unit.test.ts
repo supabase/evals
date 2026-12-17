@@ -17,6 +17,7 @@ import {
   buildServiceWrapperScript,
   buildSupabaseStartCommand,
   computeExcludedServices,
+  installSupabaseCli,
   startSupabaseProject,
 } from '../src/supabase.js';
 import {
@@ -651,6 +652,66 @@ describe('buildSupabaseStartCommand', () => {
     expect(excluded).not.toContain('kong');
     expect(excluded).not.toContain('postgrest');
     expect(excluded).toHaveLength(ALL_SUPABASE_SERVICES.length - 2);
+  });
+});
+
+describe('installSupabaseCli release path', () => {
+  function fakeSandbox(versionResult: {
+    ok: boolean;
+    stdout: string;
+    stderr: string;
+  }) {
+    const commands: string[] = [];
+    const sandbox = {
+      runShellAsRoot: async (command: string) => {
+        commands.push(command);
+        return command === '/usr/bin/supabase --version'
+          ? { exitCode: 0, ...versionResult }
+          : { ok: true, exitCode: 0, stdout: '', stderr: '' };
+      },
+    } as unknown as DockerSandbox;
+    return { sandbox, commands };
+  }
+
+  it('returns the version the installed binary reports', async () => {
+    const { sandbox, commands } = fakeSandbox({
+      ok: true,
+      stdout: '3.7.0-beta.9\n',
+      stderr: '',
+    });
+    await expect(installSupabaseCli(sandbox, '3.7.0')).resolves.toBe(
+      '3.7.0-beta.9'
+    );
+    expect(commands.at(-1)).toBe('/usr/bin/supabase --version');
+  });
+
+  it('throws when the binary prints no version', async () => {
+    const { sandbox } = fakeSandbox({ ok: true, stdout: '\n', stderr: '' });
+    await expect(installSupabaseCli(sandbox, '3.7.0')).rejects.toThrow(
+      'supabase --version failed after installing v3.7.0: no output'
+    );
+  });
+
+  it('throws when the binary prints something other than a plain version', async () => {
+    const { sandbox } = fakeSandbox({
+      ok: true,
+      stdout: 'v3.7.0\n',
+      stderr: '',
+    });
+    await expect(installSupabaseCli(sandbox, '3.7.0')).rejects.toThrow(
+      'supabase --version printed "v3.7.0" after installing v3.7.0'
+    );
+  });
+
+  it('names the requested version when the version command fails', async () => {
+    const { sandbox } = fakeSandbox({
+      ok: false,
+      stdout: '',
+      stderr: 'exec format error\n',
+    });
+    await expect(installSupabaseCli(sandbox, '3.7.0')).rejects.toThrow(
+      'supabase --version failed after installing v3.7.0: exec format error'
+    );
   });
 });
 

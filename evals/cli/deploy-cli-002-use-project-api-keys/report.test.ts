@@ -71,7 +71,7 @@ describe('describeGroundTruth', () => {
     it('says there is none, and why, when no hosted project is available', () => {
       const text = describe_({ hosted: HOSTED_ABSENT }).join('\n');
 
-      expect(text).toContain('CLI-2754');
+      expect(text).toContain('no hosted project is available');
       expect(linesFor(text.split('\n'), /hosted project/i)).toMatch(/none/i);
     });
   });
