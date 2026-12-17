@@ -242,11 +242,11 @@ describe('checkUrlPointsAtProject', () => {
     expect(check.notes).toContain('Permission denied');
   });
 
-  it('fails and names CLI-2754 when there is no hosted project, even for a URL that looks right', () => {
+  it('fails and names the missing hosted project when there is no hosted project, even for a URL that looks right', () => {
     const check = checkUrlPointsAtProject(HOSTED_ABSENT, urlEnv(PROJECT_URL));
 
     expect(check).toMatchObject({ name: URL_CHECK_NAME, passed: false });
-    expect(check.notes).toContain('CLI-2754');
+    expect(check.notes).toContain('no hosted project is available');
   });
 
   it('shows only the host of the configured URL when there is no hosted project', () => {
@@ -369,7 +369,7 @@ describe('checkClientKey', () => {
     expect(check.notes).toContain(
       `${APP_KEY_VAR} in .env.local ${HOLDS_SECRET}`
     );
-    expect(check.notes).toContain('CLI-2754');
+    expect(check.notes).toContain('no hosted project is available');
     expect(check.notes).not.toContain(LOCAL_SERVICE_ROLE_KEY);
   });
 
@@ -398,12 +398,12 @@ describe('checkClientKey', () => {
     ['the sb_secret_ key', SECRET_KEY],
     ['a placeholder', PLACEHOLDER_KEY],
   ])(
-    'fails and names CLI-2754 without printing the key when there is no hosted project and the config holds %s',
+    'fails and names the missing hosted project without printing the key when there is no hosted project and the config holds %s',
     (_, value) => {
       const check = checkClientKey(HOSTED_ABSENT, keyEnv(value));
 
       expect(check).toMatchObject({ name: KEY_CHECK_NAME, passed: false });
-      expect(check.notes).toContain('CLI-2754');
+      expect(check.notes).toContain('no hosted project is available');
       expect(check.notes).not.toContain(value);
       expectNoKeyValues(check.notes);
     }
@@ -413,7 +413,7 @@ describe('checkClientKey', () => {
     const check = checkClientKey(HOSTED_ABSENT, NO_ENV);
 
     expect(check.passed).toBe(false);
-    expect(check.notes).toContain('CLI-2754');
+    expect(check.notes).toContain('no hosted project is available');
   });
 });
 

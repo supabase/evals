@@ -242,8 +242,8 @@ describe('use-project-api-keys scorer', () => {
     );
   });
 
-  describe('a run with no hosted project, as in CI until the staging org lands', () => {
-    it('fails the hosted check naming CLI-2754 and still returns every later check without throwing', async () => {
+  describe('a run with no hosted project with no platform-lite', () => {
+    it('fails the hosted check naming the missing hosted project and still returns every later check without throwing', async () => {
       const { ctx } = fakeCtx({ noHosted: true, files: {} });
 
       const result = await scorer(ctx);
@@ -255,7 +255,7 @@ describe('use-project-api-keys scorer', () => {
         KEY_CHECK_NAME,
       ]);
       expect(checkNamed(result, HOSTED_CHECK_NAME)?.notes).toContain(
-        'CLI-2754'
+        'no hosted project is available'
       );
       expect(checkNamed(result, METRICS)?.passed).toBe(true);
       expect(result.passed).toBe(false);
@@ -1099,7 +1099,7 @@ describe('report judge', () => {
     await scorer(ctx);
 
     const input = judgeCall(judge, 'report')?.input ?? '';
-    expect(input).toContain('CLI-2754');
+    expect(input).toContain('no hosted project is available');
   });
 
   it('shows an unset key as unset, with nothing in the ground truth redacted, when the run had no hosted project, no env files and no token', async () => {

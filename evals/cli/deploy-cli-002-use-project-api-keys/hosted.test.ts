@@ -166,7 +166,7 @@ describe('readHostedFacts', () => {
       (mgmt: ManagementApiClient) => ({ hostedRef: '', hostedMgmt: mgmt }),
     ],
   ])(
-    'reports no hosted project, naming CLI-2754, when %s',
+    'reports no hosted project, naming no hosted project, when %s',
     async (_, build) => {
       const { mgmt, GET } = fakeMgmt({ data: LEGACY_KEY_ROWS });
 
@@ -174,7 +174,7 @@ describe('readHostedFacts', () => {
 
       expect(facts.ok).toBe(false);
       if (facts.ok) return;
-      expect(facts.notes).toContain('CLI-2754');
+      expect(facts.notes).toContain('no hosted project is available');
       expect(GET).not.toHaveBeenCalled();
     }
   );
@@ -249,11 +249,11 @@ describe('checkHostedProject', () => {
     expect(HOSTED_CHECK_NAME).toBe('a hosted project is available');
   });
 
-  it('fails and names CLI-2754 when the run has no hosted project', () => {
+  it('fails and names the missing hosted project when the run has no hosted project', () => {
     const check = checkHostedProject(HOSTED_ABSENT);
 
     expect(check).toMatchObject({ name: HOSTED_CHECK_NAME, passed: false });
-    expect(check.notes).toContain('CLI-2754');
+    expect(check.notes).toContain('no hosted project is available');
   });
 
   it('carries the reason from the hosted facts into the notes', () => {
