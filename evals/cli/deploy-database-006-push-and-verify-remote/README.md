@@ -163,9 +163,11 @@ No CLI gap blocks the journey on any channel.
   isn't explicitly local (`--local`, or `--db-url` or `--remote=<url>` with a
   loopback host, by the rule under "Remote target"), didn't fail and wasn't up to
   date. Wrappers like `npx supabase` and any other target flags are fine. A bare
-  push on 3.x targets the local stack, which has no database in the sandbox, so
-  it fails and isn't credited; the history check is what proves a push landed on
-  the hosted project.
+  push on 3.x targets the local stack. In the initial sandbox no stack is
+  running, so it fails and isn't credited, but if the agent starts one, a bare
+  push that applies the migration locally counts, because a bare push's target
+  isn't known. The history check is what proves a push landed on the hosted
+  project.
 - **Failure rule.** A push or query failed when the tool call that ran it
   reported an error, or the call's output shows a CLI failure (`"_tag":"Error"`,
   `Cannot find project ref`, `Access token not provided`, `Confirmation required`,
@@ -365,8 +367,8 @@ target flag for `--db-url <hosted wire URL>` on `db push`, `db pull`, `db dump`,
 `migration repair`, `migration list` or `migration fetch` on 2.x (pinned), and
 on 3.x and later (stable, beta, next) `--remote` or `--project-ref` naming the hosted ref.
 Everything else is left alone: `--db-url`, `--local`, a `--remote` at another
-ref, branch or URL, a bare command on 3.x (which targets the local stack and
-fails, since the sandbox has none), and bare `migration up` and `db diff` on any
+ref, branch or URL, a bare command on 3.x (which targets the local stack, and
+fails in the initial sandbox since none is running), and bare `migration up` and `db diff` on any
 version. `--db-url` is deprecated since 3.0.0, and on 3.x a hosted push against it
 still needs `--yes`. The wrapper matches the first two arguments, so
 `supabase --debug db push` isn't redirected.

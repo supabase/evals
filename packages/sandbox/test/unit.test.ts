@@ -585,6 +585,18 @@ describe('buildServiceWrapperScript', () => {
           ['migration', 'repair', '20240101000000', ...db],
         ],
         [
+          ['db', 'pull', 'init', '--remote', ref],
+          ['db', 'pull', 'init', ...db],
+        ],
+        [
+          ['db', 'pull', '--remote', ref, 'init'],
+          ['db', 'pull', 'init', ...db],
+        ],
+        [
+          ['db', 'pull', 'init', '--schema', 'public', '--remote', ref],
+          ['db', 'pull', 'init', '--schema', 'public', ...db],
+        ],
+        [
           ['db', 'push', '--project-ref', ref],
           ['db', 'push', ...db],
         ],
@@ -604,6 +616,7 @@ describe('buildServiceWrapperScript', () => {
         ['db', 'push', '--project-ref', 'otherref'],
         ['db', 'push', '--project-ref=otherref'],
         ['db', 'push', '--remote', '--db-url', 'postgresql://other/db'],
+        ['db', 'pull', 'init', '--remote', 'otherref'],
       ])('leaves %j untouched', (...args) => {
         expect(v3()(...args)).toEqual(args);
       });
