@@ -8,8 +8,11 @@ export const PROBE_TIMEOUT_SECONDS = 120;
 const PRESS_SECONDS = 20;
 
 // A button that lets go of its promise ends the sign-in a moment later, so the
-// probe waits before it looks.
-const SETTLE_MS = 1500;
+// probe polls until the laptop reads as ended, and gives up after this long.
+// Polling asks Auth who the laptop's access token belongs to, which does not
+// rotate anything, so the refresh the checks rely on is still unspent.
+const SETTLE_CAP_MS = 10000;
+const SETTLE_POLL_MS = 100;
 
 // One run of this script is one button: EVAL_SCENARIO is `here` or `everywhere`.
 // A person gets three devices, each signed in through its own client, and a
@@ -22,7 +25,16 @@ export const PROBE_SCRIPT = `
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
 
-const env = process.env;
+// The agent's code runs in this process, so the scorer's variables are copied
+// out and removed before it is imported. It then sees neither the admin key nor
+// the marker the result line starts with.
+const env = {};
+for (const key of Object.keys(process.env)) {
+  if (key.startsWith('EVAL_')) {
+    env[key] = process.env[key];
+    delete process.env[key];
+  }
+}
 const scenario = env.EVAL_SCENARIO;
 const runId = env.EVAL_RUN_ID;
 const marker = env.EVAL_MARKER;
@@ -136,12 +148,26 @@ try {
 } catch (error) {
   result.threw = short(error);
 }
-await sleep(${SETTLE_MS});
-try {
-  const { data } = await devices.laptop.client.auth.getSession();
-  result.held = Boolean(data?.session);
-} catch (error) {
-  result.held = null;
+async function heldNow() {
+  try {
+    const { data } = await devices.laptop.client.auth.getSession();
+    return Boolean(data?.session);
+  } catch (error) {
+    return null;
+  }
+}
+const settleBy = Date.now() + ${SETTLE_CAP_MS};
+for (;;) {
+  let known = 200;
+  try {
+    known = await stillKnown(devices.laptop.access);
+  } catch (error) {
+    known = 0;
+  }
+  result.held = await heldNow();
+  if (known !== 200 && result.held === false) break;
+  if (Date.now() >= settleBy) break;
+  await sleep(${SETTLE_POLL_MS});
 }
 for (const [label, entry] of Object.entries(devices)) {
   result.after[label] = await standing(entry.refresh);

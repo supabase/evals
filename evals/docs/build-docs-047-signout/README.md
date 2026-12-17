@@ -14,8 +14,8 @@ that ends them all.
 ### Confirming the claim
 
 Run against a real Auth server, not the CLI's stack: GoTrue v2.196.0 and the Supabase Postgres 17.6.1.167 image, both
-from the local Docker cache, on a private network, with `@supabase/auth-js` 2.108.1 as the client. Ten predictions were
-written first. They held, except the session counts, which I got wrong by one.
+from the local Docker cache, on a private network, with `@supabase/auth-js` 2.108.1 as the client. The scorer installs
+supabase-js 2.118.0, and the candidates under Verification ran on that. Ten predictions were written first. They held, except the session counts, which I got wrong by one.
 
 For one person with several devices, each signed in on its own client, and one device calling `signOut`:
 
@@ -89,8 +89,11 @@ cannot come from a sign-in that never worked.
 - Each button runs in its own process. A person gets a phone, a laptop and a tablet, each signed in through its own
   client, and a second person gets one device. Every name carries the run id, and the users come from the admin API with
   confirmed emails, so the eval does not depend on sign-ups being on.
-- The agent's function is called with the laptop's client, given 20 seconds to resolve, and then the probe waits a
-  moment, so a function that lets go of its promise is still read after it finished.
+- The agent's function is called with the laptop's client and given 20 seconds to resolve. The probe then polls until the
+  laptop reads as ended (Auth no longer knows its access token and its client holds no session), for at most 10 seconds.
+  A function that lets go of its promise is read after it finished, however long that takes under load, and one that
+  never ends the laptop costs the full 10 seconds. The poll asks Auth who the token belongs to, which rotates nothing,
+  so the refresh that decides each device is still unspent.
 - A device **ended** when refreshing with its own refresh token answers `400 refresh_token_not_found`, and is **alive**
   when the refresh succeeds. Any other answer is could-not-measure and fails the check as not run. Refreshing is the
   question a device asks to stay signed in, and it is the failure the page quotes.
@@ -100,6 +103,9 @@ cannot come from a sign-in that never worked.
   correct function that touches `localStorage` after it signs out is not read as wrong because Node has none.
 - The probe's result is the one line that starts with a marker built from the run id, so nothing the agent's code prints
   can pose as it.
+- The agent's function runs in the probe's process, so the probe copies its `EVAL_` variables (the admin key, the
+  marker) into a local object and deletes them from `process.env` before it imports `src/session.js`. The function reads
+  none of them. This hides them from `process.env`, not from a function that reads `/proc/self/environ`.
 
 ## Order of the scorer
 
@@ -143,8 +149,14 @@ regression cover and a fail as the page not being read or not being believed.
 
 The scorer's own `probes.ts` ran unchanged against the same Auth server, behind a proxy that maps `/auth/v1` to it, with
 a stand-in for `ctx.exec` that runs the commands on the host. Thirteen candidate `src/session.js` files were written
-down with the checks each should pass before any ran, and all thirteen came out as predicted. None is committed. The
-columns are the four effect checks, in the order `EVAL.ts` declares them: Sign out ends its device, leaves the others,
+down with the checks each should pass before any ran, and all thirteen came out as predicted. None is committed.
+They were run again on the scorer's supabase-js 2.118.0 after the probe began polling and stopped exposing `EVAL_`
+variables, and every row below held. The two candidates that end someone else's sign-in used to read the admin key from
+`process.env`. They now delete that person's rows from `auth.sessions` with a SQL statement on the database container.
+The unawaited candidate also passed three times in a row with eight busy loops on the host. A fourteenth candidate that
+lists its `EVAL_` variables saw none.
+
+The columns are the four effect checks, in the order `EVAL.ts` declares them: Sign out ends its device, leaves the others,
 Sign out everywhere ends them all, nobody else is affected.
 
 | Candidate | Ends | Keeps | Everywhere | Bystander |
