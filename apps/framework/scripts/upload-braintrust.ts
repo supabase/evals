@@ -530,6 +530,15 @@ export interface SpanSink {
   end(args?: { endTime?: number }): unknown;
 }
 
+function agentStart(row: Pick<PendingRow, 'startTime' | 'mcpTrace'>) {
+  return row.mcpTrace?.length
+    ? Math.min(
+        row.startTime ?? Infinity,
+        ...row.mcpTrace.map((rpc) => rpc.start / 1000)
+      )
+    : row.startTime;
+}
+
 function logMcpTrace(parent: SpanSink, trace: McpTrace) {
   const group = parent.startSpan({
     name: 'MCP (JSON-RPC)',
@@ -572,7 +581,7 @@ function logMcpTrace(parent: SpanSink, trace: McpTrace) {
 /**
  * Mirrors Braintrust's Claude Code tracing under the Eval() `task` span: one
  * LLM span per model request, with its tool calls as siblings, and the score
- * span as a sibling of `task`. Each LLM span's input is the conversation so
+ * span as a sibling of `agent`. Each LLM span's input is the conversation so
  * far, which is what the Thread view renders.
  * https://github.com/braintrustdata/braintrust-coding-agent-plugins/blob/c0346dcdb16ae9f136b3abf83efb6458191f9300/bt-daemon/src/translate/claude.rs#L1173-L1300
  * https://github.com/braintrustdata/braintrust-spec/blob/b068e39112e081e45b6070e035877f1e2e83f9b7/skills/instrumentation-spec/references/features/eval-spans.md#trace-shape
@@ -584,14 +593,16 @@ function logMcpTrace(parent: SpanSink, trace: McpTrace) {
  * https://github.com/braintrustdata/braintrust-coding-agent-plugins/blob/c0346dcdb16ae9f136b3abf83efb6458191f9300/bt-daemon/src/translate/codex.rs#L929-L932
  *
  *   eval                      0s → 50s
- *   ├─ setup                  0s → 2s   CLI boot until it records the prompt
- *   ├─ task                   2s → 38s
- *   │  ├─ llm (text + Skill)  2s → 4s
- *   │  ├─ Skill               4s → 5s
- *   │  ├─ llm (Bash only)     5s → 8s
- *   │  ├─ Bash                8s → 31s
- *   │  └─ llm (text)         31s → 38s
- *   ├─ teardown              38s → 40s  CLI exit until `agent.run()` returns
+ *   ├─ agent                  0s → 40s
+ *   │  ├─ setup               0s → 2s   CLI boot until it records the prompt
+ *   │  ├─ MCP (JSON-RPC)      1s → 31s  discovery and tool calls
+ *   │  ├─ task                2s → 38s
+ *   │  │  ├─ llm              2s → 4s
+ *   │  │  ├─ Skill            4s → 5s
+ *   │  │  ├─ llm              5s → 8s
+ *   │  │  ├─ Bash             8s → 31s
+ *   │  │  └─ llm             31s → 38s
+ *   │  └─ teardown           38s → 40s  CLI exit until `agent.run()` returns
  *   └─ passed (score)        40s → 50s  workspace export, checks, judges
  *      └─ gpt-6-sol (llm)    44s → 48s  one per judge call
  *
@@ -622,7 +633,11 @@ export function logTranscript(
     | 'scoringEndTime'
   >
 ): void {
-  if (row.mcpTrace?.length) logMcpTrace(parent, row.mcpTrace);
+  const agent = parent.startSpan({
+    name: 'agent',
+    type: 'function',
+    startTime: agentStart(row),
+  });
   const [first] = row.transcript;
   const promptTime =
     row.promptTime ??
@@ -639,15 +654,16 @@ export function logTranscript(
           firstTime ?? Infinity
         );
   if (row.startTime !== undefined && setupEnd !== undefined) {
-    const setup = parent.startSpan({
+    const setup = agent.startSpan({
       name: 'setup',
       type: 'task',
       startTime: row.startTime,
     });
     setup.end({ endTime: setupEnd });
   }
+  if (row.mcpTrace?.length) logMcpTrace(agent, row.mcpTrace);
   const taskStart = setupEnd ?? row.startTime;
-  const task = parent.startSpan({
+  const task = agent.startSpan({
     name: 'task',
     type: 'task',
     startTime: taskStart,
@@ -794,17 +810,21 @@ export function logTranscript(
   }
   task.end({ endTime: latestTime });
 
-  const agentEnd = latest(latestTime, row.agentEndTime);
+  const mcpEnd = row.mcpTrace?.length
+    ? Math.max(...row.mcpTrace.map((rpc) => rpc.end)) / 1000
+    : undefined;
+  const agentEnd = latest(latest(latestTime, row.agentEndTime), mcpEnd);
   if (row.agentEndTime !== undefined) {
-    const teardown = parent.startSpan({
+    const teardown = agent.startSpan({
       name: 'teardown',
       type: 'task',
       startTime: latestTime,
     });
     teardown.end({ endTime: agentEnd });
   }
+  agent.end({ endTime: agentEnd });
   const scoreStart =
-    row.agentEndTime === undefined ? (row.endTime ?? latestTime) : agentEnd;
+    row.agentEndTime === undefined ? latest(row.endTime, agentEnd) : agentEnd;
   // `purpose: 'scorer'` keeps judge cost out of Braintrust's preset cost charts.
   // https://braintrust.dev/docs/kb/total-llm-cost-preset-requirements#what-is-happening
   const scorer = parent.startSpan({
@@ -919,12 +939,7 @@ async function main() {
     });
 
     for (const row of rows) {
-      const startTime = row.mcpTrace?.length
-        ? Math.min(
-            row.startTime ?? Infinity,
-            ...row.mcpTrace.map((rpc) => rpc.start / 1000)
-          )
-        : row.startTime;
+      const startTime = agentStart(row);
       const root = bt.startSpan({
         name: row.evalId,
         type: 'eval',

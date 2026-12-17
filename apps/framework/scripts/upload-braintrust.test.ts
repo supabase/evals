@@ -293,7 +293,15 @@ describe('logTranscript', () => {
         },
       ],
     });
-    expect(root.children[0]).toMatchObject({
+    const [agent, score] = root.children;
+    expect(agent).toMatchObject({
+      name: 'agent',
+      type: 'function',
+      start: 1,
+      end: 1.4,
+    });
+    expect(score.name).toBe('passed');
+    expect(agent.children[0]).toMatchObject({
       name: 'MCP (JSON-RPC)',
       type: 'task',
       start: 1,
@@ -310,7 +318,10 @@ describe('logTranscript', () => {
         { name: 'tools/call get_cost', type: 'tool', start: 1.2, end: 1.4 },
       ],
     });
-    expect(root.children[1].children[0]).toMatchObject({ name: 'm', input });
+    expect(agent.children[1]).toMatchObject({
+      name: 'task',
+      children: [{ name: 'm', input }],
+    });
   });
 
   it('logs back-to-back LLM spans per request, with teardown and score after task', () => {
@@ -404,24 +415,30 @@ describe('logTranscript', () => {
     const bashResult = { role: 'tool', tool_call_id: 't2', content: 'ok' };
     expect(root.children).toEqual([
       span(
-        'task',
-        'task',
+        'function',
+        'agent',
         0,
-        38,
-        {
-          ...span('llm', 'm', 0, 4),
-          input: [prompt],
-          metrics: { prompt_tokens: 10, completion_tokens: 2, tokens: 12 },
-        },
-        span('tool', 'Skill', 4, 5),
-        { ...span('llm', 'm', 5, 8), input: [prompt, first, skillResult] },
-        span('tool', 'Bash', 8, 31),
-        {
-          ...span('llm', 'm', 31, 38),
-          input: [prompt, first, skillResult, second, bashResult],
-        }
+        40,
+        span(
+          'task',
+          'task',
+          0,
+          38,
+          {
+            ...span('llm', 'm', 0, 4),
+            input: [prompt],
+            metrics: { prompt_tokens: 10, completion_tokens: 2, tokens: 12 },
+          },
+          span('tool', 'Skill', 4, 5),
+          { ...span('llm', 'm', 5, 8), input: [prompt, first, skillResult] },
+          span('tool', 'Bash', 8, 31),
+          {
+            ...span('llm', 'm', 31, 38),
+            input: [prompt, first, skillResult, second, bashResult],
+          }
+        ),
+        span('task', 'teardown', 38, 40)
       ),
-      span('task', 'teardown', 38, 40),
       span('score', 'passed', 40, 50),
     ]);
   });
@@ -450,14 +467,17 @@ describe('logTranscript', () => {
       ],
     });
     expect(
-      root.children.map(({ name, start, end }) => [name, start, end])
+      root.children[0].children.map(({ name, start, end }) => [
+        name,
+        start,
+        end,
+      ])
     ).toEqual([
       ['setup', 100, at],
       ['task', at, 108],
       ['teardown', 108, 110],
-      ['passed', 110, 120],
     ]);
-    expect(root.children[1]?.children[0]).toMatchObject({
+    expect(root.children[0].children[1]?.children[0]).toMatchObject({
       name: 'm',
       start: at,
       end: 108,
@@ -498,7 +518,7 @@ describe('logTranscript', () => {
       ],
     });
     expect(
-      root.children[0]?.children.map(({ name, start, end }) => [
+      root.children[0].children[0]?.children.map(({ name, start, end }) => [
         name,
         start,
         end,
@@ -531,14 +551,17 @@ describe('logTranscript', () => {
       ],
     });
     expect(
-      root.children.map(({ name, start, end }) => [name, start, end])
+      root.children[0].children.map(({ name, start, end }) => [
+        name,
+        start,
+        end,
+      ])
     ).toEqual([
       ['setup', 100, 103],
       ['task', 103, 108],
       ['teardown', 108, 110],
-      ['passed', 110, 120],
     ]);
-    expect(root.children[1]?.children.map((c) => c.name)).toEqual([
+    expect(root.children[0].children[1]?.children.map((c) => c.name)).toEqual([
       'system',
       'assistant',
     ]);
@@ -562,7 +585,7 @@ describe('logTranscript', () => {
     expect(
       root.children.map(({ name, start, end }) => [name, start, end])
     ).toEqual([
-      ['task', 100, 104],
+      ['agent', 100, 104],
       ['passed', 170, 170],
     ]);
   });
