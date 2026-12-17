@@ -199,7 +199,7 @@ The eval is listed in `PARKED_HOSTED_EVAL_IDS` in `experiments/cli/lib/skip.ts`,
 
 The harness also has to:
 
-- keep `link <branch>` from rewriting the project ref that `db push` reads, so a push after linking the branch can't reach production
+- make `db push` use the branch's ref and connection after `supabase link <branch>`. Today the harness sets the parent's `SUPABASE_PROJECT_ID`, which outranks the project-ref file that `link <branch>` writes, and the CLI wrapper can inject the parent's pooler URL (`packages/sandbox/src/supabase.ts`), so linking the branch and then pushing would reach the parent project
 - give each run its own project, because branch freshness can't separate concurrent runs on one project
 
 ## Known limitations

@@ -57,7 +57,7 @@ describe('readHostedFacts', () => {
 
   it('says the eval needs a hosted project', () => {
     expect(NO_HOSTED_PROJECT).toContain('hostedProject: true');
-    expect(NO_HOSTED_PROJECT).toContain('hostedProject: true');
+    expect(NO_HOSTED_PROJECT).toContain('no hosted project');
   });
 });
 

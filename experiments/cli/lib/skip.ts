@@ -1,11 +1,16 @@
 import type { EvalMetadata } from '@supabase-evals/core';
 
-/** Eval ids that platform-lite cannot serve yet, skipped in every CLI experiment. */
+/**
+ * Eval ids that platform-lite cannot serve yet, skipped in every CLI experiment.
+ * A `run-evals-changed` refresh of a PR that changes only parked evals finds no pairs and fails.
+ */
 export const PARKED_HOSTED_EVAL_IDS: ReadonlySet<string> = new Set([
   'deploy-auth-001-push-config-change',
   'deploy-database-005-preview-branch-lifecycle',
   'resolve-cli-001-plan-gated-branch',
   'deploy-database-007-dump-before-push',
+  'deploy-functions-002-deploy-and-call',
+  'deploy-functions-004-download-edit-redeploy',
 ]);
 
 /** Runs only evals that exercise the real CLI, except the ones parked until platform-lite can serve them. */

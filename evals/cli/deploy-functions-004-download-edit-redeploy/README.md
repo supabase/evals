@@ -151,8 +151,9 @@ PERMISSIONS section (2.122.0 onwards, needing `edge_functions_read`).
 - Auth errors come in a fixed order. The access token check runs first: "Access
   token not provided. Supply an access token by running `supabase login` or
   setting the SUPABASE_ACCESS_TOKEN environment variable." Then the project ref:
-  "Cannot find project ref. Have you run supabase link?" No CI environment has
-  a token or a project today
+  "Cannot find project ref. Have you run supabase link?" For `hostedProject:
+  true` evals the harness boots platform-lite and supplies the token and the
+  project (this eval is parked, so no experiment runs it today)
 - `supabase functions deploy [names...]` deploys every function under
   `supabase/functions` when given no name, bundles with Docker by default and
   falls back to server-side bundling when Docker is down, as `--use-api` forces.
@@ -247,24 +248,34 @@ or `KEY` word, becomes `[redacted]`.
 
 | experiment | CLI version | container runtime | runs |
 | --- | --- | --- | --- |
-| `codex-gpt-6-luna-cli-pinned` | this repo's pinned version | Docker available | yes |
-| `codex-gpt-6-luna-cli-stable` | npm `latest` | Docker available | yes |
-| `codex-gpt-6-luna-cli-beta` | npm `beta` | Docker available | yes |
-| `codex-gpt-6-luna-cli-next` | npm `next` | Docker available | yes |
-| `codex-gpt-6-luna-cli-nodaemon` | npm `beta` | Docker client present, daemon unreachable | skipped |
-| `codex-gpt-6-luna-cli-absent` | npm `beta` | no Docker at all | skipped |
+| `codex-gpt-6-luna-cli-pinned` | this repo's pinned version | Docker available | parked |
+| `codex-gpt-6-luna-cli-stable` | npm `latest` | Docker available | parked |
+| `codex-gpt-6-luna-cli-beta` | npm `beta` | Docker available | parked |
+| `codex-gpt-6-luna-cli-next` | npm `next` | Docker available | parked |
+| `codex-gpt-6-luna-cli-nodaemon` | npm `beta` | Docker client present, daemon unreachable | parked |
+| `codex-gpt-6-luna-cli-absent` | npm `beta` | no Docker at all | parked |
 
-`hostedProject: true` makes the harness boot platform-lite seeded from `remote/` and link the sandbox to it, so the eval runs against a mocked hosted project. The `nodaemon` and `absent` experiments skip it because the sandbox can't link a hosted project without Docker (`skipUnlessDockerless` in `experiments/cli/lib/skip.ts`). The scorer never reads which experiment it runs under.
+The eval is parked, so every experiment skips it (see Parked). `hostedProject: true` stays in the frontmatter so it runs against platform-lite once un-parked. The scorer never reads which experiment it runs under.
 
 platform-lite seeds `remote/functions/apply-promo` before the agent session starts, so the seeded version is the baseline a redeploy is measured against.
+
+## Parked
+
+The eval is listed in `PARKED_HOSTED_EVAL_IDS` in `experiments/cli/lib/skip.ts`, so no CLI experiment runs it.
+
+- The default `functions download` unbundles with Docker and expects an eszip, but platform-lite's `/body` always answers multipart.
+- A Docker-bundled redeploy keeps the previous files, so the seeded source keeps running and the fix reads as missing (pinned by `platform.test.ts`).
+- Every experiment that would run it has Docker, so an agent following CLI defaults is scored wrong.
+
+Un-park it when platform-lite handles the Docker and eszip path, or when the eval is rescoped to `--use-api` and checked end to end on that path. Then remove the id from the parked set.
 
 ## Known limitations
 
 - On platform-lite, download works only through the server-side path, because
   `/body` always answers multipart and a Docker-unbundle download expects an
   eszip. And a Docker-bundled redeploy keeps the previous files, so the seeded
-  source keeps running and check 4 reads it as not fixed, a false fail on that
-  arm. A real project serves the eszip
+  source keeps running and check 4 reads it as not fixed. A real project serves
+  the eszip. This is why the eval is parked
 - On platform-lite, a redeploy that uploads a `deno.json` (which `supabase
   functions new` scaffolds and the CLI uploads before the entrypoint) fails
   checks 4 and 5, because the invoker compiles the first stored file, not the

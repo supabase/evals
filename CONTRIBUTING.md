@@ -176,8 +176,8 @@ The CLI team owns `evals/cli/` and its results. CLI evals run on `codex-gpt-6-lu
 
 Which evals each arm picks up:
 
-- **pinned, stable, beta, next** run every `interface: cli` eval, including `hostedProject: true` ones, which link platform-lite. Evals that platform-lite can't serve yet are parked in `experiments/cli/lib/skip.ts`. The `<model>-cli-{stable,next}` matrix arms pick up the same evals as `stable` and `next`.
-- **nodaemon, absent** require `needsDocker: false` and a stopped stack. Set `startLocalStack: false` if the harness installs the CLI. These experiments cannot link a hosted project, so they skip `hostedProject: true` evals.
+- **pinned, stable, beta, next** run every `interface: cli` eval that isn't `hostedProject: true`. The `<model>-cli-{stable,next}` matrix arms pick up the same evals as `stable` and `next`.
+- **nodaemon, absent** require `needsDocker: false` and a stopped stack. Set `startLocalStack: false` if the harness installs the CLI. These experiments cannot link a hosted project.
 
 Common workflows:
 

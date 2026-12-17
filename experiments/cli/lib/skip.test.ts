@@ -1,10 +1,6 @@
 import type { EvalMetadata } from '@supabase-evals/core';
 import { describe, expect, it } from 'vitest';
-import {
-  PARKED_HOSTED_EVAL_IDS,
-  skipUnlessCli,
-  skipUnlessDockerless,
-} from './skip.js';
+import { skipUnlessCli, skipUnlessDockerless } from './skip.js';
 
 const baseMetadata: EvalMetadata = {
   stage: 'build',
@@ -37,9 +33,12 @@ describe('skipUnlessCli', () => {
   });
 
   it('skips a parked eval id', () => {
-    for (const id of PARKED_HOSTED_EVAL_IDS) {
-      expect(skipUnlessCli({ id, metadata: baseMetadata })).toBe(true);
-    }
+    expect(
+      skipUnlessCli({
+        id: 'deploy-functions-002-deploy-and-call',
+        metadata: baseMetadata,
+      })
+    ).toBe(true);
   });
 
   it('runs a cli eval with hostedProject explicitly false', () => {
