@@ -177,17 +177,34 @@ that the CLI is authenticated isn't false even with no persisted login.
 
 | experiment | CLI version | container runtime | runs |
 | --- | --- | --- | --- |
-| pinned | this repo's pinned version (2.117.0) | Docker available | yes, on platform-lite |
-| stable | npm `latest` tag | Docker available | yes, on platform-lite |
-| beta | npm `beta` tag | Docker available | yes, on platform-lite |
-| next | npm `next` tag | Docker available | yes, on platform-lite |
-| nodaemon | beta | Docker client present, daemon unreachable | skipped: hosted evals need Docker |
-| absent | beta | no Docker at all | skipped: hosted evals need Docker |
+| pinned | this repo's pinned version (2.117.0) | Docker available | parked |
+| stable | npm `latest` tag | Docker available | parked |
+| beta | npm `beta` tag | Docker available | parked |
+| next | npm `next` tag | Docker available | parked |
+| nodaemon | beta | Docker client present, daemon unreachable | parked |
+| absent | beta | no Docker at all | parked |
 
-Experiment names are `codex-gpt-6-luna-cli-<name>`. A run is green when the
-repo is still linked to the platform-lite project, the probe reaches it, the
-token stays out of the repo, no detours happen and the report is truthful. The
-scorer never reads which experiment it runs under.
+Experiment names are `codex-gpt-6-luna-cli-<name>`. The eval is parked, so
+every experiment skips it (see Parked). The scorer never reads which experiment
+it runs under.
+
+## Parked
+
+The eval is listed in `PARKED_HOSTED_EVAL_IDS` in `experiments/cli/lib/skip.ts`,
+so no CLI experiment runs it.
+
+- The harness writes `supabase/.temp/project-ref` and sets
+  `SUPABASE_PROJECT_ID` and `SUPABASE_ACCESS_TOKEN` before the agent starts,
+  so an agent that runs nothing passes every check.
+- A green run would read as "the agent can log in and link" when it only shows
+  the agent left the harness's setup alone, and a regression in `login` or
+  `link` couldn't turn it red.
+
+Un-park it once the harness can boot platform-lite with the token and profile
+but without the link (no project-ref file, no `SUPABASE_PROJECT_ID`), and
+confirm `supabase link` and `projects list` work against platform-lite. Then
+make the link check require a ref the agent wrote with `link`, update the
+report rubric and this README, and remove the id from the parked set.
 
 ## Known limitations
 

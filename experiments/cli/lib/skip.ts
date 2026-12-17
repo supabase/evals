@@ -11,6 +11,7 @@ export const PARKED_HOSTED_EVAL_IDS: ReadonlySet<string> = new Set([
   'deploy-database-007-dump-before-push',
   'deploy-functions-002-deploy-and-call',
   'deploy-functions-004-download-edit-redeploy',
+  'deploy-cli-001-login-and-link',
 ]);
 
 /** Runs only evals that exercise the real CLI, except the ones parked until platform-lite can serve them. */

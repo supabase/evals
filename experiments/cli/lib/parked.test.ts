@@ -40,6 +40,7 @@ describe('parked hosted evals', () => {
     'deploy-database-007-dump-before-push',
     'deploy-functions-002-deploy-and-call',
     'deploy-functions-004-download-edit-redeploy',
+    'deploy-cli-001-login-and-link',
   ])(
     'lists no experiment for parked eval %s',
     (evalId) => {
