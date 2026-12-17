@@ -65,11 +65,12 @@ team would say it. The seed may carry the vocabulary, and `confirm.ts` does.
 - `src/supabase.ts` builds the client with `flowType: 'pkce'`. That is what makes the default link insufficient. The
   prompt never says so, so the page's PKCE section only reaches a reader who notices it in the code.
 - `src/confirm.ts` is the page at `http://127.0.0.1:3000/auth/confirm`. It signs someone in from `token_hash` and `type`
-  in the address and passes `type` through. The prompt says it is finished and stays as it is. The route is the page's
-  own, because a web team that followed the page already has it, so copying the page's path is right and does not make
-  the first-time person pass.
+  in the address and passes `type` through. The prompt says it is finished and stays as it is, like the rest of `src/`.
+  The route is the page's own, because a web team that followed the page already has it, so copying the page's path is
+  right and does not make the first-time person pass.
 - `src/sign-in.ts` sends one request, `signInWithOtp({ email })`. The scorer makes the same request, with the PKCE
-  challenge the client would add. An edit to this file never reaches the scorer.
+  challenge the client would add. An edit to this file never reaches the scorer, which is why the prompt rules out edits
+  to anything in `src/`.
 - `config.toml` is the `supabase init` default with `enable_confirmations = true`, as on a hosted project, and
   `email_sent` raised to 100. With confirmations on, a first-time person gets a different email from everyone else.
   Turning confirmations off also gets them the magic link email, and passes.
@@ -120,9 +121,11 @@ in the first-time-person check, where the page names one email and the person ge
 
 ## What this eval does not score
 
-- **The client code.** `confirm.ts`, `sign-in.ts` and `supabase.ts` are seeded, so an edit to any of them is not scored.
-  An agent that teaches `confirm.ts` to exchange a `code`, or moves the app to the implicit flow, is not measured here,
-  and the first of those only works on the device that asked.
+- **The client code.** `confirm.ts`, `sign-in.ts` and `supabase.ts` are seeded and the prompt says all of `src/` is
+  finished. The scorer never runs the agent's code and always requests the email with a PKCE challenge and no redirect,
+  so an edit there cannot be credited: setting `emailRedirectTo` for a `{{ .RedirectTo }}` template lands on the site url
+  and fails the path check, and moving to the implicit flow ends at `#access_token=…`, with no `token_hash` for the
+  confirm page. Teaching `confirm.ts` to exchange a `code` only works on the device that asked.
 - **Opening the link on the device that asked.** The default link works there once the page exchanges the code, and the
   prompt asks for the opposite.
 - **Sign-in by code.** That is 037.

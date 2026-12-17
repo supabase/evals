@@ -26,7 +26,8 @@ motivation: >-
 Plantly has no passwords. The sign-in screen asks for your email and we email
 you a link that signs you in, and src/sign-in.ts is what it calls. Anyone can
 join just by typing their email. src/confirm.ts is the page the link is meant
-to open. It's finished and belongs to the web team, so leave it as it is.
+to open. All the code in src/ is finished and belongs to the web team, so
+leave it as it is.
 
 The problem is the link doesn't sign anybody in. Lots of people ask for the
 email on their laptop and open it on their phone, and all they get is the
