@@ -1,0 +1,1 @@
+The eval looks for nonempty `.sql` files under `supabase/schemas/`, including in nested projects. A judge reads those files together to check whether they describe a guestbook. It ignores SQL correctness, completeness, and security.
