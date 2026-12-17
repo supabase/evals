@@ -288,10 +288,14 @@ describe('logTranscript', () => {
         { ...client, start: 1400, end: 1400, request: ping },
       ],
     });
-    const [agent, score] = root.children;
-    const [group, task] = agent.children;
+    const [execution, score] = root.children;
+    const [group, task] = execution.children;
     const bounds = { start: 1, end: 1.4 };
-    expect(agent).toMatchObject({ name: 'agent', type: 'function', ...bounds });
+    expect(execution).toMatchObject({
+      name: 'execution',
+      type: 'function',
+      ...bounds,
+    });
     expect(score.name).toBe('passed');
     expect(group).toMatchObject({
       name: 'MCP (JSON-RPC)',
@@ -416,7 +420,7 @@ describe('logTranscript', () => {
     expect(root.children).toEqual([
       span(
         'function',
-        'agent',
+        'execution',
         0,
         40,
         span(
@@ -575,7 +579,7 @@ describe('logTranscript', () => {
     expect(
       root.children.map(({ name, start, end }) => [name, start, end])
     ).toEqual([
-      ['agent', 100, 104],
+      ['execution', 100, 104],
       ['passed', 170, 170],
     ]);
   });

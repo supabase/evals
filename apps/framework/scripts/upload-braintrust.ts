@@ -581,7 +581,7 @@ function logMcpTrace(parent: SpanSink, trace: McpTrace) {
 /**
  * Mirrors Braintrust's Claude Code tracing under the Eval() `task` span: one
  * LLM span per model request, with its tool calls as siblings, and the score
- * span as a sibling of `agent`. Each LLM span's input is the conversation so
+ * span as a sibling of `execution`. Each LLM span's input is the conversation so
  * far, which is what the Thread view renders.
  * https://github.com/braintrustdata/braintrust-coding-agent-plugins/blob/c0346dcdb16ae9f136b3abf83efb6458191f9300/bt-daemon/src/translate/claude.rs#L1173-L1300
  * https://github.com/braintrustdata/braintrust-spec/blob/b068e39112e081e45b6070e035877f1e2e83f9b7/skills/instrumentation-spec/references/features/eval-spans.md#trace-shape
@@ -593,7 +593,7 @@ function logMcpTrace(parent: SpanSink, trace: McpTrace) {
  * https://github.com/braintrustdata/braintrust-coding-agent-plugins/blob/c0346dcdb16ae9f136b3abf83efb6458191f9300/bt-daemon/src/translate/codex.rs#L929-L932
  *
  *   eval                      0s → 50s
- *   ├─ agent                  0s → 40s
+ *   ├─ execution              0s → 40s
  *   │  ├─ setup               0s → 2s   CLI boot until it records the prompt
  *   │  ├─ MCP (JSON-RPC)      1s → 31s  discovery and tool calls
  *   │  ├─ task                2s → 38s
@@ -633,8 +633,8 @@ export function logTranscript(
     | 'scoringEndTime'
   >
 ): void {
-  const agent = parent.startSpan({
-    name: 'agent',
+  const execution = parent.startSpan({
+    name: 'execution',
     type: 'function',
     startTime: agentStart(row),
   });
@@ -654,7 +654,7 @@ export function logTranscript(
           firstTime ?? Infinity
         );
   if (row.startTime !== undefined && setupEnd !== undefined) {
-    const setup = agent.startSpan({
+    const setup = execution.startSpan({
       name: 'setup',
       type: 'task',
       startTime: row.startTime,
@@ -662,10 +662,10 @@ export function logTranscript(
     setup.end({ endTime: setupEnd });
   }
   const mcpEnd = row.mcpTrace?.length
-    ? logMcpTrace(agent, row.mcpTrace)
+    ? logMcpTrace(execution, row.mcpTrace)
     : undefined;
   const taskStart = setupEnd ?? row.startTime;
-  const task = agent.startSpan({
+  const task = execution.startSpan({
     name: 'task',
     type: 'task',
     startTime: taskStart,
@@ -814,14 +814,14 @@ export function logTranscript(
 
   const agentEnd = latest(latest(latestTime, row.agentEndTime), mcpEnd);
   if (row.agentEndTime !== undefined) {
-    const teardown = agent.startSpan({
+    const teardown = execution.startSpan({
       name: 'teardown',
       type: 'task',
       startTime: latestTime,
     });
     teardown.end({ endTime: agentEnd });
   }
-  agent.end({ endTime: agentEnd });
+  execution.end({ endTime: agentEnd });
   const scoreStart =
     row.agentEndTime === undefined ? latest(row.endTime, agentEnd) : agentEnd;
   // `purpose: 'scorer'` keeps judge cost out of Braintrust's preset cost charts.
