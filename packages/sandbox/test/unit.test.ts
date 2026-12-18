@@ -1,6 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parseEvalMarkdown } from '@supabase-evals/core/eval-markdown';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildLocalStackTools,
   buildToolSurfaceAddendum,
@@ -350,40 +353,25 @@ describe('buildServiceWrapperScript', () => {
     expect(script).not.toContain('supabase-cli');
   });
 
-  it('injects --db-url for linked DB commands when a pooler-url path is given', () => {
+  it('never rewrites DB commands with --db-url', () => {
     const script = buildServiceWrapperScript(
       '/usr/bin/supabase',
-      [],
-      '/work/supabase/.temp/pooler-url'
+      ['studio'],
+      true
     );
-    expect(script).toContain(
-      'POOLER_URL_FILE="/work/supabase/.temp/pooler-url"'
-    );
-    expect(script).toContain(
-      '"db push"|"db pull"|"db dump"|"migration repair"|"migration list")'
-    );
-    expect(script).toContain('--db-url "$(cat "$POOLER_URL_FILE")"');
-    expect(script).not.toContain('-x ');
+    expect(script).not.toContain('--db-url');
+    expect(script).not.toContain('POOLER_URL_FILE');
   });
 
   it('forces the native DNS resolver on link when a hosted platform is present', () => {
-    const script = buildServiceWrapperScript(
-      '/usr/bin/supabase',
-      [],
-      undefined,
-      true
-    );
+    const script = buildServiceWrapperScript('/usr/bin/supabase', [], true);
     expect(script).toContain('if [ "$1" = "link" ]');
     expect(script).toContain('!= *" --dns-resolver "*');
     expect(script).toContain('link "$@" --dns-resolver native');
   });
 
   it('leaves link untouched when there is no hosted platform', () => {
-    const script = buildServiceWrapperScript(
-      '/usr/bin/supabase',
-      [],
-      '/work/supabase/.temp/pooler-url'
-    );
+    const script = buildServiceWrapperScript('/usr/bin/supabase', []);
     expect(script).not.toContain('--dns-resolver');
     expect(script).not.toContain('"$1" = "link"');
   });

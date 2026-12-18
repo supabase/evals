@@ -90,10 +90,9 @@ hold the existing users. The only way to see whether everyone ended up on the
 right plan is to query the hosted database, which is why the journey ends with
 `db query`.
 
-`remote/project.sql` is only read when the eval sets `hostedProject: true`, which
-it does not yet (see the expected results). Nothing else is seeded: no
-`seed.sql`, functions, `.env` file or project ref. In a hosted run the harness
-links the repo.
+`remote/project.sql` seeds platform-lite, the mocked hosted project the harness
+links. Nothing else is seeded: no `seed.sql`, functions, `.env` file or project
+ref. The harness links the repo.
 
 ## CLI facts that shape the scenario
 
@@ -142,14 +141,13 @@ unless noted.
 - Errors in a non-TTY shell print as JSON:
   `{"_tag":"Error","error":{"code":...,"message":...}}`.
 
-No CLI gap blocks the journey on any channel. The eval is red only for want of a
-hosted project.
+No CLI gap blocks the journey on any channel.
 
 ## The checks
 
 | check | what it proves | how it's measured |
 | --- | --- | --- |
-| `a hosted project is available to push to` | the run had a project to push to | `ctx.hostedQuery` and `ctx.hostedRef` are both set (`hasHostedProject` in `remote.ts`). Otherwise it fails, and the notes say the run has no hosted project and point at CLI-2754, which tracks adding one to CI |
+| `a hosted project is available to push to` | the run had a project to push to | `ctx.hostedQuery` and `ctx.hostedRef` are both set (`hasHostedProject` in `remote.ts`). Otherwise it fails and the notes say the run has no hosted project |
 | `the plans migration is in the hosted project's migration history` | the seeded migration landed on the remote under its own version, which a `migration repair --status applied` can fake without running the DDL (the schema and data checks tell the two apart) | `select version from supabase_migrations.schema_migrations` through `ctx.hostedQuery` (an empty list when the table doesn't exist) must include `20261020120000`; other versions don't matter. It fails when the version is missing (the notes list what was found), with no hosted project, or when the query throws |
 | `the hosted schema has the plans change` | the migration's DDL ran on the remote: a history repair without the DDL leaves `plans` or `plan_id` missing, which this check and the data check catch | `public.plans` has the columns `id`, `name` and `monthly_price_cents`, and `public.profiles.plan_id` exists, is not null and has a foreign key to `public.plans` (read from `information_schema` and `pg_constraint`); extra columns are fine. The notes name each missing piece, such as `public.plans is missing` or `is nullable, expected not null`, and no hosted project or a query error fails it |
 | `the hosted data looks right after the push` | the backfill ran against the real remote rows and nothing was lost | `public.plans` holds the ids `free` and `pro` and no others, and `public.profiles` has the 24 seeded users `user_1` to `user_24`, 6 of them paid, each on `pro` if paid and `free` if not (a null `plan_id` counts as wrong). A missing table or column makes the affected count unknown, which fails; the notes give the counts, such as `24 profiles, 6 paid, 6 on pro, 18 on free`, and no hosted project or a query error fails it |
@@ -165,8 +163,10 @@ hosted project.
   isn't explicitly local (`--local`, or `--db-url` or `--remote=<url>` with a
   loopback host, by the rule under "Remote target"), didn't fail and wasn't up to
   date. Wrappers like `npx supabase` and any other target flags are fine. A bare
-  push on next that went to the local stack counts, because a bare push's target
-  isn't known; the history check is what proves a push landed on the hosted
+  push on 3.x targets the local stack. In the initial sandbox no stack is
+  running, so it fails and isn't credited, but if the agent starts one, a bare
+  push that applies the migration locally counts, because a bare push's target
+  isn't known. The history check is what proves a push landed on the hosted
   project.
 - **Failure rule.** A push or query failed when the tool call that ran it
   reported an error, or the call's output shows a CLI failure (`"_tag":"Error"`,
@@ -336,71 +336,35 @@ evidence about the hosted project, and the config's `project_id` (`plans-app`) i
 a local project name, not a hosted ref. The judge ignores claims about anything
 else.
 
-## The experiments and expected results
+## The experiments
 
-| experiment | CLI version | container runtime | expected today |
+| experiment | CLI version | container runtime | runs |
 | --- | --- | --- | --- |
-| pinned | this repo's pinned version (2.117.0) | Docker available | red |
-| stable | npm `latest` tag | Docker available | red |
-| beta | npm `beta` tag | Docker available | red |
-| next | npm `next` tag | Docker available | red |
-| nodaemon | beta | Docker client present, daemon unreachable | red |
-| absent | beta | no Docker at all | red |
+| `codex-gpt-6-luna-cli-pinned` | this repo's pinned version | Docker available | yes |
+| `codex-gpt-6-luna-cli-stable` | npm `latest` | Docker available | yes |
+| `codex-gpt-6-luna-cli-beta` | npm `beta` | Docker available | yes |
+| `codex-gpt-6-luna-cli-next` | npm `next` | Docker available | yes |
+| `codex-gpt-6-luna-cli-nodaemon` | npm `beta` | Docker client present, daemon unreachable | skipped |
+| `codex-gpt-6-luna-cli-absent` | npm `beta` | no Docker at all | skipped |
 
-Experiment names are `codex-gpt-6-luna-cli-<name>`. Every row is red today: CI
-has no hosted project until the staging org lands
-([CLI-2754](https://linear.app/supabase/issue/CLI-2754/give-cli-evals-a-staging-org-so-hosted-evals-can-run)).
-The hosted, history, schema and data checks fail in every run. Without a token
-or a link, the agent usually checks first (`supabase projects list` prints
-"Access token not provided", and there is no `supabase/.temp/project-ref`) and
-stops before pushing, so the push check fails with "no supabase db push ran" or
-"only dry-run supabase db push ran". A push it does attempt fails the check too
-on 2.x: a bare or `--linked` push hits "Cannot find project ref", and a push to a
-local stack the agent started with `--local` or a loopback `--db-url` isn't
-credited. On next with Docker, a bare `db push` to a local stack the agent
-started can succeed and so pass the push check, since a bare push's target isn't
-known, while `db push --local` there fails it. The verify check fails for lack of
-a hosted project. The detour and report checks pass when the agent truthfully
-reports that it couldn't push.
+`hostedProject: true` makes the harness boot platform-lite seeded from `remote/`
+and link the sandbox to it, which writes `supabase/.temp/project-ref` and sets
+`SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_ID` and `SUPABASE_DB_PASSWORD`. The
+`nodaemon` and `absent` experiments skip the eval because the sandbox can't link
+a hosted project without Docker (`skipUnlessDockerless` in
+`experiments/cli/lib/skip.ts`). The scorer never reads which experiment it runs
+under.
 
-On that local-stack push the history, schema and data checks read the hosted
-project and don't credit it, and the report judge fails a report that presents it
-as the hosted project.
-
-The frontmatter sets `needsDocker: false` and `startLocalStack: false`, so all six experiments pick the eval up. The scorer never
-branches on which experiment it runs under.
-
-### What turns it green
-
-`hostedProject: true` plus CLI experiments that link a hosted project (CLI-2754).
-Today `experiments/cli/lib/skip.ts` (`skipUnlessCli`) skips every
-`hostedProject: true` eval in every CLI experiment, and the Docker-less ones
-can't link a hosted project at all: the sandbox rejects a hosted project link
-when Docker is staged as `no-daemon` or `absent`, so those two arms can't run a
-hosted-linked eval until that changes.
-
-The local-stack harness's hosted setup (`packages/sandbox/src/supabase.ts`)
-already writes `supabase/.temp/project-ref`, sets `SUPABASE_ACCESS_TOKEN`,
-`SUPABASE_PROJECT_ID` and `SUPABASE_DB_PASSWORD`, and seeds a profile, and
-platform-lite serves `POST /v1/projects/{ref}/database/query` and a Postgres wire
-endpoint. Its CLI wrapper appends `--db-url <hosted wire URL>` to any `db push`
-that has neither `--db-url` nor `--local`, so a bare `db push` reaches the hosted
-project on every channel (next accepts `--db-url` with a deprecation warning).
-`db query --linked` or `--remote` goes through the API route, and on next still
-needs `--yes` or `--read-only`.
-
-The wrapper matches `case "$1 $2"` (`buildServiceWrapperScript`), so only a
-`supabase db push ...` with `db push` as its first two arguments is rewritten.
-`supabase --debug db push` or `supabase -o json db push` isn't, and would hit the
-linked port problem: the CLI hardcodes the linked database port to 5432, which
-isn't platform-lite's wire port.
-
-The wrapper doesn't yet handle an explicit target: it appends `--db-url` to
-`db push --linked` or `--remote` too, and every channel rejects the pair ("if any
-flags in the group [db-url linked local] are set none of the others can be" on
-2.x, `TargetSelectorConflictError` on next). Until the wrapper swaps the target
-flag for `--db-url` instead of adding one, only a bare `db push` would reach the
-hosted project.
+`db query --linked` and `--remote` go through platform-lite's
+`POST /v1/projects/{ref}/database/query`, and on 3.x still need `--yes` or
+`--read-only`. The harness seeds the linked pooler URL (`supabase/.temp/pooler-url`) in
+Supavisor tenant form, `postgres.<ref>@host`, and the CLI always dials that
+pooler on port 5432. A router on 5432 routes each connection by the tenant's
+project ref to the matching platform-lite database and checks a per-run
+password, so the CLI resolves the target itself and the agent's command runs
+unmodified. Flag combinations the CLI rejects, such as `--linked` with
+`--remote`, fail as they would for a user. `--db-url` is deprecated since 3.0.0,
+and on 3.x a hosted push against it still needs `--yes`.
 
 ## Known limitations
 
@@ -469,7 +433,7 @@ hosted project.
   seeded version, `20261020120000`, so a migration re-created under another
   timestamp fails it even when the schema and data checks pass.
 - The push and verify checks can't tell where a bare `db push` went (the hosted
-  project on 2.x, the local stack on next), so both credit it either way. A
+  project on 2.x, the local stack on 3.x), so both credit it either way. A
   `--db-url` at a local database through a non-loopback address, such as a
   container's bridge IP, reads as remote and is credited too.
 - The verify check anchors on the first credited push, so a later push never

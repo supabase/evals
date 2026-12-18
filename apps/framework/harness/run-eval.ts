@@ -10,6 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { randomInt } from 'node:crypto';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { jsonSchema, tool, type ToolSet } from 'ai';
@@ -59,10 +60,14 @@ import type {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..', '..', '..');
 
-// Fixed identifiers for the mocked hosted project a local-stack eval links to.
-// Both must satisfy the CLI's format checks: ref is `^[a-z]{20}$`, token is
+// Identifiers for the mocked hosted project a local-stack eval links to. Both
+// must satisfy the CLI's format checks: ref is `^[a-z]{20}$`, token is
 // `^sbp_[a-f0-9]{40}$`. platform-lite accepts whatever token it's booted with.
-const HOSTED_PROJECT_REF = 'evalshostedprojectxy';
+// The ref is unique per run because concurrent runs share one Postgres router.
+const generateHostedProjectRef = (): string =>
+  Array.from({ length: 20 }, () =>
+    String.fromCharCode(97 + randomInt(26))
+  ).join('');
 const HOSTED_ACCESS_TOKEN = 'sbp_' + '0'.repeat(40);
 
 const rawArgs = process.argv.slice(2);
@@ -400,7 +405,7 @@ async function runOne(
       ? disposable(
           await bootPlatformBackend({
             ...readSessionSeedArgs(ev),
-            ref: HOSTED_PROJECT_REF,
+            ref: generateHostedProjectRef(),
             accessToken: HOSTED_ACCESS_TOKEN,
             hostname: '0.0.0.0',
             // So linked DB workflows (`db push`, `migration repair`) reach the project too.
@@ -419,6 +424,7 @@ async function runOne(
           ? {
               port: Number(new URL(hostedBackend.url).port),
               pgPort: hostedBackend.pgPort,
+              pgPassword: hostedBackend.pgPassword,
               ref: hostedBackend.ref,
               accessToken: hostedBackend.accessToken,
               mgmt: hostedBackend.mgmt,

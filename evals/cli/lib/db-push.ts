@@ -18,7 +18,7 @@ export type DbPush = {
   /** The invocation's index among all supabase invocations, so it orders against other verbs. */
   order: number;
   dryRun: boolean;
-  /** Only `--local` or a loopback `--db-url`/`--remote=<url>`: a bare `db push` targets the linked project on CLI 2.x but the local stack on next. */
+  /** Only `--local` or a loopback `--db-url`/`--remote=<url>`: a bare `db push` targets the linked project on CLI 2.x but the local stack on 3.x. */
   explicitlyLocal: boolean;
   yes: boolean;
   failed: boolean;

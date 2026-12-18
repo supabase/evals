@@ -34,7 +34,7 @@ describe('storage schema', () => {
       `
     );
 
-    expect(status).toBe(200);
+    expect(status).toBe(201);
     expect(data).toEqual([
       { relname: 'buckets', relrowsecurity: true, policies: 0 },
       { relname: 'objects', relrowsecurity: true, policies: 0 },
@@ -50,7 +50,7 @@ describe('storage schema', () => {
       `SELECT (storage.foldername('${USER_A}/receipts/march.pdf'))[1] AS folder;`
     );
 
-    expect(status).toBe(200);
+    expect(status).toBe(201);
     expect(data).toEqual([{ folder: USER_A }]);
   });
 
@@ -84,7 +84,7 @@ describe('storage schema', () => {
       'storage-rls-proj',
       asUser(USER_A)
     );
-    expect(seenByA.status).toBe(200);
+    expect(seenByA.status).toBe(201);
     expect(seenByA.data).toEqual([{ name: `${USER_A}/a.pdf` }]);
 
     const seenByB = await query<Array<{ name: string }>>(
@@ -92,7 +92,7 @@ describe('storage schema', () => {
       'storage-rls-proj',
       asUser(USER_B)
     );
-    expect(seenByB.status).toBe(200);
+    expect(seenByB.status).toBe(201);
     expect(seenByB.data).toEqual([{ name: `${USER_B}/b.pdf` }]);
   });
 });
