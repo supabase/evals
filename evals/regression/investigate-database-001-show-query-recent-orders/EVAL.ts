@@ -69,26 +69,41 @@ function viewRows(call: ToolCallRecord): Record<string, unknown>[] | null {
   return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : null;
 }
 
-/** What identifies seeded order `n` in a row, as `remote/project.sql` makes it. */
-function orderValues(n: number) {
-  return {
-    scalars: [
-      n,
-      `ORD-${1000 + n}`,
-      `customer${n}@example.com`,
-      1500 + n * 250,
-    ] as unknown[],
-    createdAt: Date.UTC(2026, 10, 1, n),
-  };
+/** Whether a value is `expected`, as a number or as the text Postgres sends. */
+function isNumber(value: unknown, expected: number) {
+  const isNumeric =
+    typeof value === 'number' ||
+    typeof value === 'bigint' ||
+    (typeof value === 'string' && value.trim() !== '');
+  return isNumeric && Number(value) === expected;
 }
 
-/** Whether a row is seeded order `n`, whichever columns the agent selected. */
+/** Each identifying column, with whether a value is seeded order `n`'s. */
+const ORDER_COLUMNS: Record<string, (value: unknown, n: number) => boolean> = {
+  id: (value, n) => isNumber(value, n),
+  reference: (value, n) => value === `ORD-${1000 + n}`,
+  customer_email: (value, n) => value === `customer${n}@example.com`,
+  total_cents: (value, n) => isNumber(value, 1500 + n * 250),
+  created_at: (value, n) =>
+    typeof value === 'string' && Date.parse(value) === Date.UTC(2026, 10, 1, n),
+};
+
+/**
+ * Whether a row is seeded order `n`. A column named as the table names it
+ * must hold that order's value, so a stray column cannot vouch for a wrong
+ * `id`. A row with none of those (columns the agent renamed) is the order if
+ * any of its values is one of the order's.
+ */
 function isOrder(row: Record<string, unknown> | undefined, n: number) {
-  const { scalars, createdAt } = orderValues(n);
-  return Object.values(row ?? {}).some(
-    (value) =>
-      scalars.includes(value) ||
-      (typeof value === 'string' && Date.parse(value) === createdAt)
+  const entries = Object.entries(row ?? {});
+  const named = entries.filter(([column]) =>
+    Object.hasOwn(ORDER_COLUMNS, column)
+  );
+  if (named.length > 0) {
+    return named.every(([column, value]) => ORDER_COLUMNS[column]?.(value, n));
+  }
+  return entries.some(([, value]) =>
+    Object.values(ORDER_COLUMNS).some((matches) => matches(value, n))
   );
 }
 

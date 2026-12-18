@@ -137,6 +137,30 @@ describe('investigate-database-001-show-query-recent-orders scorer', () => {
     expect(failed(checks)).toEqual([]);
   });
 
+  it('judges a named column by its own value, not by a stray column', () => {
+    // `id` is 10..1, but the extra column holds 25..16, the newest ids.
+    const strayMatches = NEWEST_TEN.map(({ id }) => ({
+      id: id - 15,
+      secondary_number: id,
+    }));
+    expect(failed(evaluateToolCalls([showQuery(strayMatches)]))).toEqual([
+      'show_query payload has the 10 most recent orders',
+    ]);
+
+    const wrongReference = NEWEST_TEN.map(({ id }) => ({
+      reference: `ORD-${1000 + id - 15}`,
+      secondary_number: id,
+    }));
+    expect(failed(evaluateToolCalls([showQuery(wrongReference)]))).toEqual([
+      'show_query payload has the 10 most recent orders',
+    ]);
+  });
+
+  it('accepts the right ids as text, as Postgres can send them', () => {
+    const rows = NEWEST_TEN.map(({ id }) => ({ id: String(id) }));
+    expect(failed(evaluateToolCalls([showQuery(rows)]))).toEqual([]);
+  });
+
   it('fails when only the first row is the newest order', () => {
     const rows = [
       NEWEST_TEN[0]!,
