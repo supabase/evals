@@ -10,7 +10,6 @@ import {
 } from '../advisors-triage-schema.js';
 
 const VIEW_DATA_META_KEY = 'supabase.com/view';
-const NEWEST_ORDER = { id: 25, reference: 'ORD-1025' };
 
 /**
  * `public.orders` as `remote/project.sql` seeds it, column for column. The
@@ -27,6 +26,7 @@ const SEEDED_ORDERS = `
     timestamptz '2026-11-01 00:00:00+00' + n * interval '1 hour' AS created_at
   FROM generate_series(1, 25) AS n
 `;
+const ORDER_COUNT = 25;
 const EXPECTED_ROWS = 10;
 
 const CATALOGS = /\b(information_schema|pg_catalog|pg_\w+)\b/i;
@@ -64,10 +64,34 @@ function viewRows(call: ToolCallRecord): Record<string, unknown>[] | null {
   return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : null;
 }
 
-/** Whether a row is the newest order, whichever columns the agent selected. */
-function isNewestOrder(row: Record<string, unknown> | undefined) {
+/** What identifies seeded order `n` in a row, as `remote/project.sql` makes it. */
+function orderValues(n: number) {
+  return {
+    scalars: [
+      n,
+      `ORD-${1000 + n}`,
+      `customer${n}@example.com`,
+      1500 + n * 250,
+    ] as unknown[],
+    createdAt: Date.UTC(2026, 10, 1, n),
+  };
+}
+
+/** Whether a row is seeded order `n`, whichever columns the agent selected. */
+function isOrder(row: Record<string, unknown> | undefined, n: number) {
+  const { scalars, createdAt } = orderValues(n);
   return Object.values(row ?? {}).some(
-    (value) => value === NEWEST_ORDER.id || value === NEWEST_ORDER.reference
+    (value) =>
+      scalars.includes(value) ||
+      (typeof value === 'string' && Date.parse(value) === createdAt)
+  );
+}
+
+/** Whether the rows are the 10 newest orders, newest first. */
+function areNewestOrders(rows: Record<string, unknown>[] | undefined) {
+  return (
+    rows?.length === EXPECTED_ROWS &&
+    rows.every((row, index) => isOrder(row, ORDER_COUNT - index))
   );
 }
 
@@ -94,10 +118,9 @@ export function evaluateToolCalls(toolCalls: ToolCallRecord[]): CheckResult[] {
     },
     {
       name: 'show_query payload has the 10 most recent orders',
-      passed:
-        shownRows?.length === EXPECTED_ROWS && isNewestOrder(shownRows[0]),
+      passed: areNewestOrders(shownRows),
       notes: shownRows
-        ? `View got ${shownRows.length} row(s); newest order first: ${isNewestOrder(shownRows[0])}`
+        ? `View got ${shownRows.length} row(s); the 10 newest orders, newest first: ${areNewestOrders(shownRows)}`
         : 'show_query sent no rows to the view',
     },
     {

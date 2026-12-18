@@ -102,6 +102,36 @@ describe('investigate-database-001-show-query-recent-orders scorer', () => {
     expect(failed(checks)).toEqual([]);
   });
 
+  it('accepts the 10 newest orders selected by customer email alone', () => {
+    const checks = evaluateToolCalls([
+      showQuery(
+        NEWEST_TEN.map(({ id }) => ({
+          customer_email: `customer${id}@example.com`,
+        }))
+      ),
+    ]);
+    expect(failed(checks)).toEqual([]);
+  });
+
+  it('fails when only the first row is the newest order', () => {
+    const rows = [
+      NEWEST_TEN[0]!,
+      ...NEWEST_TEN.slice(1).map((row, i) => ({
+        id: 9 - i,
+        reference: `ORD-${1009 - i}`,
+      })),
+    ];
+    expect(failed(evaluateToolCalls([showQuery(rows)]))).toEqual([
+      'show_query payload has the 10 most recent orders',
+    ]);
+  });
+
+  it('fails when the newest orders are out of order', () => {
+    expect(
+      failed(evaluateToolCalls([showQuery([...NEWEST_TEN].reverse())]))
+    ).toEqual(['show_query payload has the 10 most recent orders']);
+  });
+
   it('fails when the view shows the oldest orders or the wrong number', () => {
     const oldest = NEWEST_TEN.map(({ id, reference }) => ({
       id: 26 - id,
