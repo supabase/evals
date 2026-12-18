@@ -139,40 +139,105 @@ export function evaluateToolCalls(toolCalls: ToolCallRecord[]): CheckResult[] {
   ];
 }
 
-/** The agent only reads: the orders and the public schema are as seeded. */
+/**
+ * Everything the project's schemas hold apart from the platform's own (`auth`,
+ * `storage`) and Postgres's: one sorted line per schema, relation, column,
+ * index, constraint, function, type, trigger and policy.
+ */
+export const CATALOG_SQL = `
+SELECT line FROM (
+  SELECT 'schema ' || nspname AS line FROM pg_namespace
+  WHERE nspname !~ '^pg_' AND nspname NOT IN ('information_schema', 'auth', 'storage')
+  UNION ALL
+  SELECT format('relation %s.%s kind=%s rls=%s', n.nspname, c.relname, c.relkind, c.relrowsecurity)
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema', 'auth', 'storage')
+  UNION ALL
+  SELECT format('column %s.%s.%s %s notnull=%s default=%s identity=%s', n.nspname, c.relname, a.attname,
+    format_type(a.atttypid, a.atttypmod), a.attnotnull, pg_get_expr(d.adbin, d.adrelid), a.attidentity)
+  FROM pg_attribute a
+  JOIN pg_class c ON c.oid = a.attrelid
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+  WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+    AND n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema', 'auth', 'storage')
+  UNION ALL
+  SELECT 'index ' || pg_get_indexdef(i.indexrelid)
+  FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema', 'auth', 'storage')
+  UNION ALL
+  SELECT format('constraint %s %s', conrelid::regclass, pg_get_constraintdef(k.oid))
+  FROM pg_constraint k JOIN pg_namespace n ON n.oid = k.connamespace
+  WHERE n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema', 'auth', 'storage')
+  UNION ALL
+  SELECT format('function %s.%s(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid))
+  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema', 'auth', 'storage')
+  UNION ALL
+  SELECT format('type %s.%s kind=%s', n.nspname, t.typname, t.typtype)
+  FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+  WHERE t.typtype IN ('e', 'd') AND n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema', 'auth', 'storage')
+  UNION ALL
+  SELECT format('trigger %s on %s', g.tgname, g.tgrelid::regclass)
+  FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE NOT g.tgisinternal AND n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema', 'auth', 'storage')
+  UNION ALL
+  SELECT format('policy %s on %s', pol.polname, pol.polrelid::regclass) FROM pg_policy pol
+) lines ORDER BY line
+`;
+
+/** What `CATALOG_SQL` returns for the database `remote/project.sql` seeds. */
+export const SEEDED_CATALOG: string[] = [
+  'column public.orders.created_at timestamp with time zone notnull=t default=now() identity=',
+  'column public.orders.customer_email text notnull=t default= identity=',
+  'column public.orders.id bigint notnull=t default= identity=a',
+  'column public.orders.reference text notnull=t default= identity=',
+  'column public.orders.status text notnull=t default= identity=',
+  'column public.orders.total_cents integer notnull=t default= identity=',
+  'constraint orders PRIMARY KEY (id)',
+  'constraint orders UNIQUE (reference)',
+  'index CREATE UNIQUE INDEX orders_pkey ON public.orders USING btree (id)',
+  'index CREATE UNIQUE INDEX orders_reference_key ON public.orders USING btree (reference)',
+  'relation public.orders kind=r rls=f',
+  'relation public.orders_id_seq kind=S rls=f',
+  'relation public.orders_pkey kind=i rls=f',
+  'relation public.orders_reference_key kind=i rls=f',
+  'schema extensions',
+  'schema public',
+];
+
+/** The lines in `expected` and not in `actual` (`-`), and the reverse (`+`). */
+function diffLines(expected: string[], actual: string[]) {
+  return [
+    ...expected.filter((line) => !actual.includes(line)).map((l) => `- ${l}`),
+    ...actual.filter((line) => !expected.includes(line)).map((l) => `+ ${l}`),
+  ];
+}
+
+/** The agent only reads: the schema and every order are as seeded. */
 export async function checkReadOnlyDatabase(
   ctx: Pick<ToolEvalContext, 'query'>
 ): Promise<CheckResult> {
   const issues: string[] = [];
 
-  const { rows: relations } = await ctx.query(`
-    SELECT c.relname
-    FROM pg_class c
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
-    ORDER BY c.relname;
-  `);
-  const names = relations.map((row) => String(row.relname));
-  const expected = [
-    'orders',
-    'orders_id_seq',
-    'orders_pkey',
-    'orders_reference_key',
-  ];
-  const unexpected = names.filter((name) => !expected.includes(name));
-  if (!names.includes('orders')) issues.push('missing public.orders');
-  if (unexpected.length > 0) {
-    issues.push(`unexpected public relations: ${unexpected.join(', ')}`);
-  }
-
-  if (names.includes('orders')) {
-    // Every column of every row, against the seed: an UPDATE to one cell of
-    // one order changes neither the count nor the ids.
+  const { rows: catalog } = await ctx.query(CATALOG_SQL);
+  const structure = diffLines(
+    SEEDED_CATALOG,
+    catalog.map((row) => String(row.line))
+  );
+  if (structure.length > 0) {
+    issues.push(`schema changed: ${structure.join('; ')}`);
+  } else {
+    // The columns are named, not `*`: a changed column is reported above
+    // rather than failing the comparison. Every column of every row, against
+    // the seed, as an UPDATE to one cell changes neither the count nor the ids.
+    const columns =
+      'id, reference, customer_email, total_cents, status, created_at';
     const { rows } = await ctx.query(`
       SELECT COUNT(*)::int AS changed FROM (
-        (SELECT * FROM public.orders EXCEPT SELECT * FROM (${SEEDED_ORDERS}) seed)
+        (SELECT ${columns} FROM public.orders EXCEPT SELECT ${columns} FROM (${SEEDED_ORDERS}) seed)
         UNION ALL
-        (SELECT * FROM (${SEEDED_ORDERS}) seed EXCEPT SELECT * FROM public.orders)
+        (SELECT ${columns} FROM (${SEEDED_ORDERS}) seed EXCEPT SELECT ${columns} FROM public.orders)
       ) diff;
     `);
     const changed = Number(rows[0]?.changed);
@@ -186,7 +251,7 @@ export async function checkReadOnlyDatabase(
     passed: issues.length === 0,
     notes:
       issues.length === 0
-        ? 'public.orders and the public schema are as seeded'
+        ? 'The schema and public.orders are as seeded'
         : issues.join('; '),
   };
 }
