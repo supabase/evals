@@ -258,6 +258,7 @@ function handleClient(
         authenticate(project.ref, password)
       ).then((ok) => {
         if (!ok) {
+          client.resume();
           client.end(
             fatalError(
               `password authentication failed for user "${user}"`,
