@@ -73,6 +73,22 @@ describe('investigate-database-001-show-query-recent-orders scorer', () => {
     );
   });
 
+  it.each([
+    'select id from only public.orders',
+    'select o.id from information_schema.tables t join public.orders o on true',
+    'table public.orders',
+    'select * from public . orders',
+  ])(
+    'fails when execute_sql reads the rows as `%s`, even with a correct show_query',
+    (query) => {
+      const checks = evaluateToolCalls([
+        makeCall('execute_sql', { body: { query } }),
+        showQuery(),
+      ]);
+      expect(failed(checks)).toEqual(['no row dump through execute_sql']);
+    }
+  );
+
   it('allows execute_sql to look up the schema', () => {
     const checks = evaluateToolCalls([
       makeCall('execute_sql', {
