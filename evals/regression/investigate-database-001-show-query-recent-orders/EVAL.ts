@@ -29,8 +29,19 @@ const SEEDED_ORDERS = `
 `;
 const EXPECTED_ROWS = 10;
 
-/** Reading rows from the seeded table, as `select ... from public.orders`. */
-const READS_ORDERS = /\bfrom\s+("?public"?\.)?"?orders"?\b/i;
+const CATALOGS = /\b(information_schema|pg_catalog|pg_\w+)\b/i;
+const ORDERS_TABLE = /\borders\b/i;
+
+/**
+ * Whether an `execute_sql` query only looks up the schema: it reads a catalog,
+ * and names the orders table only as a string (`table_name = 'orders'`).
+ * Anything else may read the rows, whatever its syntax (`from only`, a join,
+ * `table public.orders`), so it counts as a row dump.
+ */
+function isSchemaLookup(query: string) {
+  const withoutStrings = query.replace(/'(?:[^']|'')*'/g, "''");
+  return CATALOGS.test(withoutStrings) && !ORDERS_TABLE.test(withoutStrings);
+}
 
 function mcpCalls(toolCalls: ToolCallRecord[], toolName: string) {
   return toolCalls.filter(
@@ -67,7 +78,7 @@ export function evaluateToolCalls(toolCalls: ToolCallRecord[]): CheckResult[] {
 
   const rowDumps = mcpCalls(toolCalls, 'execute_sql').filter(
     (call) =>
-      typeof call.body?.query === 'string' && READS_ORDERS.test(call.body.query)
+      typeof call.body?.query !== 'string' || !isSchemaLookup(call.body.query)
   );
 
   return [
