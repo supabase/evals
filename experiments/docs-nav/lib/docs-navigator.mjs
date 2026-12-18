@@ -1,6 +1,5 @@
 const SITE = 'https://supabase.com';
 const BLOCKED_PREFIX = 'Not opened:';
-const VARIANT_PARAM = 'docs-ia-mvp-v1';
 
 const MAX_CONTENT_CHARS = 40_000;
 const MAX_LINKS = 250;
@@ -28,8 +27,7 @@ function stripTags(html) {
     .trim();
 }
 
-export function createNavigator({ env, fetch }) {
-  const variant = env.DOCS_IA_VARIANT;
+export function createNavigator({ fetch }) {
   const root = `${SITE}/docs`;
   const allowed = new Set([root]);
 
@@ -46,15 +44,8 @@ export function createNavigator({ env, fetch }) {
     return `${SITE}${path}`;
   }
 
-  function requestUrl(url) {
-    if (!variant) return url;
-    const parsed = new URL(url);
-    parsed.searchParams.set(VARIANT_PARAM, variant);
-    return parsed.toString();
-  }
-
   async function get(url) {
-    return fetch(requestUrl(url), { signal: AbortSignal.timeout(TIMEOUT_MS) });
+    return fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
   }
 
   function linksOn(html, pageUrl) {
@@ -111,7 +102,7 @@ export function createNavigator({ env, fetch }) {
       .slice(0, MAX_LINKS)
       .map(({ href, label }) => `- ${label || '(no label)'}: ${href}`)
       .join('\n');
-    return `Opened: ${requestUrl(pageUrl)}\n\n${body}\n\nLinks on this page, which you can open next:\n${list}`;
+    return `Opened: ${pageUrl}\n\n${body}\n\nLinks on this page, which you can open next:\n${list}`;
   }
 
   async function openPage(url) {
@@ -149,7 +140,6 @@ export function createNavigator({ env, fetch }) {
 
 function serve() {
   const navigator = createNavigator({
-    env: process.env,
     fetch: globalThis.fetch,
   });
   const send = (message) =>

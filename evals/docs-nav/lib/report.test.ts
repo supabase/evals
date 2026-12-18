@@ -10,7 +10,6 @@ function run(
     grounded,
     navigation: {
       group: 'set-aside',
-      variant: null,
       maxHops: 5,
       hopsToTarget: 2,
       reachedTarget: 'guides/platform/sso',
@@ -38,7 +37,7 @@ const missed = run(
 describe('buildReport', () => {
   it('counts a case as reached or with no wrong turns when most of its runs are', () => {
     const { totals } = buildReport({
-      control: {
+      page: {
         'deploy-nav-001': [
           run(),
           run({ wrongTurns: ['guides/auth'], noWrongTurns: false }),
@@ -48,13 +47,13 @@ describe('buildReport', () => {
       },
     });
     expect(totals).toEqual({
-      control: { cases: 2, noWrongTurns: 0, reached: 1 },
+      page: { cases: 2, noWrongTurns: 0, reached: 1 },
     });
   });
 
   it('renders a row per case and a totals row', () => {
     const { table } = buildReport({
-      control: {
+      page: {
         'deploy-nav-002': [
           {
             ...missed,
@@ -78,13 +77,13 @@ describe('buildReport', () => {
       'option-1': {
         'deploy-nav-001': [run()],
       },
-      'control tree': {
+      tree: {
         'deploy-nav-001': [run({}, null)],
       },
     });
     expect(table).toBe(
       [
-        '| Case | control | option-1 | control tree |',
+        '| Case | page | option-1 | tree |',
         '| --- | --- | --- | --- |',
         '| deploy-nav-001 | no wrong turns 2/3, reached 3/3, 2 hops, 1 judged, 1 blocked, grounded 2/3 | no wrong turns 1/1, reached 1/1, 2 hops, 0 judged, 0 blocked, grounded 1/1 | no wrong turns 1/1, reached 1/1, 2 hops, 0 judged, 0 blocked, grounded – |',
         '| deploy-nav-002 | no wrong turns 0/1, reached 0/1, – hops, 0 judged, 0 blocked, grounded 0/1 | no runs | no runs |',
