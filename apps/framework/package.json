@@ -37,6 +37,7 @@
     "@vitejs/plugin-react": "catalog:",
     "ai": "catalog:",
     "braintrust": "^3.34.0",
+    "eventsource-parser": "^3.1.0",
     "happy-dom": "^21.0.4",
     "p-limit": "^7.3.1",
     "p-retry": "catalog:",

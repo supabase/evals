@@ -1,3 +1,4 @@
+import type { McpTrace } from '../harness/mcp-trace.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ciRunCreatedAt,
@@ -203,11 +204,14 @@ describe('runViewUrl', () => {
 });
 
 interface RecordedSpan {
+  type?: string;
   name?: string;
   start?: number;
   end?: number;
   metrics?: unknown;
+  metadata?: unknown;
   input?: unknown;
+  output?: unknown;
   children: RecordedSpan[];
 }
 
@@ -216,6 +220,7 @@ function recorder(node: RecordedSpan): SpanSink {
     startSpan(args) {
       const child: RecordedSpan = {
         name: args?.name,
+        type: args?.type,
         start: args?.startTime,
         children: [],
       };
@@ -223,12 +228,14 @@ function recorder(node: RecordedSpan): SpanSink {
       return recorder(child);
     },
     log(event) {
-      if (event.metrics) {
-        node.metrics = event.metrics;
-      }
-      if (event.input !== undefined && node.name === 'm') {
+      if (event.metadata && 'mcp.method.name' in event.metadata) {
         node.input = event.input;
+        node.output = event.output;
+        node.metadata = event.metadata;
       }
+      if (node.type === 'llm' && event.input !== undefined)
+        node.input = event.input;
+      if (event.metrics) node.metrics = event.metrics;
     },
     end(args) {
       node.end = args?.endTime;
@@ -237,6 +244,140 @@ function recorder(node: RecordedSpan): SpanSink {
 }
 
 describe('logTranscript', () => {
+  it('keeps the advertised tools separate from the model request', () => {
+    const root: RecordedSpan = { children: [] };
+    const input = { tools: [{ name: 'get_cost' }] };
+    type Exchange = McpTrace[number];
+    const request: Exchange['request'] = {
+      jsonrpc: '2.0',
+      method: 'tools/list',
+      id: 1,
+    };
+    const response: Exchange['response'] = {
+      jsonrpc: '2.0',
+      id: 1,
+      result: { tools: [...input.tools, { name: 'create_project' }] },
+    };
+    const call = {
+      ...request,
+      method: 'tools/call',
+      id: 2,
+      params: { name: 'get_cost' },
+    };
+    const result = { ...response, id: 2, result: { content: [] } };
+    const ping = { ...request, method: 'ping', id: 3 };
+    const client = { server: 'supabase-mcp', from: 'client' } satisfies Pick<
+      Exchange,
+      'server' | 'from'
+    >;
+    logTranscript(recorder(root), {
+      prompt: 'go',
+      agentReport: 'done',
+      checks: [],
+      judgeCalls: [],
+      passed: true,
+      modelId: 'm',
+      toolLabels: [],
+      transcript: [
+        { type: 'message', role: 'assistant', content: 'done', requestId: '0' },
+      ],
+      modelInputs: { '0': input },
+      mcpTrace: [
+        { ...client, start: 1000, end: 1100, request, response },
+        { ...client, start: 1200, end: 1400, request: call, response: result },
+        { ...client, start: 1400, end: 1400, request: ping },
+      ],
+    });
+    const [execution, score] = root.children;
+    const [group, task] = execution.children;
+    const bounds = { start: 1, end: 1.4 };
+    expect(execution).toMatchObject({
+      name: 'execution',
+      type: 'function',
+      ...bounds,
+    });
+    expect(score.name).toBe('passed');
+    expect(group).toMatchObject({
+      name: 'MCP (supabase)',
+      type: 'task',
+      ...bounds,
+    });
+    expect(
+      group.children.map(({ name, type, start, end }) => [
+        name,
+        type,
+        start,
+        end,
+      ])
+    ).toEqual([
+      ['tools/list', 'function', 1, 1.1],
+      ['tools/call get_cost', 'tool', 1.2, 1.4],
+      ['ping', 'function', 1.4, 1.4],
+    ]);
+    expect(group.children[0]).toMatchObject({
+      input: request,
+      output: response,
+      metadata: { responseCaptured: true },
+    });
+    expect(group.children[2].metadata).toMatchObject({
+      responseCaptured: false,
+    });
+    expect(task).toMatchObject({
+      name: 'task',
+      children: [{ name: 'm', input }],
+    });
+  });
+
+  it('keeps overlapping server groups distinct when names collide', () => {
+    const root: RecordedSpan = { children: [] };
+    const request: McpTrace[number]['request'] = {
+      jsonrpc: '2.0',
+      method: 'tools/list',
+      id: 1,
+    };
+    const first: McpTrace[number] = {
+      server: 'docs',
+      from: 'client',
+      start: 1000,
+      end: 5000,
+      request,
+    };
+    logTranscript(recorder(root), {
+      prompt: '',
+      agentReport: '',
+      checks: [],
+      judgeCalls: [],
+      passed: true,
+      toolLabels: [],
+      transcript: [],
+      mcpTrace: [
+        first,
+        { ...first, server: 'docs-mcp', start: 2000, end: 3000 },
+        {
+          ...first,
+          start: 4000,
+          end: 4000,
+          request: { ...request, method: 'ping', id: 2 },
+        },
+      ],
+    });
+    const [execution] = root.children;
+    expect(execution.end).toBe(5);
+    const [docs, other] = execution.children;
+    expect(docs).toMatchObject({
+      name: 'MCP (docs)',
+      start: 1,
+      end: 5,
+      children: [{ name: 'tools/list' }, { name: 'ping' }],
+    });
+    expect(other).toMatchObject({
+      name: 'MCP (docs-mcp)',
+      start: 2,
+      end: 3,
+      children: [{ name: 'tools/list', metadata: { server: 'docs-mcp' } }],
+    });
+  });
+
   it('logs back-to-back LLM spans per request, with teardown and score after task', () => {
     const root: RecordedSpan = { children: [] };
     const ms = (s: number) => (100 + s) * 1000;
@@ -296,11 +437,13 @@ describe('logTranscript', () => {
       ],
     });
     const span = (
+      type: string,
       name: string,
       start: number,
       end: number,
       ...children: RecordedSpan[]
     ) => ({
+      type,
       name,
       start: 100 + start,
       end: 100 + end,
@@ -326,24 +469,31 @@ describe('logTranscript', () => {
     const bashResult = { role: 'tool', tool_call_id: 't2', content: 'ok' };
     expect(root.children).toEqual([
       span(
-        'task',
+        'function',
+        'execution',
         0,
-        38,
-        {
-          ...span('m', 0, 4),
-          input: [prompt],
-          metrics: { prompt_tokens: 10, completion_tokens: 2, tokens: 12 },
-        },
-        span('Skill', 4, 5),
-        { ...span('m', 5, 8), input: [prompt, first, skillResult] },
-        span('Bash', 8, 31),
-        {
-          ...span('m', 31, 38),
-          input: [prompt, first, skillResult, second, bashResult],
-        }
+        40,
+        span(
+          'task',
+          'task',
+          0,
+          38,
+          {
+            ...span('llm', 'm', 0, 4),
+            input: [prompt],
+            metrics: { prompt_tokens: 10, completion_tokens: 2, tokens: 12 },
+          },
+          span('tool', 'Skill', 4, 5),
+          { ...span('llm', 'm', 5, 8), input: [prompt, first, skillResult] },
+          span('tool', 'Bash', 8, 31),
+          {
+            ...span('llm', 'm', 31, 38),
+            input: [prompt, first, skillResult, second, bashResult],
+          }
+        ),
+        span('task', 'teardown', 38, 40)
       ),
-      span('teardown', 38, 40),
-      span('passed', 40, 50),
+      span('score', 'passed', 40, 50),
     ]);
   });
 
@@ -370,15 +520,13 @@ describe('logTranscript', () => {
         { type: 'message', role: 'assistant', content: 'a', ts: 108_000 },
       ],
     });
-    expect(
-      root.children.map(({ name, start, end }) => [name, start, end])
-    ).toEqual([
+    const { children } = root.children[0];
+    expect(children.map(({ name, start, end }) => [name, start, end])).toEqual([
       ['setup', 100, at],
       ['task', at, 108],
       ['teardown', 108, 110],
-      ['passed', 110, 120],
     ]);
-    expect(root.children[1]?.children[0]).toMatchObject({
+    expect(children[1]?.children[0]).toMatchObject({
       name: 'm',
       start: at,
       end: 108,
@@ -419,7 +567,7 @@ describe('logTranscript', () => {
       ],
     });
     expect(
-      root.children[0]?.children.map(({ name, start, end }) => [
+      root.children[0].children[0]?.children.map(({ name, start, end }) => [
         name,
         start,
         end,
@@ -451,15 +599,13 @@ describe('logTranscript', () => {
         { type: 'message', role: 'assistant', content: 'a', ts: 108_000 },
       ],
     });
-    expect(
-      root.children.map(({ name, start, end }) => [name, start, end])
-    ).toEqual([
+    const { children } = root.children[0];
+    expect(children.map(({ name, start, end }) => [name, start, end])).toEqual([
       ['setup', 100, 103],
       ['task', 103, 108],
       ['teardown', 108, 110],
-      ['passed', 110, 120],
     ]);
-    expect(root.children[1]?.children.map((c) => c.name)).toEqual([
+    expect(children[1]?.children.map((c) => c.name)).toEqual([
       'system',
       'assistant',
     ]);
@@ -483,7 +629,7 @@ describe('logTranscript', () => {
     expect(
       root.children.map(({ name, start, end }) => [name, start, end])
     ).toEqual([
-      ['task', 100, 104],
+      ['execution', 100, 104],
       ['passed', 170, 170],
     ]);
   });
