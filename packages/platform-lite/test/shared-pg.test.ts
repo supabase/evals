@@ -38,6 +38,8 @@ describe('shared postgres listener', () => {
     expect(onA.error).toBeUndefined();
     const onB = await query(regB.port, REF_B, 'pw-b', 'select * from only_a');
     expect(onB.error?.code).toBe('42P01');
+    const crossPassword = await query(regB.port, REF_B, 'pw-a', 'select 1');
+    expect(crossPassword.error?.code).toBe('28P01');
 
     await regA.close();
     await regB.close();
