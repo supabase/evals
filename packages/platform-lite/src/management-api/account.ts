@@ -1,5 +1,6 @@
 import { ProjectInstance } from '../project/ProjectInstance.js';
 import type { ProjectStore } from '../project-store.js';
+import type { OrganizationPlan } from '../types.js';
 import {
   createManagementApiRoutes,
   type ManagementApiRoutes,
@@ -9,16 +10,19 @@ const DEFAULT_ORG = {
   id: 'default-org',
   slug: 'default-org',
   name: 'Default Organization',
-  plan: 'free',
   allowed_release_channels: ['ga'],
   opt_in_tags: [],
 };
 
-export function createAccountRoutes(store: ProjectStore): ManagementApiRoutes {
+export function createAccountRoutes(
+  store: ProjectStore,
+  plan: OrganizationPlan = 'free'
+): ManagementApiRoutes {
+  const org = { ...DEFAULT_ORG, plan };
   const routes = createManagementApiRoutes();
 
   routes.get('/v1/organizations', (c) => {
-    return c.json([DEFAULT_ORG]);
+    return c.json([org]);
   });
 
   routes.get('/v1/organizations/:slug', (c) => {
@@ -26,7 +30,7 @@ export function createAccountRoutes(store: ProjectStore): ManagementApiRoutes {
     if (slug !== DEFAULT_ORG.slug) {
       return c.json({ message: 'Organization not found' }, 404);
     }
-    return c.json(DEFAULT_ORG);
+    return c.json(org);
   });
 
   routes.get('/v1/projects', (c) => {

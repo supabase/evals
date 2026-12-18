@@ -5,6 +5,7 @@ export { createPlatform } from './app.js';
 export type { PlatformHandle, ServerHandle, PgServerHandle } from './app.js';
 export type {
   AppOptions,
+  OrganizationPlan,
   ProjectSeed,
   LogRow,
   EdgeFunctionSeed,

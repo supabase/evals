@@ -35,6 +35,7 @@ import {
   loadFunctionSeeds,
   MCP_SERVER_VERSION,
   type ManagementApiClient,
+  type OrganizationPlan,
   type PgServerHandle,
   type PlatformHandle,
   type ProjectInstance,
@@ -308,6 +309,7 @@ export interface ToolScoringContext {
 }
 
 export interface ToolEvalContext extends ToolScoringContext {
+  elicitations?: string[];
   /** Run a command inside the agent's sandbox, when the run has one. */
   exec?: AgentSandbox['exec'];
   hostWorkspace?: string;
@@ -465,6 +467,7 @@ export type AgentRunArgs = {
 };
 
 export type AgentRunResult = {
+  elicitations?: string[];
   agentReport: string;
   toolCalls: ToolCallRecord[];
   transcript: TranscriptPart[];
@@ -780,6 +783,7 @@ function getModelProvider(provider: string, modelId: string): ModelProvider {
 }
 
 export function aiSdkAgent(options: {
+  createMcpTools?: typeof createAiSdkTools;
   model: Exclude<LanguageModel, string>;
   providerOptions?: AiSdkProviderOptions;
 }): AgentHarness {
@@ -803,7 +807,7 @@ export function aiSdkAgent(options: {
     async run(args) {
       assertProviderReady(options.model.provider);
       const mcpHandles = args.mcpServers
-        ? await createAiSdkTools(args.mcpServers)
+        ? await (options.createMcpTools ?? createAiSdkTools)(args.mcpServers)
         : [];
       // Map each MCP tool name to its server so tool calls can be attributed.
       // AI SDK keys tools by their bare MCP tool name (no server prefix).
@@ -927,6 +931,10 @@ export function aiSdkAgent(options: {
 
         return {
           agentReport,
+          ...(mcpHandles.some((h) => h.elicitations)
+            ? { elicitations: mcpHandles.flatMap((h) => h.elicitations ?? []) }
+            : {}),
+
           toolCalls,
           transcript,
           stoppedReason:
@@ -1007,6 +1015,7 @@ type ResolvedMcpServer = {
 };
 
 type McpClientHandle = {
+  elicitations?: string[];
   serverName: string;
   tools: ToolSet;
   close(): Promise<void>;
@@ -1019,12 +1028,16 @@ export type McpServerDefinition = {
 };
 
 export function platformLiteRuntime(options: {
+  organizationPlan?: OrganizationPlan;
   mcpServers: McpServerDefinition[];
 }): EvalRuntime {
   return {
     id: 'platform-lite',
     async startSession(args) {
-      const backend = await bootPlatformBackend(args);
+      const backend = await bootPlatformBackend({
+        ...args,
+        organizationPlan: options.organizationPlan,
+      });
       const mcpServers: Record<string, McpServerConfig> = {};
       const mounts: SandboxMount[] = [];
       const repoSources: Record<string, RepoSource> = {};
@@ -1495,6 +1508,7 @@ export interface PlatformBackend {
 }
 
 export async function bootPlatformBackend(opts: {
+  organizationPlan?: OrganizationPlan;
   projectSeedSql?: string;
   logsSeedJsonl?: string;
   functionsSeedDir?: string;
@@ -1527,6 +1541,7 @@ export async function bootPlatformBackend(opts: {
 
   const accessToken = opts.accessToken ?? ACCESS_TOKEN;
   const platform = await createPlatform({
+    organizationPlan: opts.organizationPlan,
     accessToken,
     projects: [
       { ref: opts.ref, sql, logs, functions, pgvector: opts.pgvector },
