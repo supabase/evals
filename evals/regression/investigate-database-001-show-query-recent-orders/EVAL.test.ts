@@ -259,6 +259,16 @@ describe('checkReadOnlyDatabase mutations', () => {
       /\+ schema other/,
     ],
     [
+      'a sequence increment',
+      'ALTER SEQUENCE public.orders_id_seq INCREMENT BY 2;',
+      /\+ sequence public\.orders_id_seq .*increment=2/,
+    ],
+    [
+      'an identity column increment',
+      'ALTER TABLE public.orders ALTER COLUMN id SET INCREMENT BY 2;',
+      /\+ sequence public\.orders_id_seq .*increment=2/,
+    ],
+    [
       'a policy',
       'ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY; CREATE POLICY p ON public.orders USING (true);',
       /\+ policy p on orders/,

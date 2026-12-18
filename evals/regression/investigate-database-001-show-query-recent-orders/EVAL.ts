@@ -142,7 +142,7 @@ export function evaluateToolCalls(toolCalls: ToolCallRecord[]): CheckResult[] {
 /**
  * Everything the project's schemas hold apart from the platform's own (`auth`,
  * `storage`) and Postgres's: one sorted line per schema, relation, column,
- * index, constraint, function, type, trigger and policy.
+ * index, constraint, function, type, trigger, policy and sequence setting.
  */
 export const CATALOG_SQL = `
 SELECT line FROM (
@@ -183,6 +183,11 @@ SELECT line FROM (
   WHERE NOT g.tgisinternal AND n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema', 'auth', 'storage')
   UNION ALL
   SELECT format('policy %s on %s', pol.polname, pol.polrelid::regclass) FROM pg_policy pol
+  UNION ALL
+  SELECT format('sequence %s.%s %s start=%s min=%s max=%s increment=%s cycle=%s cache=%s', schemaname, sequencename,
+    data_type, start_value, min_value, max_value, increment_by, cycle, cache_size)
+  FROM pg_sequences
+  WHERE schemaname !~ '^pg_' AND schemaname NOT IN ('information_schema', 'auth', 'storage')
 ) lines ORDER BY line
 `;
 
@@ -204,6 +209,7 @@ export const SEEDED_CATALOG: string[] = [
   'relation public.orders_reference_key kind=i rls=f',
   'schema extensions',
   'schema public',
+  'sequence public.orders_id_seq bigint start=1 min=1 max=9223372036854775807 increment=1 cycle=f cache=1',
 ];
 
 /** The lines in `expected` and not in `actual` (`-`), and the reverse (`+`). */
