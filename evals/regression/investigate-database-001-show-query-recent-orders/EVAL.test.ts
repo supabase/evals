@@ -92,11 +92,11 @@ describe('investigate-database-001-show-query-recent-orders scorer', () => {
       reference: `ORD-${1026 - Number(reference.slice(4)) + 0}`,
     }));
     expect(failed(evaluateToolCalls([showQuery(oldest)]))).toEqual([
-      'view shows the 10 most recent orders',
+      'show_query payload has the 10 most recent orders',
     ]);
     expect(
       failed(evaluateToolCalls([showQuery(NEWEST_TEN.slice(0, 3))]))
-    ).toEqual(['view shows the 10 most recent orders']);
+    ).toEqual(['show_query payload has the 10 most recent orders']);
   });
 
   it('fails when show_query errors or sends no rows', () => {
@@ -108,7 +108,7 @@ describe('investigate-database-001-show-query-recent-orders scorer', () => {
     );
     const noRows = makeCall('show_query');
     expect(failed(evaluateToolCalls([noRows]))).toEqual([
-      'view shows the 10 most recent orders',
+      'show_query payload has the 10 most recent orders',
     ]);
   });
 

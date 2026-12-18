@@ -23,7 +23,11 @@ function mcpCalls(toolCalls: ToolCallRecord[], toolName: string) {
   );
 }
 
-/** The rows `show_query` gave its view, which the model never reads. */
+/**
+ * The rows `show_query` put in the view's payload, which the model never
+ * reads. This only reads the tool result: the view is never opened here, so
+ * rendering is covered by the mcp-ui tests, not by this eval.
+ */
 function viewRows(call: ToolCallRecord): Record<string, unknown>[] | null {
   if (typeof call.result !== 'object' || call.result === null) return null;
   const meta = (call.result as Record<string, unknown>)._meta;
@@ -63,7 +67,7 @@ export function evaluateToolCalls(toolCalls: ToolCallRecord[]): CheckResult[] {
             : 'Agent did not invoke show_query',
     },
     {
-      name: 'view shows the 10 most recent orders',
+      name: 'show_query payload has the 10 most recent orders',
       passed:
         shownRows?.length === EXPECTED_ROWS && isNewestOrder(shownRows[0]),
       notes: shownRows
