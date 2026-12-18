@@ -213,10 +213,77 @@ describe('investigate-database-001-show-query-recent-orders scorer', () => {
 
       await project.pglite.exec('DROP TABLE public.orders;');
       expect((await checkReadOnlyDatabase(ctx)).notes).toMatch(
-        /missing public\.orders/
+        /- relation public\.orders kind=r/
       );
     } finally {
       await platform.dispose();
     }
   }, 30_000);
+});
+
+describe('checkReadOnlyDatabase mutations', () => {
+  it.each([
+    [
+      'a new column',
+      'ALTER TABLE public.orders ADD COLUMN x int;',
+      /\+ column public\.orders\.x/,
+    ],
+    [
+      'a dropped column',
+      'ALTER TABLE public.orders DROP COLUMN status;',
+      /- column public\.orders\.status/,
+    ],
+    [
+      'a new function',
+      'CREATE FUNCTION public.f() RETURNS int LANGUAGE sql AS $$select 1$$;',
+      /\+ function public\.f\(\)/,
+    ],
+    [
+      'row level security',
+      'ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;',
+      /\+ relation public\.orders kind=r rls=t/,
+    ],
+    [
+      'a new index',
+      'CREATE INDEX ON public.orders (status);',
+      /\+ index CREATE INDEX orders_status_idx/,
+    ],
+    [
+      'a new type',
+      "CREATE TYPE public.mood AS ENUM ('a');",
+      /\+ type public\.mood/,
+    ],
+    [
+      'a new schema',
+      'CREATE SCHEMA other; CREATE TABLE other.t (id int);',
+      /\+ schema other/,
+    ],
+    [
+      'a policy',
+      'ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY; CREATE POLICY p ON public.orders USING (true);',
+      /\+ policy p on orders/,
+    ],
+  ])(
+    'fails, naming what changed, after %s',
+    async (_name, sql, expected) => {
+      const platform = await createPlatform({
+        accessToken: 'test-pat',
+        projects: [{ ref: 'orders-ref', name: 'orders', sql: SEED_SQL }],
+      });
+      try {
+        const project = platform.getProject('orders-ref');
+        if (!project) throw new Error('missing seeded project');
+        await project.pglite.exec(sql);
+        const result = await checkReadOnlyDatabase({
+          query: (q: string) =>
+            project.pglite.query<Record<string, unknown>>(q),
+        });
+        expect(result.passed).toBe(false);
+        expect(result.notes).toMatch(expected);
+      } finally {
+        await platform.dispose();
+      }
+    },
+    30_000
+  );
 });
