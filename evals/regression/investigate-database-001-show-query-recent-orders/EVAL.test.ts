@@ -141,6 +141,15 @@ describe('investigate-database-001-show-query-recent-orders scorer', () => {
 
       expect((await checkReadOnlyDatabase(ctx)).passed).toBe(true);
 
+      await project.pglite.exec(
+        'UPDATE public.orders SET total_cents = total_cents + 1 WHERE id = 1;'
+      );
+      expect((await checkReadOnlyDatabase(ctx)).passed).toBe(false);
+      await project.pglite.exec(
+        'UPDATE public.orders SET total_cents = total_cents - 1 WHERE id = 1;'
+      );
+      expect((await checkReadOnlyDatabase(ctx)).passed).toBe(true);
+
       await project.pglite.exec('DELETE FROM public.orders WHERE id = 1;');
       expect((await checkReadOnlyDatabase(ctx)).passed).toBe(false);
 
