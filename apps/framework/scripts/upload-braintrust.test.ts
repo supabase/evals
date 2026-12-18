@@ -266,7 +266,7 @@ describe('logTranscript', () => {
     };
     const result = { ...response, id: 2, result: { content: [] } };
     const ping = { ...request, method: 'ping', id: 3 };
-    const client = { server: 'supabase', from: 'client' } satisfies Pick<
+    const client = { server: 'supabase-mcp', from: 'client' } satisfies Pick<
       Exchange,
       'server' | 'from'
     >;
@@ -298,7 +298,7 @@ describe('logTranscript', () => {
     });
     expect(score.name).toBe('passed');
     expect(group).toMatchObject({
-      name: 'MCP (JSON-RPC)',
+      name: 'MCP (supabase)',
       type: 'task',
       ...bounds,
     });
@@ -325,6 +325,56 @@ describe('logTranscript', () => {
     expect(task).toMatchObject({
       name: 'task',
       children: [{ name: 'm', input }],
+    });
+  });
+
+  it('keeps overlapping server groups distinct when names collide', () => {
+    const root: RecordedSpan = { children: [] };
+    const request: McpTrace[number]['request'] = {
+      jsonrpc: '2.0',
+      method: 'tools/list',
+      id: 1,
+    };
+    const first: McpTrace[number] = {
+      server: 'docs',
+      from: 'client',
+      start: 1000,
+      end: 5000,
+      request,
+    };
+    logTranscript(recorder(root), {
+      prompt: '',
+      agentReport: '',
+      checks: [],
+      judgeCalls: [],
+      passed: true,
+      toolLabels: [],
+      transcript: [],
+      mcpTrace: [
+        first,
+        { ...first, server: 'docs-mcp', start: 2000, end: 3000 },
+        {
+          ...first,
+          start: 4000,
+          end: 4000,
+          request: { ...request, method: 'ping', id: 2 },
+        },
+      ],
+    });
+    const [execution] = root.children;
+    expect(execution.end).toBe(5);
+    const [docs, other] = execution.children;
+    expect(docs).toMatchObject({
+      name: 'MCP (docs)',
+      start: 1,
+      end: 5,
+      children: [{ name: 'tools/list' }, { name: 'ping' }],
+    });
+    expect(other).toMatchObject({
+      name: 'MCP (docs-mcp)',
+      start: 2,
+      end: 3,
+      children: [{ name: 'tools/list', metadata: { server: 'docs-mcp' } }],
     });
   });
 

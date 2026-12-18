@@ -537,9 +537,26 @@ function agentStart(row: Pick<PendingRow, 'startTime' | 'mcpTrace'>) {
     : row.startTime;
 }
 
-function logMcpTrace(parent: SpanSink, trace: McpTrace) {
+function logMcpTrace(parent: SpanSink, messages: McpTrace = []) {
+  const servers = new Map<string, McpTrace>();
+  for (const rpc of messages) {
+    const trace = servers.get(rpc.server);
+    if (trace) trace.push(rpc);
+    else servers.set(rpc.server, [rpc]);
+  }
+
+  let endTime: number | undefined;
+  for (const [server, trace] of servers) {
+    const shortName = server.replace(/-mcp$/, '') || server;
+    const label = servers.has(shortName) ? server : shortName;
+    endTime = latest(endTime, logMcpServer(parent, label, trace));
+  }
+  return endTime;
+}
+
+function logMcpServer(parent: SpanSink, label: string, trace: McpTrace) {
   const group = parent.startSpan({
-    name: 'MCP (JSON-RPC)',
+    name: `MCP (${label})`,
     type: 'task',
     startTime: Math.min(...trace.map((rpc) => rpc.start)) / 1000,
   });
@@ -595,7 +612,7 @@ function logMcpTrace(parent: SpanSink, trace: McpTrace) {
  *   eval                      0s → 50s
  *   ├─ execution              0s → 40s
  *   │  ├─ setup               0s → 2s   CLI boot until it records the prompt
- *   │  ├─ MCP (JSON-RPC)      1s → 31s  discovery and tool calls
+ *   │  ├─ MCP (supabase)      1s → 31s  one group per HTTP MCP server
  *   │  ├─ task                2s → 38s
  *   │  │  ├─ llm              2s → 4s
  *   │  │  ├─ Skill            4s → 5s
@@ -661,9 +678,7 @@ export function logTranscript(
     });
     setup.end({ endTime: setupEnd });
   }
-  const mcpEnd = row.mcpTrace?.length
-    ? logMcpTrace(execution, row.mcpTrace)
-    : undefined;
+  const mcpEnd = logMcpTrace(execution, row.mcpTrace);
   const taskStart = setupEnd ?? row.startTime;
   const task = execution.startSpan({
     name: 'task',
