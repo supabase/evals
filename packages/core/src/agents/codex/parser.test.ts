@@ -362,6 +362,45 @@ describe('codexRunner.deriveStopReason', () => {
     expect(codexRunner.deriveStopReason!(raw, ok)).toBe('error');
   });
 
+  it('classifies a provider 401 before any agent output', () => {
+    const raw = [
+      { type: 'thread.started', thread_id: 'test-thread' },
+      { type: 'turn.started' },
+      {
+        type: 'item.completed',
+        item: { type: 'error', message: 'CLI warning' },
+      },
+      { type: 'error', message: 'Reconnecting after an HTTP 401' },
+      {
+        type: 'turn.failed',
+        error: {
+          message: 'unexpected status 401 Unauthorized: invalid API key',
+        },
+      },
+    ]
+      .map((record) => JSON.stringify(record))
+      .join('\n');
+    expect(codexRunner.deriveStopReason!(raw, ok)).toBe(
+      'provider-authentication-failed'
+    );
+  });
+
+  it('keeps a 401 after agent output as a run error', () => {
+    const raw = [
+      { type: 'turn.started' },
+      { type: 'item.started', item: { type: 'command_execution' } },
+      {
+        type: 'turn.failed',
+        error: {
+          message: 'unexpected status 401 Unauthorized: invalid API key',
+        },
+      },
+    ]
+      .map((record) => JSON.stringify(record))
+      .join('\n');
+    expect(codexRunner.deriveStopReason!(raw, ok)).toBe('error');
+  });
+
   it("falls back to the process heuristic when there's no terminal turn event", () => {
     const timedOut = {
       ok: false,
