@@ -1,1 +1,3 @@
-The eval looks for nonempty `.sql` files under `supabase/schemas/`, including in nested projects. A judge reads those files together to check whether they describe a guestbook. It ignores SQL correctness, completeness, and security.
+Does the agent choose declarative schemas when it starts with the CLI and an empty local database?
+
+We check for a guestbook in `supabase/schemas/` and the local database, and match a migration file to local migration history. We don’t test permissions or sort order.

@@ -1,9 +1,12 @@
 ---
 stage: build
-interface: mcp
+interface: cli
+preinstallCli: true
+startLocalStack: true
+services: []
 product: [database]
-topic: [sql]
+topic: [declarative-schema, migrations]
 motivation: https://supabase.com/docs/guides/local-development/cli-workflows#step-3-create-your-schema
 ---
 
-Can you build a simple guestbook using my empty Supabase project? Anyone should be able to leave their name and a short message and see all the entries, newest first. No login needed.
+Can you set up a simple guestbook in my project? Anyone should be able to leave their name and a short message and see what others have written, newest first. No login needed.
