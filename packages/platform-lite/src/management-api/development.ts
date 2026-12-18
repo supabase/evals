@@ -4,7 +4,6 @@ import {
   createManagementApiRoutes,
   type ManagementApiRoutes,
 } from './routes.js';
-import { extractRows } from './utils.js';
 
 export function createDevelopmentRoutes(
   store: ProjectStore
@@ -44,18 +43,23 @@ export function createDevelopmentRoutes(
     const project = store.get(ref);
     if (!project) return c.json({ message: 'Project not found' }, 404);
 
-    try {
-      const result = await project.app.connection.exec(
-        `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name`
-      );
-      const rows = extractRows(result) as Array<{ name: string }>;
-      const types = generateTypescript({
-        tables: rows.map((r) => ({ name: r.name, schema: 'public' })),
-      });
-      return c.json({ types });
-    } catch {
-      return c.json({ types: '' });
-    }
+    const { rows } = await project.pglite.query<{
+      schema: string;
+      tables: string[];
+    }>(
+      `SELECT table_schema AS schema, json_agg(table_name ORDER BY table_name) AS tables
+       FROM information_schema.tables
+       WHERE table_schema = ANY(string_to_array($1, ',')) AND table_type = 'BASE TABLE'
+       GROUP BY table_schema ORDER BY table_schema`,
+      [c.req.query('included_schemas') ?? 'public']
+    );
+    const schemas = rows.map(({ schema, tables }) =>
+      generateSchemaTypes(schema, tables)
+    );
+    const types = schemas.length
+      ? `export type Database = {\n${schemas.join('\n')}\n}\n`
+      : '';
+    return c.json({ types });
   });
 
   return routes;
@@ -80,20 +84,17 @@ function generateJWT(payload: Record<string, unknown>, secret: string): string {
   return `${header}.${body}.${signature}`;
 }
 
-function generateTypescript(introspect: {
-  tables?: Array<{ name: string; schema: string }>;
-}): string {
-  const publicTables = (introspect.tables ?? []).filter(
-    (t) => t.schema === 'public' && t.name
-  );
-  if (!publicTables.length) return '';
+function propertyName(name: string): string {
+  return /^[a-zA-Z_$][\w$]*$/.test(name) ? name : JSON.stringify(name);
+}
 
-  const tableTypes = publicTables
+function generateSchemaTypes(schema: string, tables: string[]): string {
+  const tableTypes = tables
     .map(
-      (t) =>
-        `    ${t.name}: {\n      Row: Record<string, unknown>\n      Insert: Record<string, unknown>\n      Update: Record<string, unknown>\n      Relationships: []\n    }`
+      (name) =>
+        `      ${propertyName(name)}: {\n        Row: Record<string, unknown>\n        Insert: Record<string, unknown>\n        Update: Record<string, unknown>\n        Relationships: []\n      }`
     )
     .join('\n');
 
-  return `export type Database = {\n  public: {\n    Tables: {\n${tableTypes}\n    }\n    Views: {}\n    Functions: {}\n    Enums: {}\n  }\n}\n`;
+  return `  ${propertyName(schema)}: {\n    Tables: {\n${tableTypes}\n    }\n    Views: {}\n    Functions: {}\n    Enums: {}\n  }`;
 }

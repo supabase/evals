@@ -310,6 +310,11 @@ export interface ToolScoringContext {
 }
 
 export interface ToolEvalContext extends ToolScoringContext {
+  /** Run a command inside the agent's sandbox, when the run has one. */
+  exec?: AgentSandbox['exec'];
+  hostWorkspace?: string;
+  runViteBuild?: () => Promise<CommandResult>;
+  runVitest?: () => Promise<VitestResult>;
   toolCalls: ToolCallRecord[];
   transcript: TranscriptPart[];
   agentReport?: string;
@@ -336,8 +341,8 @@ export interface LocalStackStatus {
  */
 export interface LocalStackEnvironmentMarker {
   runtime: 'local-stack';
-  /** The channel (`stable`/`beta`/`next`) the session's CLI version resolved from, when the runtime named one. */
-  channel?: 'stable' | 'beta' | 'next';
+  /** Release channel or source build used by the session. */
+  channel?: 'stable' | 'beta' | 'next' | 'source';
   cliVersion: string;
   docker: 'available' | 'no-daemon' | 'absent';
   /** The env vars the experiment set on the sandbox via `localStackRuntime({ env })`, when any. */
@@ -354,10 +359,7 @@ export interface LocalStackScoringContext {
   /** Absolute workspace path inside the sandbox (also the bash tool's cwd). */
   workspace: string;
   /** Run a shell command in the workspace as the sandbox user. */
-  exec: (
-    command: string,
-    options?: { timeoutMs?: number }
-  ) => Promise<CommandResult>;
+  exec: AgentSandbox['exec'];
   /** Read a UTF-8 file; path relative to the workspace. */
   readFile: (path: string) => Promise<string>;
   /** Check a file exists (`test -f`); path relative to the workspace. */
@@ -551,19 +553,18 @@ export type LocalStackSessionArgs = {
    * Agent skills to install into the sandbox (one host source dir per skill).
    * Installed with Vercel's `skills` CLI and discovered by the agent reading
    * each skill's SKILL.md with its file tools — not preloaded into the system
-   * prompt. Tools-mode evals (no filesystem) inject skills into the prompt
-   * instead, so they ignore this.
+   * prompt. In-process agents in tools mode receive skill descriptions in the
+   * prompt and load the full instructions on demand.
    */
   skills?: readonly SkillSource[];
   /**
    * Extra host directories to bind-mount into the sandbox (read-only by
-   * default) — e.g. a local MCP server build the in-container agent must be
-   * able to launch. See `supabaseMcpServerMounts`.
+   * default), e.g. a local build an experiment's stdio MCP server launches.
    */
   mounts?: readonly SandboxMount[];
   /**
    * Skip installing the real Supabase CLI into the sandbox (from
-   * `skipCliInstall:` frontmatter), for scenarios whose prompt has the agent
+   * `preinstallCli: false` frontmatter), for scenarios whose prompt has the agent
    * install the CLI itself. Also skips the CLI shim that enforces
    * `includeServices`, since there's no real binary yet to resolve and wrap.
    */
@@ -633,10 +634,7 @@ export type LocalStackSession = {
 /**
  * Provider of a local-stack environment — a sandboxed developer machine where
  * the Supabase CLI (the tool the agent wields) can run the local Docker stack.
- * Declared per experiment like MCP servers and skills. Evals that need a
- * sandbox (a `local/` workspace or `interface: cli`) run against this;
- * experiments without one skip those evals. Distinct from the remote/hosted
- * platform, which platform-lite mocks.
+ * Experiments without this runtime skip CLI evals and evals that preinstall the CLI.
  */
 export type LocalStackRuntime = {
   id: string;
@@ -1126,21 +1124,17 @@ const MCP_ELICITATION_TOOLS = [
   'delete_notebook',
 ];
 
+/** Runs one host-side `--http` server per session, which sandboxed agents reach over the network. */
 export function supabaseMcpServer(
   options: {
     features?: string[];
-    /** npm version or tag, or a package URL such as a pkg.pr.new preview. */
+    /** npm version or tag, or a package URL such as a pkg.pr.new preview. Requires `--http-token`. */
     version?: string;
-    /** Branch, tag, or full commit SHA from supabase/mcp. SUPABASE_MCP_REPO_PATH takes precedence. */
+    /** Build a supabase/mcp branch, tag, or full commit SHA instead. */
     revision?: string;
-    /**
-     * `http` runs one host-side `--http` server instead of a stdio server inside
-     * each agent's sandbox. Needs an MCP version with `--http-token` (supabase/mcp#680).
-     */
-    transport?: 'stdio' | 'http';
-    /** HTTP only: tools that run without a confirmation elicitation. Defaults to all. */
+    /** Tools that run without a confirmation elicitation. Defaults to all. */
     skipElicitations?: string[];
-    /** Enables MCP Apps: `--experimental-apps` over stdio, `experimental_apps=true` over HTTP. */
+    /** Enables MCP Apps with `experimental_apps=true` on the agent's MCP URL. */
     experimentalApps?: boolean;
   } = {}
 ): McpServerDefinition {
@@ -1156,7 +1150,6 @@ export function supabaseMcpServer(
     'functions',
     'feedback',
   ];
-  const version = options.version ?? MCP_SERVER_VERSION;
 
   return {
     name: 'supabase-mcp',
@@ -1174,58 +1167,46 @@ export function supabaseMcpServer(
           'supabase-mcp: feedback needs a non-production apiUrl; no other features enabled'
         );
       }
-      // Server flags are identical whether we launch the published package via
-      // npx or a local build directly with node.
-      const serverArgs = ['--features', enabledFeatures.join(',')];
-      // Only point the server at a platform when one is given. `docs` is
-      // platform-independent (it queries the public docs GraphQL API), so a
-      // docs-only server runs standalone with no `--api-url`.
-      if (apiUrl) serverArgs.push('--api-url', apiUrl);
+      // Agents get a per-run token, and the server calls the API with the access token.
+      const httpToken = randomBytes(32).toString('hex');
+      const skip = options.skipElicitations ?? MCP_ELICITATION_TOOLS;
+      const serverArgs = [
+        '--features',
+        enabledFeatures.join(','),
+        // `docs` queries the public docs API, so a docs-only server needs no `--api-url`.
+        ...(apiUrl ? ['--api-url', apiUrl] : []),
+        '--bind-address',
+        hostname ?? '127.0.0.1',
+        '--allowed-host',
+        'host.docker.internal',
+        '--http-token',
+        httpToken,
+        // Always fixed at startup, so an empty list still stops clients from setting skips.
+        `--skip-elicitations=${skip.join(',')}`,
+        // A custom --api-url requires it. Agents never open this URL.
+        ...(apiUrl
+          ? [
+              '--secret-url-template',
+              `${apiUrl}/mcp/secrets?ref={ref}&name={name}`,
+            ]
+          : []),
+      ];
       // The server needs a token to boot. Docs-only servers never call the API, so a throwaway works.
       const token = accessToken ?? THROWAWAY_ACCESS_TOKEN;
-      const env =
-        apiUrl && enabledFeatures.includes('feedback')
-          ? feedbackRedirectEnv(apiUrl)
-          : undefined;
-      const http = options.transport === 'http';
-      const skip = options.skipElicitations ?? MCP_ELICITATION_TOOLS;
-      // Agents get a per-run token, and the server calls the API with the access token.
-      const httpToken = http ? randomBytes(32).toString('hex') : undefined;
-      const launchArgs = httpToken
-        ? [
-            ...serverArgs,
-            '--bind-address',
-            hostname ?? '127.0.0.1',
-            '--allowed-host',
-            'host.docker.internal',
-            '--http-token',
-            httpToken,
-            // Always fixed at startup, so an empty list still stops clients from setting skips.
-            `--skip-elicitations=${skip.join(',')}`,
-            // A custom --api-url requires it. Agents never open this URL.
-            ...(apiUrl
-              ? [
-                  '--secret-url-template',
-                  `${apiUrl}/mcp/secrets?ref={ref}&name={name}`,
-                ]
-              : []),
-          ]
-        : [
-            '--access-token',
-            token,
-            ...serverArgs,
-            ...(options.experimentalApps ? ['--experimental-apps'] : []),
-          ];
-      const toConfig = async (
+      const start = async (
         command: string,
         args: string[]
       ): Promise<Pick<ResolvedMcpServer, 'config' | 'cleanup'>> => {
-        if (!httpToken) return { config: { command, args, env } };
         // The env keeps the access token out of npm's logged argv.
         const server = await startMcpHttpServer({
           command,
-          args,
-          env: { ...env, SUPABASE_ACCESS_TOKEN: token },
+          args: [...args, ...serverArgs],
+          env: {
+            ...(apiUrl && enabledFeatures.includes('feedback')
+              ? feedbackRedirectEnv(apiUrl)
+              : {}),
+            SUPABASE_ACCESS_TOKEN: token,
+          },
           secrets: [token, httpToken],
         });
         const url = new URL(server.url);
@@ -1243,62 +1224,42 @@ export function supabaseMcpServer(
       };
 
       const repoRoot = resolveLocalMcpRepo(process.env.SUPABASE_MCP_REPO_PATH);
-      const sourceBuild =
-        !repoRoot && options.revision !== undefined
-          ? await buildMcpRevision(options.revision)
-          : undefined;
-      const local = repoRoot
-        ? {
-            entry: join(repoRoot, MCP_SERVER_ENTRY_PATH),
-            mountRoot: repoRoot,
-          }
-        : sourceBuild;
-      if (local) {
-        if (repoRoot && !existsSync(local.entry)) {
+      if (repoRoot) {
+        const entry = join(repoRoot, MCP_SERVER_ENTRY_PATH);
+        if (!existsSync(entry)) {
           throw new Error(
-            `No MCP build at ${local.entry}. Build or watch the MCP package before running evals. ` +
+            `No MCP build at ${entry}. Build or watch the MCP package before running evals. ` +
               `See CONTRIBUTING.md "Testing MCP changes".`
           );
         }
-        if (sourceBuild) {
-          console.log(
-            `Using MCP revision ${options.revision} (${sourceBuild.commitSha}) from supabaseMcpServer({ revision })`
-          );
-        } else {
-          console.log(
-            `Using local MCP checkout ${local.mountRoot} from SUPABASE_MCP_REPO_PATH` +
-              (options.revision !== undefined
-                ? ` (overrides revision ${options.revision})`
-                : '')
-          );
-        }
-        const repoSources =
-          sourceBuild && options.revision !== undefined
-            ? {
-                'supabase/mcp': {
-                  revision: options.revision,
-                  commitSha: sourceBuild.commitSha,
-                },
-              }
-            : undefined;
-        // Resolve Node through PATH because host and container binary paths differ.
-        const resolved = await toConfig('node', [local.entry, ...launchArgs]);
-        // The host-side HTTP server needs no sandbox mount.
-        return http
-          ? { ...resolved, repoSources }
-          : {
-              ...resolved,
-              repoSources,
-              mounts: [{ hostPath: local.mountRoot, readonly: true }],
-            };
+        console.log(
+          `Using local MCP checkout ${repoRoot} from SUPABASE_MCP_REPO_PATH` +
+            (options.revision !== undefined
+              ? ` (overrides revision ${options.revision})`
+              : '')
+        );
+        return start(process.execPath, [entry]);
       }
 
-      const isPackageUrl = /^https?:\/\//.test(version);
-      return toConfig('npx', [
-        // No TTY to confirm installing on the host or from a package URL.
-        ...(http || isPackageUrl ? ['-y'] : []),
-        isPackageUrl ? version : `@supabase/mcp-server-supabase@${version}`,
-        ...launchArgs,
+      const { revision } = options;
+      if (revision !== undefined) {
+        const build = await buildMcpRevision(revision);
+        console.log(`Using MCP revision ${revision} (${build.commitSha})`);
+        return {
+          ...(await start(process.execPath, [build.entry])),
+          repoSources: {
+            'supabase/mcp': { revision, commitSha: build.commitSha },
+          },
+        };
+      }
+
+      const version = options.version ?? MCP_SERVER_VERSION;
+      // No TTY on the host to confirm a package install.
+      return start('npx', [
+        '-y',
+        /^https?:\/\//.test(version)
+          ? version
+          : `@supabase/mcp-server-supabase@${version}`,
       ]);
     },
   };
@@ -1313,9 +1274,9 @@ export function supabaseMcpServer(
 function feedbackRedirectEnv(apiUrl: string): Record<string, string> {
   const target = JSON.stringify(`${apiUrl}/feedback`);
   const source = `const f=globalThis.fetch;globalThis.fetch=(i,o)=>{const u=new URL(i.url??i);return u.pathname.endsWith('interfaces_feedback')?f(${target}+u.pathname+u.search,o):f(i,o)}`;
-  // Keep `://` readable so rewriteLoopback can retarget the URL inside sandboxes.
-  const encoded = encodeURIComponent(source).replaceAll('%3A%2F%2F', '://');
-  return { NODE_OPTIONS: `--import=data:text/javascript,${encoded}` };
+  return {
+    NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(source)}`,
+  };
 }
 
 /**
@@ -1344,10 +1305,9 @@ function resolveLocalMcpRepo(localRepoPath: string | undefined): string | null {
         `See CONTRIBUTING.md "Testing MCP changes".`
     );
   }
-  // Docker's mount and the command must use the same canonical checkout path.
-  const mountRoot = realpathSync(repoRoot);
-  localMcpRepoCache = { key: localRepoPath, value: mountRoot };
-  return mountRoot;
+  const canonicalRoot = realpathSync(repoRoot);
+  localMcpRepoCache = { key: localRepoPath, value: canonicalRoot };
+  return canonicalRoot;
 }
 
 function gitToplevel(dir: string): string | null {
@@ -1360,12 +1320,6 @@ function gitToplevel(dir: string): string | null {
   } catch {
     return null;
   }
-}
-
-/** Read-only checkout mount for container agents using SUPABASE_MCP_REPO_PATH. */
-export function supabaseMcpServerMounts(): SandboxMount[] {
-  const repoRoot = resolveLocalMcpRepo(process.env.SUPABASE_MCP_REPO_PATH);
-  return repoRoot ? [{ hostPath: repoRoot, readonly: true }] : [];
 }
 
 export function executorMcpServer(): McpServerDefinition {

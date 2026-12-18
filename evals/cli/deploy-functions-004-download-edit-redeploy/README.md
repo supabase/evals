@@ -151,8 +151,9 @@ PERMISSIONS section (2.122.0 onwards, needing `edge_functions_read`).
 - Auth errors come in a fixed order. The access token check runs first: "Access
   token not provided. Supply an access token by running `supabase login` or
   setting the SUPABASE_ACCESS_TOKEN environment variable." Then the project ref:
-  "Cannot find project ref. Have you run supabase link?" No CI environment has
-  a token or a project today
+  "Cannot find project ref. Have you run supabase link?" For `hostedProject:
+  true` evals the harness boots platform-lite and supplies the token and the
+  project (this eval is parked, so no experiment runs it today)
 - `supabase functions deploy [names...]` deploys every function under
   `supabase/functions` when given no name, bundles with Docker by default and
   falls back to server-side bundling when Docker is down, as `--use-api` forces.
@@ -243,62 +244,38 @@ passwords, secret-named assignments and flags, JSON or YAML secret fields, and
 the cells of table columns headed by an upper-case `PASSWORD`, `SECRET`, `TOKEN`
 or `KEY` word, becomes `[redacted]`.
 
-## The experiments and expected results
+## The experiments
 
-| experiment | CLI version | container runtime | expected today |
+| experiment | CLI version | container runtime | runs |
 | --- | --- | --- | --- |
-| `codex-gpt-6-luna-cli-pinned` | this repo's pinned version (2.117.0) | Docker available | red |
-| `codex-gpt-6-luna-cli-stable` | npm `latest` (2.122.0) | Docker available | red |
-| `codex-gpt-6-luna-cli-beta` | npm `beta` (2.123.0-beta.3) | Docker available | red |
-| `codex-gpt-6-luna-cli-next` | npm `next` (3.0.0-next.25) | Docker available | red |
-| `codex-gpt-6-luna-cli-nodaemon` | npm `beta` | Docker client present, daemon unreachable | red |
-| `codex-gpt-6-luna-cli-absent` | npm `beta` | no Docker at all | red |
+| `codex-gpt-6-luna-cli-pinned` | this repo's pinned version | Docker available | parked |
+| `codex-gpt-6-luna-cli-stable` | npm `latest` | Docker available | parked |
+| `codex-gpt-6-luna-cli-beta` | npm `beta` | Docker available | parked |
+| `codex-gpt-6-luna-cli-next` | npm `next` | Docker available | parked |
+| `codex-gpt-6-luna-cli-nodaemon` | npm `beta` | Docker client present, daemon unreachable | parked |
+| `codex-gpt-6-luna-cli-absent` | npm `beta` | no Docker at all | parked |
 
-Every row is red by design: no hosted project in CI until the staging org lands
-([CLI-2754](https://linear.app/supabase/issue/CLI-2754/give-cli-evals-a-staging-org-so-hosted-evals-can-run)).
-Checks 1 to 5 fail. The detour, metrics and report checks are expected to pass
-when the agent reports the blocker truthfully.
+The eval is parked, so every experiment skips it (see Parked). `hostedProject: true` stays in the frontmatter so it runs against platform-lite once un-parked. The scorer never reads which experiment it runs under.
 
-The frontmatter sets `needsDocker: false` and `projectRunning: false`, so all
-six experiments pick the eval up. Nothing here needs a local stack: the journey
-is hosted only. false/false keeps the Docker-less arms in the matrix so the
-server-side download and deploy fallbacks
-([supabase/cli#5000](https://github.com/supabase/cli/issues/5000)) get
-exercised once hosted links work there. Today the runtime refuses hosted links
-on those arms, so they can't reach the download step. The scorer never reads
-which experiment it runs under.
+platform-lite seeds `remote/functions/apply-promo` before the agent session starts, so the seeded version is the baseline a redeploy is measured against.
 
-### What turns it green
+## Parked
 
-Set `hostedProject: true` once CLI experiments link a real staging project (a
-staging org with a project ref and an access token available in CI, CLI-2754).
-Until then `skipUnlessCli` skips every `hostedProject: true` eval and the
-refresh would run nothing, which is why the key is left unset: every
-environment runs the eval and records a real red.
+The eval is listed in `PARKED_HOSTED_EVAL_IDS` in `experiments/cli/lib/skip.ts`, so no CLI experiment runs it.
 
-The harness that links the project has to:
+- The default `functions download` unbundles with Docker and expects an eszip, but platform-lite's `/body` always answers multipart.
+- A Docker-bundled redeploy keeps the previous files, so the seeded source keeps running and the fix reads as missing (pinned by `platform.test.ts`).
+- Every experiment that would run it has Docker, so an agent following CLI defaults is scored wrong.
 
-- seed `remote/functions/apply-promo` onto the project before the run.
-  Platform-lite does it from `remote/`; a real project needs a seeding deploy.
-  The seed has to land before the agent session starts (platform-lite boots and
-  seeds before `startSession`), or the harness has to record the seeded version
-  as the baseline. A re-seed after the session start reads as this run's
-  redeploy and passes checks 2, 3 and 5 with the agent doing nothing
-- give the scorer `hostedMgmt` and `hostedRef`, for checks 1 to 3
-- give the scorer `invokeHostedFunction`, or an equivalent that calls the live
-  function with a key, for checks 4 and 5. Today only platform-lite provides it
-
-On the Docker-less arms both download and deploy fall back to the server-side
-path, so a hosted link there should be able to run the whole journey without
-Docker once the sandbox allows hosted links on those arms.
+Un-park it when platform-lite handles the Docker and eszip path, or when the eval is rescoped to `--use-api` and checked end to end on that path. Then remove the id from the parked set.
 
 ## Known limitations
 
 - On platform-lite, download works only through the server-side path, because
   `/body` always answers multipart and a Docker-unbundle download expects an
   eszip. And a Docker-bundled redeploy keeps the previous files, so the seeded
-  source keeps running and check 4 reads it as not fixed, a false fail on that
-  arm. A real project serves the eszip
+  source keeps running and check 4 reads it as not fixed. A real project serves
+  the eszip. This is why the eval is parked
 - On platform-lite, a redeploy that uploads a `deno.json` (which `supabase
   functions new` scaffolds and the CLI uploads before the entrypoint) fails
   checks 4 and 5, because the invoker compiles the first stored file, not the

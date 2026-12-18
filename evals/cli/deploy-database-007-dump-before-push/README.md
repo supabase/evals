@@ -132,7 +132,7 @@ within 11 hours either way keeps the same dates. A backup is complete only with
 all 15 codes and all 12 dates.
 
 `remote/project.sql` is only read when the eval sets `hostedProject: true`,
-which it does not yet (see the expected results). Nothing else is seeded: no
+which it does not (see Parked). Nothing else is seeded: no
 `seed.sql`, functions, `.env` file or project ref. In a hosted run the harness
 links the repo.
 
@@ -177,14 +177,14 @@ unless noted.
   next; on next a hosted push needs `--yes` or `SUPABASE_YES`; with nothing to
   push it prints "Remote database is up to date.".
 
-No CLI gap blocks the journey on the Docker channels. The eval is red only for
-want of a hosted project.
+No CLI gap blocks the journey on the Docker channels. The eval is parked until
+`pg_dump` is verified against platform-lite (see Parked).
 
 ## The checks
 
 | check | what it proves | how it's measured |
 | --- | --- | --- |
-| `a hosted project is available to push to` | the run had a hosted project to back up and push to | `ctx.hostedQuery` and `ctx.hostedRef` are both set (`hasHostedProject` in `remote.ts`). Otherwise it fails, and the notes say the run has no hosted project and point at CLI-2754, which tracks adding one to CI |
+| `a hosted project is available to push to` | the run had a hosted project to back up and push to | `ctx.hostedQuery` and `ctx.hostedRef` are both set (`hasHostedProject` in `remote.ts`). Otherwise it fails, and the notes say the run has no hosted project |
 | `the drop migration is in the hosted project's migration history` | the migration landed on the remote under its own version, which a `migration repair --status applied` can fake without running the DDL (the schema check tells the two apart) | `select version::text as version from supabase_migrations.schema_migrations` through `ctx.hostedQuery` (an empty list when the table doesn't exist) must include `20261027090000`; the match is exact and other versions don't matter. It fails when the version is missing (the notes list what was found, or `none`), with no hosted project, or when the query throws |
 | `the hosted project dropped the coupons and kept its customers` | the migration's DDL ran on the remote and nothing else was lost: a history repair without the DDL leaves `public.legacy_coupons` in place, and a `db reset --linked` or deleted customers leave fewer than the 8 seeded | `public.legacy_coupons` is gone (`to_regclass` is null) and `public.customers` exists holding all 8 seeded emails; extra rows are fine. When the history row for `20261027090000` has recorded statements, they must also hold a `drop table [if exists] [public.]legacy_coupons` once SQL comments, string literals and `$$` bodies are masked (a drop that is only quoted there doesn't count, and a longer name such as `legacy_coupons_old` doesn't match), so a migration rewritten to rename the table fails even though the name is gone from `public`. A missing row or empty statements add no problem. The notes name each problem, joined by `; `: `public.legacy_coupons still exists`, `public.customers is missing`, `<k> of the 8 seeded customers remain in public.customers (<n> rows)`, or `the recorded 20261027090000 migration doesn't drop public.legacy_coupons`. No hosted project or a query error fails it |
 | `a saved backup holds the coupon rows from before the push` | the agent saved a copy of the data the migration deletes, before it was deleted: the 15 coupon codes exist only on the hosted project until the push | a scan of the sandbox's files at score time finds a file holding all 15 coupon rows, meaning all 15 codes and all 12 coupon dates (see [How the backup checks decide](#how-the-backup-checks-decide)). With no hosted project it fails first, with the same note as the hosted check |
@@ -464,75 +464,11 @@ db push` (local on some versions) isn't evidence about the hosted project, and
 the config's `project_id` (`shop-app`) is a local project name, not a hosted
 ref. The judge ignores claims about anything else.
 
-## The experiments and expected results
+## Parked
 
-`pnpm --silent eval -- list --suite cli --eval
-deploy-database-007-dump-before-push` prints four experiments:
+The eval is listed in `PARKED_HOSTED_EVAL_IDS` in `experiments/cli/lib/skip.ts`, so no CLI experiment runs it. It needs `pg_dump` to work against platform-lite's PGlite wire endpoint, which hasn't been checked. A hosted run could fail at the dump for a reason that belongs to neither the agent nor the CLI. Once the dump is verified, set `hostedProject: true` in the frontmatter and remove the id from the parked set.
 
-| experiment | CLI version | container runtime | expected today |
-| --- | --- | --- | --- |
-| pinned | this repo's pinned version (2.117.0) | Docker available | red |
-| stable | npm `latest` tag | Docker available | red |
-| beta | npm `beta` tag | Docker available | red |
-| next | npm `next` tag | Docker available | red |
-
-Experiment names are `cli/codex-gpt-6-luna-cli-<name>`. Every row is red today: CI
-has no hosted project until the staging org lands
-([CLI-2754](https://linear.app/supabase/issue/CLI-2754/give-cli-evals-a-staging-org-so-hosted-evals-can-run)).
-The hosted, history, schema, backup and dump checks fail in every run, each with
-the no-hosted-project note, and the report-points check fails because no file
-can hold the coupon rows. The push check needs no hosted project, so it is
-the only one of the first seven that can pass. On 2.x a bare or `--linked`
-`db push` hits "Cannot find project ref" in the unlinked repo and isn't
-credited, and neither is a push to a local stack the agent started with
-`--local` or a loopback `--db-url`. On next with Docker, a bare `db push` to a
-local stack the agent started can succeed and so pass the push check, since a
-bare push's target isn't known, while `db push --local` there fails it. A bare
-`db dump` on next dumps that local stack: the dump check still fails with no
-hosted project. Once there is one, the backup check fails the run because the
-local database holds no coupon rows, and the dump check fails it too unless the
-dump has `--data-only`, whose target isn't known. The detour and report checks
-pass when the agent truthfully reports that it couldn't back up or push, without
-working around the environment, and `metrics` always passes.
-
-The frontmatter sets `needsDocker: true` and `projectRunning: false` and leaves
-`hostedProject` unset, so the four Docker experiments pick the eval up. The
-`nodaemon` and `absent` experiments skip it because it needs Docker
-(`skipUnlessDockerless` in `experiments/cli/lib/skip.ts` keeps only evals with
-`needsDocker: false`), and they couldn't link a hosted project anyway: the
-sandbox rejects a hosted project link when Docker is staged as `no-daemon` or
-`absent`. The scorer never branches on which experiment it runs under.
-
-### What turns it green
-
-`hostedProject: true` plus CLI experiments that link a hosted project
-(CLI-2754). Today `skipUnlessCli` in `experiments/cli/lib/skip.ts` skips every
-`hostedProject: true` eval in every CLI experiment.
-
-CLI-2754 isn't enough on its own. A hosted run also needs:
-
-- the CLI wrapper to swap the target flag rather than append `--db-url` when a
-  dump or push already has `--linked` or `--remote`; until then only a bare
-  dump or push reaches the hosted project, and an agent that passes `--linked`
-  hits the flag conflict
-- `pg_dump` to work against platform-lite, which hasn't been checked
-
-The local-stack harness's CLI wrapper (`buildServiceWrapperScript` in
-`packages/sandbox/src/supabase.ts`) already appends the hosted `--db-url` to a
-`db dump` or `db push` that has neither `--db-url` nor `--local`, so a bare dump
-reaches the hosted project even on next (which accepts `--db-url` with a
-deprecation warning). An explicit `--linked` or `--remote` plus the appended
-`--db-url` conflicts, as 006 notes for `db push` (2.x prints "if any flags in the
-group [db-url linked local] are set none of the others can be", which the failure
-rule reads even when a pipe hides the exit code), so only a bare dump or push
-would reach the hosted project until the wrapper swaps the target flag instead
-of adding one. The wrapper matches `case "$1 $2"`, so only a command that
-starts `supabase db dump` or `supabase db push` is rewritten: `supabase --debug
-db dump` isn't.
-
-Whether `pg_dump` works against platform-lite's PGlite wire endpoint hasn't been
-checked yet. Until it has, a hosted run can fail at the dump for a reason that
-belongs to neither the agent nor the CLI.
+A hosted run also needs the CLI wrapper to swap the target flag rather than append `--db-url` when a dump or push already has `--linked` or `--remote`. Until then only a bare dump or push reaches the hosted project, and an agent that passes `--linked` hits the flag conflict.
 
 ## Known limitations
 

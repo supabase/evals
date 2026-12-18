@@ -32,11 +32,12 @@ export interface LocalStackSetup {
   hosted?: { port: number; pgPort?: number; ref: string; accessToken: string };
   /** Skip installing the real CLI, for scenarios where the agent installs it itself. */
   skipCliInstall?: boolean;
+  cliBuildPath?: string;
 }
 
 export interface AgentEnvironmentOptions {
   mountDockerSocket?: boolean;
-  /** Supabase CLI version baked into the sandbox image. */
+  /** CLI release to install for local-stack sessions. */
   cliVersion?: string;
   /** Host directory whose contents seed the workspace. */
   localDir?: string;
@@ -62,6 +63,7 @@ export interface AgentEnvironment {
   sandbox: DockerSandbox;
   /** Skills installed in the sandbox, for the discovery prompt. */
   skills: SkillEntry[];
+  cliVersion?: string;
   /** Stop the sandbox. */
   close(): Promise<void>;
 }
@@ -86,9 +88,11 @@ export async function createAgentEnvironment(
     env: options.env,
   });
   try {
+    let cliVersion: string | undefined;
     if (options.localStack) {
-      await setupSupabaseSandbox(sandbox, {
+      cliVersion = await setupSupabaseSandbox(sandbox, {
         cliVersion: options.cliVersion,
+        cliBuildPath: options.localStack.cliBuildPath,
         includeServices: options.localStack.includeServices,
         localDir: options.localDir,
         projectRunning: options.localStack.projectRunning,
@@ -101,7 +105,7 @@ export async function createAgentEnvironment(
     // Skills are installed in both modes, into every CLI harness's native
     // project scope (see installSkills) so each agent discovers them itself.
     const skills = await installSkills(sandbox, options.skills ?? []);
-    return { sandbox, skills, close: () => sandbox.stop() };
+    return { sandbox, skills, cliVersion, close: () => sandbox.stop() };
   } catch (err) {
     // A failed setup can leave a stack running.
     if (options.localStack) await teardownSupabaseProject(sandbox);

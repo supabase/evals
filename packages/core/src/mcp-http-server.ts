@@ -7,6 +7,9 @@ const EXIT_TIMEOUT_MS = 5_000;
 const EXIT_POLL_MS = 100;
 // Matches the whole line, so a chunk split inside the URL never resolves early.
 const READY_LINE = /listening on (http:\/\/\S+)\r?\n/;
+const EXIT_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+// Detached groups miss the terminal's Ctrl+C, so the launcher stops them when the eval exits.
+const liveGroups = new Set<number>();
 
 export type McpHttpServer = {
   /** Loopback MCP endpoint; `rewriteLoopback` retargets it for sandboxes. */
@@ -42,13 +45,18 @@ export async function startMcpHttpServer(options: {
     }
   );
   const pid = child.pid;
+  if (pid !== undefined) trackGroup(pid);
   const stopServer = async () => {
-    if (!groupAlive(pid)) return;
-    signalGroup(pid, 'SIGTERM');
-    if (await waitForGroupExit(pid)) return;
-    // Descendants can outlive the npx wrapper.
-    signalGroup(pid, 'SIGKILL');
-    await waitForGroupExit(pid);
+    try {
+      if (!groupAlive(pid)) return;
+      signalGroup(pid, 'SIGTERM');
+      if (await waitForGroupExit(pid)) return;
+      // Descendants can outlive the npx wrapper.
+      signalGroup(pid, 'SIGKILL');
+      await waitForGroupExit(pid);
+    } finally {
+      if (pid !== undefined) untrackGroup(pid);
+    }
   };
 
   let url: string;
@@ -90,6 +98,36 @@ function waitForReady(child: ChildProcess, secrets: string[]): Promise<string> {
       }
     });
   });
+}
+
+function trackGroup(pid: number) {
+  if (liveGroups.size === 0) {
+    process.on('exit', killLiveGroups);
+    for (const signal of EXIT_SIGNALS) process.on(signal, onExitSignal);
+  }
+  liveGroups.add(pid);
+}
+
+function untrackGroup(pid: number) {
+  if (liveGroups.delete(pid) && liveGroups.size === 0) removeExitHooks();
+}
+
+function removeExitHooks() {
+  process.off('exit', killLiveGroups);
+  for (const signal of EXIT_SIGNALS) process.off(signal, onExitSignal);
+}
+
+// SIGKILL because the process is exiting and cannot wait for a graceful stop.
+function killLiveGroups() {
+  for (const pid of liveGroups) signalGroup(pid, 'SIGKILL');
+  liveGroups.clear();
+  removeExitHooks();
+}
+
+function onExitSignal(signal: NodeJS.Signals) {
+  killLiveGroups();
+  // A listener replaces Node's default exit, so re-raise unless the app handles the signal.
+  if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
 }
 
 function groupAlive(pid: number | undefined): boolean {

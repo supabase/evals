@@ -324,6 +324,14 @@ export class DockerSandbox {
     return `${this.containerId}:${path}`;
   }
 
+  async copyFileToContainer(
+    hostPath: string,
+    containerPath: string
+  ): Promise<void> {
+    this.assertRunning();
+    await this.dockerCopy(hostPath, this.containerRef(containerPath));
+  }
+
   /**
    * Copy a host directory's contents to a path inside the container, drop
    * VCS/dependency noise, and hand ownership to the sandbox user. Seeds the

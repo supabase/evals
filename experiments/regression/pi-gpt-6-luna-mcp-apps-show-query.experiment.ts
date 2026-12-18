@@ -22,7 +22,6 @@ export default defineExperiment({
     mcpServers: [
       supabaseMcpServer({
         revision: SHOW_QUERY_MCP_REVISION,
-        transport: 'http',
         experimentalApps: true,
       }),
     ],

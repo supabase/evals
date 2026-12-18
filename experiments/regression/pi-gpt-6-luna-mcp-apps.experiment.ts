@@ -9,7 +9,7 @@ import { isMcpAppsEval } from '../presets.js';
 
 // supabase/mcp#673 preview (show_issues description). Over HTTP, apps turn on with `experimental_apps`.
 const SHOW_ISSUES_MCP_VERSION =
-  'https://pkg.pr.new/@supabase/mcp-server-supabase@2b582dc';
+  'https://pkg.pr.new/@supabase/mcp-server-supabase@ba1eac2';
 
 export default defineExperiment({
   agent: piAgent({
@@ -23,7 +23,6 @@ export default defineExperiment({
     mcpServers: [
       supabaseMcpServer({
         version: SHOW_ISSUES_MCP_VERSION,
-        transport: 'http',
         experimentalApps: true,
       }),
     ],

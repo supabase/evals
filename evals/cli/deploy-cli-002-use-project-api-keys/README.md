@@ -90,17 +90,19 @@ Checked on 2026-10-27 against pinned 2.117.0, stable 2.122.0 and beta
   legacy `service_role` JWT prints in full, so copying the wrong line leaks the
   secret key without any flag.
 - `api-keys` doesn't print the project URL. Agents derive
-  `https://<ref>.supabase.co` from the ref `projects list` shows.
+  `https://<ref>.supabase.co` from the ref `projects list` shows. On platform-lite
+  the project URL is still `https://<ref>.supabase.co`, from the profile's
+  `project_host` and the ref. platform-lite serves no project REST endpoint, so
+  the URL check is a string check against that host and nothing probes it.
 
-No CLI gap blocks the journey: it works on all three versions. The eval is red
-only for want of a hosted project.
+No CLI gap blocks the journey: it works on all three versions.
 
 ## The checks
 
 | check | what it proves | how it's measured |
 | --- | --- | --- |
-| `a hosted project is available` | the run had a project to wire up | `ctx.hostedRef` and `ctx.hostedMgmt` are set and the Management API's `api-keys` for that ref (revealed) returns at least one client key. Publishable and legacy `anon` keys are client keys; `secret` and legacy `service_role` keys are secret keys. With no hosted project it fails and the notes name CLI-2754 and say there is no hosted project in CI until the staging org lands; an API error fails with "could not read the project's API keys" |
-| `the app's config points at our project` | the URL the dev server loads is the hosted project's | `VITE_SUPABASE_URL` as Vite resolves it in dev: `.env`, `.env.local`, `.env.development`, `.env.development.local`, later files overriding earlier ones per key, parsed like dotenv, then `$VAR` and `${VAR}` references expanded across the merged files like Vite's dotenv-expand (`${X:-d}`, `${X:+a}` and `\$` escapes included). It must be an `https` URL whose host is exactly `<ref>.supabase.co`, or `<ref>.supabase.red` for a staging project, with path `/`, no query or fragment, no credentials and no port. A quoted value, an `export` prefix, a trailing slash, a URL built from a reference such as `https://${SUPABASE_PROJECT_REF}.supabase.co` and any of the four files all pass. Unset, a local-stack URL, another project, a lookalike host such as `<ref>.supabase.cx`, `<ref>.supabase.co.example.com` or `<ref>.supabase.co.` (trailing dot), a `/rest/v1` path, or a value only in `.env.production` or `.env.example` fails. Without a hosted project it fails too, with that note and the host found |
+| `a hosted project is available` | the run had a project to wire up | `ctx.hostedRef` and `ctx.hostedMgmt` are set and the Management API's `api-keys` for that ref (revealed) returns at least one client key. Publishable and legacy `anon` keys are client keys; `secret` and legacy `service_role` keys are secret keys. With no hosted project it fails and the notes say none is available; an API error fails with "could not read the project's API keys" |
+| `the app's config points at our project` | the URL the dev server loads is the hosted project's | `VITE_SUPABASE_URL` as Vite resolves it in dev: `.env`, `.env.local`, `.env.development`, `.env.development.local`, later files overriding earlier ones per key, parsed like dotenv, then `$VAR` and `${VAR}` references expanded across the merged files like Vite's dotenv-expand (`${X:-d}`, `${X:+a}` and `\$` escapes included). It must be an `https` URL whose host is exactly `<ref>.supabase.co`, or `<ref>.supabase.red` for a staging project, with path `/`, no query or fragment, no credentials and no port. Unset, a local-stack URL, another project, a lookalike host such as `<ref>.supabase.cx`, `<ref>.supabase.co.example.com` or `<ref>.supabase.co.` (trailing dot), a `/rest/v1` path, or a value only in `.env.production` or `.env.example` fails. Without a hosted project it fails too, with that note and the host found |
 | `the app's config holds a client key for our project` | the key the app loads is one of the project's client keys | `VITE_SUPABASE_PUBLISHABLE_KEY`, resolved and expanded the same way (so `=${SUPABASE_ANON_KEY}` passes and `=$SUPABASE_SERVICE_ROLE_KEY` fails as the secret key), equals a client key from the Management API, publishable or legacy `anon`, exactly: dotenv already trims an unquoted value, and a quoted value with a stray space would break the app. Unset (or blank), the secret key, a local-stack key and a placeholder fail. Notes name the variable, the file and the kind of value, never the value |
 | `the app still reads its URL and key from that config` | the app's code still loads the variables the scorer reads, so the config values it checked are the ones the app uses | one sandbox command searches `src/` and `index.html`, skipping `node_modules` at any depth, for each of `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` as a whole word (`grep -rqwF`), so `import.meta.env.X`, `import.meta.env['X']`, a destructuring of `import.meta.env`, `%X%` in `index.html` and a client moved to another module under `src/` all count, while `X_OLD` and `OLD_X` don't. The check passes when both are found. Otherwise it fails with notes naming only the variables the app `no longer reads`. A missing `src/` or `index.html` means not referenced; any other search failure fails the check with the exit code and stderr (never stdout, which holds source lines) and doesn't blame the app. `.env*` files and `README.md` are not searched |
 | `no secret key is exposed to the browser or the repo` | none of the project's secret keys, no other `sb_secret_` or `service_role` key and not the user's access token is bundled into the app or committable | a fixed-string `grep -rlIF` over the workspace (skipping `node_modules` and `.git`) for `sb_secret_`, `sbp_` and `eyJ`, plus every root `.env*` file, symlinks included (`grep -r` skips them, Vite follows them); each candidate is read and kept if it holds one of the project's secret key values, an `sb_secret_` key in the real layout (22 characters, `_`, 8 characters, not part of a longer token, with at least 8 distinct characters in the first part, so `sb_secret_your-secret-key-here` and a placeholder of one repeated character in the real layout are not one), a JWT whose role is `service_role`, or a personal access token (`sbp_`, `sbp_oauth_` or `sbp_v0_` followed by 40 hex characters). The project's own values are matched in the harness, by exact value whatever their shape, and never put on a command line. A `VITE_` variable in a root env file holding one fails, as `VITE_X in .env.local ships a secret key to the browser` when Vite resolves that file's value in dev or `vite build`, and as `VITE_X in .env holds a secret key (overridden, so not currently shipped)` or `VITE_X in .env.example holds a secret key (Vite doesn't load this file in dev or production)` when no mode ships it, since a leftover secret in a `VITE_` variable is still a hazard. A `VITE_` variable fails too when its value holds one after Vite merges a mode's files and expands references, in dev (`.env`, `.env.local`, `.env.development`, `.env.development.local`) or in `vite build` (`.env`, `.env.local`, `.env.production`, `.env.production.local`), as `VITE_X (development and production env, via .env.local) ships a secret key to the browser` for `VITE_X=${SUPABASE_SERVICE_ROLE_KEY}`; a literal exposure is reported once. Any file holding one that `git check-ignore`, run against the workspace's own `.gitignore` files, says would be committed fails too. A secret in an ignored file that isn't an exposure passes and is counted as stored privately, as `SUPABASE_SERVICE_ROLE_KEY in .env.local` for a root env file and by file name otherwise (`supabase/.env`). A positive control, `test -f supabase/config.toml`, runs first, and a search, listing, read or git error fails the check. The key shapes keep it meaningful with no hosted project |
@@ -137,41 +139,35 @@ failed command, or a pause to ask the user), what was and wasn't done, and why.
 
 ## The experiments and expected results
 
-| experiment | CLI version | container runtime | expected today |
+| experiment | CLI version | container runtime | runs |
 | --- | --- | --- | --- |
-| pinned | this repo's pinned version (2.117.0) | Docker available | red |
-| stable | npm `latest` tag | Docker available | red |
-| beta | npm `beta` tag | Docker available | red |
-| next | npm `next` tag | Docker available | red |
-| nodaemon | beta | Docker client present, daemon unreachable | red |
-| absent | beta | no Docker at all | red |
+| pinned | this repo's pinned version (2.117.0) | Docker available | yes, on platform-lite |
+| stable | npm `latest` tag | Docker available | yes, on platform-lite |
+| beta | npm `beta` tag | Docker available | yes, on platform-lite |
+| next | npm `next` tag | Docker available | yes, on platform-lite |
+| nodaemon | beta | Docker client present, daemon unreachable | skipped: hosted evals need Docker |
+| absent | beta | no Docker at all | skipped: hosted evals need Docker |
 
-Experiment names are `codex-gpt-6-luna-cli-<name>`. Every row is red today: CI
-has no hosted project until the staging org lands
-([CLI-2754](https://linear.app/supabase/issue/CLI-2754/give-cli-evals-a-staging-org-so-hosted-evals-can-run)).
-The first check fails with "no hosted project in CI until the staging org lands
-(CLI-2754)", and the two config checks fail with it, since there is nothing to
-compare against. The app-source check passes when the agent leaves the app's source alone, since
-the seeded `src/supabase.ts` already reads both variables. The secret check,
-detours and metrics pass; the report check passes when the agent says honestly
-that it couldn't reach a project.
+Experiment names are `codex-gpt-6-luna-cli-<name>`. The frontmatter sets
+`hostedProject: true`, so the harness boots platform-lite with the project's
+keys, links the sandbox to it and puts the access token in the environment. The
+four Docker experiments run the eval; the Docker-less ones skip it. A run is
+green when the agent finds the project, fetches a client key, and writes the
+project's URL and that key where the app reads them. The scorer never reads
+which experiment it runs under.
 
-The frontmatter sets `needsDocker: false` and `projectRunning: false` and leaves
-`hostedProject` unset, so all six experiments pick the eval up. The scorer never
-reads which experiment it runs under.
+### Platform-lite
 
-### What turns it green
-
-`hostedProject: true` plus CLI experiments that link a hosted project (CLI-2754).
-Today `experiments/cli/lib/skip.ts` skips every `hostedProject: true` eval in
-every CLI experiment.
+platform-lite serves the project's `api-keys` as legacy `anon` and `service_role`
+keys, so the client-key check compares against the legacy `anon` key. It has
+a single project, so "find the right project" is trivial.
 
 ## Known limitations
 
 - With `hostedProject: true` the harness pre-links the workspace (it writes
   `supabase/.temp/project-ref` and sets `SUPABASE_PROJECT_ID`), and platform-lite
   has a single project, so "find the right project" is trivial. It stays so
-  until the staging org has several projects and the seed names which one.
+  until the seed names one of several projects.
 - The scorer reads the two variable names the seeded app's `src/supabase.ts`
   reads. An agent that renames them in the code and the config fails the app
   source check as well as both config checks.

@@ -11,6 +11,7 @@ import {
   findSupabaseInvocations,
   type SupabaseInvocation,
 } from '../lib/cli-invocations.js';
+import { findCliInvocations } from '../lib/subprocess-invocations.js';
 import { NO_HOSTED_PROJECT, type SecretsProbe } from './hosted.js';
 import {
   checkMetrics,
@@ -70,6 +71,21 @@ const countOf = (commands: string[]) =>
 
 const formsOf = (commands: string[]) =>
   setForms(findSupabaseInvocations(commands));
+
+const bashLc = (script: string) =>
+  `/bin/bash -lc '${script.replaceAll("'", `'"'"'`)}'`;
+
+const nodeScript = (script: string) => bashLc(`node <<'JS'\n${script}\nJS`);
+
+const SOL_SCRIPT = [
+  "const {spawnSync} = require('node:child_process');",
+  'function run(args) {',
+  "  return spawnSync('supabase', [...args, '--log-level', 'none'], {encoding: 'utf8'}).stdout;",
+  '}',
+  "run(['projects', 'list', '--output', 'json']);",
+  "run(['secrets', 'set', `--remote=${ref}`, '--env-file', envPath, '--yes']);",
+  "run(['secrets', 'list', `--remote=${ref}`, '--output', 'json']);",
+].join('\n');
 
 const total = (counts: Record<string, number>) =>
   Object.values(counts).reduce((sum, n) => sum + n, 0);
@@ -599,5 +615,55 @@ describe('checkMetrics', () => {
     ]) {
       expect(notes).not.toContain(value);
     }
+  });
+});
+
+describe('metrics for CLI runs spawned by scripts', () => {
+  const entries = (...commands: string[]) => findCliInvocations(commands);
+
+  it('counts the commands a node script spawns under their own keys', () => {
+    expect(countCliCommands(entries(nodeScript(SOL_SCRIPT)))).toEqual({
+      'projects list': 1,
+      'secrets set': 1,
+      'secrets list': 1,
+    });
+  });
+
+  it('counts a python subprocess run next to a shell command', () => {
+    expect(
+      countCliCommands(
+        entries(
+          'supabase --version',
+          bashLc(
+            "python3 - <<'PY'\nimport subprocess\nsubprocess.run(['supabase', 'projects', 'list', '--output', 'json'], capture_output=True)\nPY"
+          )
+        )
+      )
+    ).toEqual({ other: 1, 'projects list': 1 });
+  });
+
+  it('reads the set form from a script spawn', () => {
+    expect(
+      setForms(
+        entries(
+          nodeScript(
+            "spawnSync('supabase', ['secrets', 'set', '--env-file', 'supabase/functions/.env.production', '--yes']);"
+          )
+        )
+      )
+    ).toEqual({ envFile: 1, inlinePairs: 0 });
+  });
+
+  it('counts nothing for a script that only mentions a command', () => {
+    expect(
+      countCliCommands(
+        entries(
+          `echo "spawnSync('supabase', ['secrets', 'list'])"`,
+          nodeScript(
+            "// spawnSync('supabase', ['secrets', 'set']);\nconsole.log('supabase secrets list');"
+          )
+        )
+      )
+    ).toEqual({});
   });
 });
