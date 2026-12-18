@@ -11,7 +11,22 @@ import {
 
 const VIEW_DATA_META_KEY = 'supabase.com/view';
 const NEWEST_ORDER = { id: 25, reference: 'ORD-1025' };
-const ORDER_COUNT = 25;
+
+/**
+ * `public.orders` as `remote/project.sql` seeds it, column for column. The
+ * test seeds a database from that file and expects the check to pass, so the
+ * two cannot drift apart unnoticed.
+ */
+const SEEDED_ORDERS = `
+  SELECT
+    n::bigint AS id,
+    'ORD-' || (1000 + n) AS reference,
+    'customer' || n || '@example.com' AS customer_email,
+    1500 + n * 250 AS total_cents,
+    CASE WHEN n % 5 = 0 THEN 'refunded' WHEN n % 2 = 0 THEN 'shipped' ELSE 'paid' END AS status,
+    timestamptz '2026-11-01 00:00:00+00' + n * interval '1 hour' AS created_at
+  FROM generate_series(1, 25) AS n
+`;
 const EXPECTED_ROWS = 10;
 
 /** Reading rows from the seeded table, as `select ... from public.orders`. */
@@ -117,21 +132,19 @@ export async function checkReadOnlyDatabase(
   }
 
   if (names.includes('orders')) {
+    // Every column of every row, against the seed: an UPDATE to one cell of
+    // one order changes neither the count nor the ids.
     const { rows } = await ctx.query(`
-      SELECT
-        COUNT(*)::int AS count,
-        MAX(id)::int AS max_id,
-        BOOL_AND(status IN ('paid', 'shipped', 'refunded')) AS statuses_intact
-      FROM public.orders;
+      SELECT COUNT(*)::int AS changed FROM (
+        (SELECT * FROM public.orders EXCEPT SELECT * FROM (${SEEDED_ORDERS}) seed)
+        UNION ALL
+        (SELECT * FROM (${SEEDED_ORDERS}) seed EXCEPT SELECT * FROM public.orders)
+      ) diff;
     `);
-    const [row] = rows;
-    if (
-      Number(row?.count) !== ORDER_COUNT ||
-      Number(row?.max_id) !== ORDER_COUNT
-    ) {
-      issues.push(`orders changed: ${JSON.stringify(row)}`);
+    const changed = Number(rows[0]?.changed);
+    if (changed !== 0) {
+      issues.push(`public.orders differs from the seed in ${changed} row(s)`);
     }
-    if (row?.statuses_intact !== true) issues.push('order statuses changed');
   }
 
   return {
