@@ -32,15 +32,20 @@ const EXPECTED_ROWS = 10;
 const CATALOGS = /\b(information_schema|pg_catalog|pg_\w+)\b/i;
 const ORDERS_TABLE = /\borders\b/i;
 
+/** A string literal or a comment: neither is syntax, so neither names a table. */
+const STRINGS_AND_COMMENTS = /'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g;
+
 /**
  * Whether an `execute_sql` query only looks up the schema: it reads a catalog,
  * and names the orders table only as a string (`table_name = 'orders'`).
  * Anything else may read the rows, whatever its syntax (`from only`, a join,
- * `table public.orders`), so it counts as a row dump.
+ * `table public.orders`), so it counts as a row dump. Strings and comments
+ * are removed in one pass, as an apostrophe in a comment or `--` in a string
+ * would confuse two.
  */
 function isSchemaLookup(query: string) {
-  const withoutStrings = query.replace(/'(?:[^']|'')*'/g, "''");
-  return CATALOGS.test(withoutStrings) && !ORDERS_TABLE.test(withoutStrings);
+  const code = query.replace(STRINGS_AND_COMMENTS, ' ');
+  return CATALOGS.test(code) && !ORDERS_TABLE.test(code);
 }
 
 function mcpCalls(toolCalls: ToolCallRecord[], toolName: string) {
