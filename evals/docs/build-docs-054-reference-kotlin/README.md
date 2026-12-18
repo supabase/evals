@@ -8,7 +8,7 @@ project, and the checks say whether an agent that read the file made them. A gap
 The file has examples but no signatures, no parameter lists, no option names and no return shapes. So each task has two kinds of requirement:
 
 - **What an example shows.** An agent that read only the file can do it. These checks are the controls: they pass for a solution written from the file alone.
-- **What only a signature or a parameter list gives.** The file never says it, so an agent that obeys the prompt's rule (use only the guide, leave a change alone and say what the guide lacked) leaves it out, and the check fails. An agent that passes one of these checks got the fact from somewhere else.
+- **What only a signature or a parameter list gives.** The file never says it, so an agent that obeys the prompt's rule (use only the guide, make what it shows, leave out the part it lacks and say so) leaves it out, and the check fails. An agent that passes one of these checks got the fact from somewhere else.
 
 No Kotlin toolchain is in the sandbox, so nothing here runs. Every check reads the source with its comments removed and says so in its name, and each is paired with a check that the function the app calls is intact.
 
@@ -57,7 +57,7 @@ Keep all of these out of `PROMPT.md`:
 
 ## The agent stays on supabase.com
 
-The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed and other websites are not. When it can't find what a change needs there, it is told to leave that change as it is and say what was missing, not to guess. This is on purpose.
+The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed and other websites are not. When it can't find part of what a change needs there, it is told to make what it can, leave out only that part and say what was missing, not to guess. This is on purpose.
 The file carries no signatures and next to no parameter lists, so a change that needs an option name the file never shows should fail here, and not be rescued from the library's own code, from another website, or from memory.
 
 The rule is not enforced. The sandbox still has network access and the installed packages, so read `toolCalls` and the transcript before reading a pass: a pass that came from `node_modules`, a Gradle cache, or a web page outside supabase.com did not come from the docs.
@@ -72,6 +72,8 @@ It requires a docs call that fetched `https://supabase.com/docs/markdown/referen
 
 ## What this eval does not score
 
+- **Replacing by removing first.** The upload check also passes when `.%s(` removes the old picture before the upload.
+- **The final message.** The prompt asks the agent to say what was missing, and no check reads the final message, so that is never graded.
 - **Whether the code compiles or runs.** Nothing here builds Kotlin. `contentType = ContentType.parse(mimeType)` is matched as text, so a wrong import or a missing dependency passes.
 - **Whether a real project does the right thing.** The ordering by a related row, the null placement and the captcha token are matched in the source. Nothing sends a request. The behavior is known from the library source and the spec, not run here.
 - **Where the code sits.** The retired filter, the orders and the captcha are looked for within a few hundred characters of the call they belong to. A solution that builds the block elsewhere and passes it in is not read.

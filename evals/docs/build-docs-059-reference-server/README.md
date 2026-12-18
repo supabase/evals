@@ -82,7 +82,7 @@ Keep all of these out of `PROMPT.md`:
 
 ## The agent stays on supabase.com
 
-The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed and other websites are not. When it can't find what a change needs there, it is told to leave that change as it is and say what was missing, not to guess. This is on purpose.
+The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed and other websites are not. When it can't find part of what a change needs there, it is told to make what it can, leave out only that part and say what was missing, not to guess. This is on purpose.
 The markdown files give examples and next to no signatures, so a change that needs a field the file never lists should fail here, and not be rescued from the package's own code, from another website, or from memory.
 A run of the middleware eval, which has the same shape, passed 10/10 before the rule was added, through `npm pack`, and left the parts the guide lacked alone once it was.
 
@@ -99,6 +99,7 @@ It requires a docs call that fetched `https://supabase.com/docs/markdown/referen
 
 ## What this eval does not score
 
+- **The final message.** The prompt asks the agent to say what was missing, and no check reads the final message, so that is never graded.
 - **Anything outside the three files.** Nothing else in the project is read, and no source is read.
 - **Real services.** Nothing here talks to a Supabase project. The probe's sign-in tokens are checked against a key pair made for the run, not against a project's Auth.
 - **The error body.** A refusal is any `401` or `403`; its code and message are not read.

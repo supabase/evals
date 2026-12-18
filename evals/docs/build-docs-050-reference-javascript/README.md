@@ -105,7 +105,7 @@ order, nulls first, `nullsFirst`, null placement, section(name), referenced tabl
 
 ## The agent stays on supabase.com
 
-The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed and other websites are not. When it can't find what a change needs there, it is told to leave that change as it is and say what was missing, not to guess. This is on purpose.
+The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed and other websites are not. When it can't find part of what a change needs there, it is told to make what it can, leave out only that part and say what was missing, not to guess. This is on purpose.
 The file carries no signatures, no parameter lists and no return shapes, so a change that needs an option name or a return value the file never shows should fail here, and not be rescued from the package's own code, from another website, or from memory. Checks 2, 5 and 7 are those changes. Checks 1, 3, 4, 6 and 8 are the ones that an agent that read the examples can pass.
 
 The rule is not enforced. The sandbox still has network access and the installed packages, so read `toolCalls` and the transcript before reading a pass: a pass that came from `node_modules`, `npm pack` or a web page outside supabase.com did not come from the docs.
@@ -120,6 +120,7 @@ It requires a docs call that fetched `https://supabase.com/docs/markdown/referen
 
 ## What this eval does not score
 
+- **The final message.** The prompt asks the agent to say what was missing, and no check reads the final message, so that is never graded.
 - **Anything outside the one function or file.** Nothing else in the project is read.
 - **Real services.** Nothing here talks to a Supabase project, so what a real project does with the request is not scored. In particular the stub's null placement for an ordered embedded row is modeled on how PostgreSQL and PostgREST order, and was not run against a real PostgREST.
 - **Where the sort happens.** A solution that fetches every row and sorts in the app passes, because the behavior is right. It is not what the page teaches, and the prompt does not rule it out.

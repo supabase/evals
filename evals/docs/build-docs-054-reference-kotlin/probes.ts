@@ -1,6 +1,7 @@
 import type { CheckResult } from '@supabase-evals/core';
 import {
   after,
+  precedes,
   readSource,
   type Source,
   sourceCheck,
@@ -117,6 +118,8 @@ export function uploadScore(source: Source): CheckResult[] {
       (code) => {
         const call = after(code, /\.upload\s*\(/, 400);
         if (!call) return 'the source never uploads';
+        // Deleting the old picture first replaces it as well.
+        if (precedes(code, /\.delete\s*\(/, /\.upload\s*\(/)) return null;
         return /upsert\s*=\s*true/.test(call)
           ? null
           : `the upload does not set upsert = true: ${call.slice(0, 120).replace(/\s+/g, ' ')}`;

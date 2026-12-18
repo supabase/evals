@@ -83,7 +83,7 @@ order, `section(name)`, `nullsFirst`, nulls, referenced table, embedded resource
 
 ## The agent stays on supabase.com
 
-The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed and other websites are not. When it can't find what a change needs there, it is told to leave that change as it is and say what was missing, not to guess. This is on purpose.
+The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed and other websites are not. When it can't find part of what a change needs there, it is told to make what it can, leave out only that part and say what was missing, not to guess. This is on purpose.
 Except for the Management API's, the markdown files carry no signatures and next to no parameter lists, so a change that needs an option name or a flag the file never shows should fail here, and not be rescued from the package's own code, from another website, or from memory.
 Each task's second fact is of that kind, so an agent that obeys the prompt passes the three checks of the facts the file shows and fails the three of the facts only a signature gives: the expected shape of a run is 6 of 9 behavior checks.
 
@@ -98,6 +98,8 @@ It requires a docs call that fetched `https://supabase.com/docs/markdown/referen
 
 ## What this eval does not score
 
+- **Replacing by removing first.** The upload check also passes when `.%s(` removes the old picture before the upload.
+- **The final message.** The prompt asks the agent to say what was missing, and no check reads the final message, so that is never graded.
 - **Whether it runs.** No toolchain for this language is in the sandbox, so nothing is compiled or executed.
 - **Other ways to the same result.** Each check accepts the shapes of its arguments listed in `probes.ts`, and fails the rest. Another correct spelling is a false red, which a first run would show. `updateBinary` instead of an upsert is rejected on purpose: it fails on a first picture, which the prompt asks to keep working.
 - **Code style and tests.** Nothing outside the one function is read.

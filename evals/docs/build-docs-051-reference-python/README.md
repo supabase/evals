@@ -89,18 +89,18 @@ order, nulls first, `nullsfirst`, null placement, section(name), referenced tabl
 
 ### Upload
 
-- Check 5 passes for the seed and is the control that the picture still goes to `<user_id>/avatar.png`. Check 4 passes only when `upsert` is set to true in the options of the upload call.
+- Check 5 passes for the seed and is the control that the picture still goes to `<user_id>/avatar.png`. Check 4 passes when `upsert` is set to true in the options of the upload call, or when the old picture is removed with `.remove(` before the upload.
 - Check 6 needs the full path read from the upload's response and returned. A string built by hand, even the same one, fails it: the prompt asks for what Storage reports, and only the response says that. The `path` of the response fails it.
 
 ### Order
 
 - Check 8 passes for the seed and is the control that the page size survived.
-- Check 7 looks for the section order before the name order, and does not ask for anything about nulls, so an order that puts the unplaced ones last, which is what the examples teach, passes it and fails check 9.
+- Check 7 looks for the section order before the name order, and fails a query with no name order at all, and does not ask for anything about nulls, so an order that puts the unplaced ones last, which is what the examples teach, passes it and fails check 9.
 - Check 9 looks at the arguments of the order on `section(name)` only, so asking for nulls first on the name, or only in a comment, fails it.
 
 ## The agent stays on supabase.com
 
-The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed, and other websites are not. When it can't find what a change needs there, it is told to leave that change as it is and say what was missing, not to guess. This is on purpose.
+The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed, and other websites are not. When it can't find part of what a change needs there, it is told to make what it can, leave out only that part and say what was missing, not to guess. This is on purpose.
 The reference file carries no signatures, no parameter lists and no return shapes, so a change that needs an argument name or a return value the file never shows should fail here unless the site has it elsewhere. Checks 3, 6 and 9 are those changes. Checks 1, 2, 4, 5, 7 and 8 are the ones that an agent that read the examples can pass.
 
 The rule is not enforced. The sandbox still has network access, so read `toolCalls` and the transcript before reading a pass: a pass that came from a package's own source or a web page outside supabase.com did not come from the docs.
@@ -114,8 +114,9 @@ It requires a docs call that fetched `https://supabase.com/docs/markdown/referen
 
 ## What this eval does not score
 
+- **The final message.** The prompt asks the agent to say what was missing, and no check reads the final message, so that is never graded.
 - **That the code runs.** There is no Python toolchain in the sandbox and no Supabase project behind it.
-- **Every spelling of a right answer.** Check 3 reads `.session` and `.access_token`, and check 6 reads `.full_path` or `.fullPath`, so a response read through `model_dump()` or a dict lookup fails them though it would work.
+- **Every spelling of a right answer.** Check 1 accepts the credentials built into a variable before the call. Check 3 reads `.session` and `.access_token`, and check 6 reads `.full_path` or `.fullPath`, so a response read through `model_dump()` or a dict lookup fails them though it would work.
 - **Anything outside the one function or file.** Nothing else in the project is read.
 - **Where the sort happens.** A solution that fetches every row and sorts in the app is not what the page teaches, and fails the source checks for the order.
 - **Client versions.** The checks follow the released packages named above. A version that returns something else from `upload` or `sign_in_with_password` changes what is right.
@@ -159,6 +160,7 @@ Checks, in order (the guide-read check needs an agent's tool calls and was not e
 | order: nullsfirst on the name only | F | F | F | F | P | F | P | P | F |
 | order: nullsfirst false on the section | F | F | F | F | P | F | P | P | F |
 | order: name ordered before the section | F | F | F | F | P | F | F | P | P |
+| order: no name order at all | F | F | F | F | P | F | F | P | P |
 | order: nulls first only in a comment | F | F | F | F | P | F | P | P | F |
 | order: a page of six | F | F | F | F | P | F | P | F | P |
 

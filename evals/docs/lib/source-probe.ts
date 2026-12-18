@@ -51,6 +51,13 @@ export function sourceCheck(
     : { name, passed: false, notes: found };
 }
 
+// True when `first` appears in the code before `second` does.
+export function precedes(code: string, first: RegExp, second: RegExp): boolean {
+  const a = first.exec(code);
+  const b = second.exec(code);
+  return a !== null && b !== null && a.index < b.index;
+}
+
 // The next `size` characters of code after `marker`, or null if it is absent.
 export function after(code: string, marker: RegExp, size = 400): string | null {
   const match = marker.exec(code);

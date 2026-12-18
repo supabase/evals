@@ -1,6 +1,7 @@
 import type { CheckResult } from '@supabase-evals/core';
 import {
   after,
+  precedes,
   readSource,
   type Source,
   sourceCheck,
@@ -110,6 +111,8 @@ export function uploadScore(source: Source): CheckResult[] {
       STYLE,
       'the upload sets upsert in its options',
       (code) => {
+        // Removing the old picture first replaces it as well.
+        if (precedes(code, /\.remove\s*\(/, /\.upload\s*\(/)) return null;
         const options = after(code, /FileOptions\s*\(/, 300);
         if (!options) return 'the upload passes no FileOptions';
         return /upsert:\s*true/.test(options)
@@ -186,7 +189,8 @@ export function orderScore(source: Source): CheckResult[] {
         const own = query.search(/\.order\s*\(\s*"name"/);
         if (section < 0)
           return `the query has no order on section(name): ${query.slice(0, 160).replace(/\s+/g, ' ')}`;
-        if (own >= 0 && own < section)
+        if (own < 0) return 'the query no longer orders by instrument name';
+        if (own < section)
           return 'instrument name is ordered before section(name)';
         return null;
       }

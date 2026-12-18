@@ -1,6 +1,7 @@
 import type { CheckResult } from '@supabase-evals/core';
 import {
   after,
+  precedes,
   readSource,
   type Source,
   sourceCheck,
@@ -54,9 +55,11 @@ export function signInScore(source: Source): CheckResult[] {
       (code) => {
         const call = after(code, /\.sign_in_with_password\s*\(/, 300);
         if (!call) return 'the source never calls sign_in_with_password';
+        // The credentials may be built into a variable before the call.
+        const body = after(code, /def\s+sign_in\s*\(/, 900) ?? call;
         if (
-          !/["']email["']\s*:\s*email\b/.test(call) ||
-          !/["']password["']\s*:\s*password\b/.test(call)
+          !/["']email["']\s*:\s*email\b/.test(body) ||
+          !/["']password["']\s*:\s*password\b/.test(body)
         ) {
           return `sign_in_with_password does not get the email and the password: ${call.slice(0, 120).replace(/\s+/g, ' ')}`;
         }
@@ -126,6 +129,8 @@ export function uploadScore(source: Source): CheckResult[] {
       (code) => {
         const call = after(code, /\.upload\s*\(/, 400);
         if (!call) return 'the source never uploads';
+        // Removing the old picture first replaces it as well.
+        if (precedes(code, /\.remove\s*\(/, /\.upload\s*\(/)) return null;
         if (/["']upsert["']\s*:\s*(["']true["']|True\b)/i.test(call))
           return null;
         return `the upload sets no upsert in file_options: ${call.slice(0, 140).replace(/\s+/g, ' ')}`;
@@ -194,7 +199,8 @@ export function orderScore(source: Source): CheckResult[] {
         const own = query.search(/\.order\s*\(\s*["']name["']/);
         if (section < 0)
           return `the query has no order on section(name): ${query.slice(0, 160).replace(/\s+/g, ' ')}`;
-        if (own >= 0 && own < section)
+        if (own < 0) return 'the query no longer orders by instrument name';
+        if (own < section)
           return 'instrument name is ordered before section(name)';
         return null;
       }

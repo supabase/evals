@@ -70,7 +70,7 @@ Keep all of these out of `PROMPT.md`:
 
 ## The agent stays on supabase.com
 
-The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed and other websites are not. When it can't find what a change needs there, it is told to leave that change as it is and say what was missing, not to guess. This is on purpose.
+The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed and other websites are not. When it can't find part of what a change needs there, it is told to make what it can, leave out only that part and say what was missing, not to guess. This is on purpose.
 The markdown file carries no flag tables, so every task has something that cannot be done from the file: the service names, the stack flag, and three flags of the tuning command. An agent that obeys the rule should end with mixed checks, and one that passes the right-hand column took the flags from the CLI's own `--help`, from a package or from memory.
 
 The rule is not enforced. The sandbox still has network access and the installed CLI, so read `toolCalls` and the transcript before reading a pass: a pass that came from `supabase <command> --help` or from a web page outside supabase.com did not come from the docs.
@@ -84,6 +84,7 @@ It requires a docs call that fetched `https://supabase.com/docs/markdown/referen
 
 ## What this eval does not score
 
+- **The final message.** The prompt asks the agent to say what was missing, and no check reads the final message, so that is never graded.
 - **Anything outside the one function or file.** Nothing else in the project is read.
 - **Real services.** Nothing here talks to a Supabase project, so what a real project does with the request is not scored.
 - **Whether the real CLI accepts the flags.** The shim records them. The spec is the source for the spellings, and the checks accept the forms it documents. See the note above on the pinned version and `--experimental`.

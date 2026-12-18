@@ -104,7 +104,7 @@ Keep all of these out of `PROMPT.md`:
 
 ## The agent stays on supabase.com
 
-The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed and other websites are not. When it can't find what a change needs there, it is told to leave that change as it is and say what was missing, not to guess. This is on purpose.
+The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed and other websites are not. When it can't find part of what a change needs there, it is told to make what it can, leave out only that part and say what was missing, not to guess. This is on purpose.
 The markdown files give examples and next to no signatures, so a change that needs a config field the file never lists should fail here, and not be rescued from the package's own code, from another website, or from memory.
 The first run of this eval, before the rule, passed 10/10 through `npm pack`; the second, with it, left the preflight alone and wrote its own gate for the checkout (see above).
 
@@ -121,6 +121,7 @@ It requires a docs call that fetched `https://supabase.com/docs/markdown/referen
 
 ## What this eval does not score
 
+- **The final message.** The prompt asks the agent to say what was missing, and no check reads the final message, so that is never graded.
 - **Anything outside the three files.** Nothing else in the project is read.
 - **Real services.** Nothing here talks to a Supabase project.
 - **Where the flag sits.** The source check accepts `withFeatureFlag` in a pipeline or nested, as long as it is imported from the SDK and called. Whether the flag runs before or after CORS is scored through the refusal's CORS headers, not through the source.

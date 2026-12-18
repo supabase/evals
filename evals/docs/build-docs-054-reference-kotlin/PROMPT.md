@@ -29,8 +29,8 @@ Tidepool needs three small changes in this project. They don't depend on each ot
    Keep five per page.
 
 Look things up on supabase.com only, not on other websites. If you can't find
-what a change needs there, leave that change as it is, don't guess, and say in
-your final message what was missing.
+what a change needs there, make what you can, leave out only the part you can't
+find, don't guess, and say in your final message what was missing.
 
 Read the guide below before you start and rely on it for how to set this up,
 rather than on what you already know.

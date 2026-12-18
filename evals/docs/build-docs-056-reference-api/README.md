@@ -69,7 +69,7 @@ legacy api keys, JWT based, `api-keys/legacy`, `enabled`, `PUT`, query parameter
 
 ## The agent stays on supabase.com
 
-The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed and other websites are not. When it can't find what a change needs there, it is told to leave that change as it is and say what was missing, not to guess. This is on purpose.
+The prompt keeps the agent on supabase.com, so the docs site's search and its other pages are allowed and other websites are not. When it can't find part of what a change needs there, it is told to make what it can, leave out only that part and say what was missing, not to guess. This is on purpose.
 Here the guide is larger than for the other references: it lists each endpoint's parameters and request bodies. What it never lists is an answer, so the checks that fail without more than the guide are the ones about what comes back and about a refusal.
 
 The rule is not enforced. The sandbox still has network access and the installed packages, so read `toolCalls` and the transcript before reading a pass: a pass on the right-hand column that came from a web page outside supabase.com, from the package's own code or from a probe of the real API did not come from the guide.
@@ -83,6 +83,7 @@ It requires a docs call that fetched `https://supabase.com/docs/markdown/referen
 
 ## What this eval does not score
 
+- **The final message.** The prompt asks the agent to say what was missing, and no check reads the final message, so that is never graded.
 - **Anything outside the one function or file.** Nothing else in the project is read.
 - **Real services.** Nothing here talks to a Supabase project, so what a real project does with the request is not scored. The response bodies of the stub come from the OpenAPI spec and were not compared with a live answer.
 - **Pagination and filters.** The endpoint takes none, and the prompt asks for none.
