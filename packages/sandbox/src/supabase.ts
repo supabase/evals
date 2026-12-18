@@ -239,7 +239,13 @@ export interface SetupSupabaseSandboxOptions {
    * access token, and project ref are seeded so `supabase functions deploy` /
    * `secrets set` reach platform-lite.
    */
-  hosted?: { port: number; pgPort?: number; ref: string; accessToken: string };
+  hosted?: {
+    port: number;
+    pgPort?: number;
+    pgPassword?: string;
+    ref: string;
+    accessToken: string;
+  };
 }
 
 /** Workspace-relative path of the seeded CLI profile. */
@@ -326,16 +332,6 @@ export async function setupSupabaseSandbox(
     await stopSupabaseProject(sandbox);
   }
 
-  // When linked to a hosted project with a wire endpoint, the CLI wrapper routes
-  // linked DB commands (`db push`/`migration repair`/…) at it via --db-url (the
-  // CLI otherwise hardcodes the linked port to 5432). This is needed whether or
-  // not the local stack is prestarted, so the path is computed up front and the
-  // wrapper is always installed below.
-  const poolerUrlPath =
-    options.hosted?.pgPort !== undefined
-      ? `${sandbox.workdir}/${POOLER_URL_PATH}`
-      : undefined;
-
   if (options.projectRunning ?? true) {
     // Fail with a clear authoring error before `supabase start` does with a
     // confusing one: a prestarted project needs a config in the workspace.
@@ -349,17 +345,15 @@ export async function setupSupabaseSandbox(
     await startSupabaseProject(sandbox, options.includeServices);
   }
 
-  // Install the CLI shim regardless of projectRunning: it routes the agent's
-  // linked DB commands at the hosted wire endpoint, and appends `-x` to any
+  // Install the CLI shim regardless of projectRunning: it appends `-x` to any
   // `supabase start` the agent runs itself (so service exclusions hold even when
   // the stack is already up and the agent restarts it). No-op when there's
-  // nothing to exclude and no hosted wire endpoint. Skipped when there's no CLI
+  // nothing to exclude and no hosted platform. Skipped when there's no CLI
   // installed yet to resolve and wrap (skipCliInstall).
   if (!options.skipCliInstall) {
     await installSupabaseCliWrapper(
       sandbox,
       options.includeServices,
-      poolerUrlPath,
       options.hosted?.ref
     );
   }
@@ -381,7 +375,13 @@ export async function setupSupabaseSandbox(
  */
 async function linkSandboxToHostedPlatform(
   sandbox: DockerSandbox,
-  hosted: { port: number; pgPort?: number; ref: string; accessToken: string }
+  hosted: {
+    port: number;
+    pgPort?: number;
+    pgPassword?: string;
+    ref: string;
+    accessToken: string;
+  }
 ): Promise<void> {
   const apiUrl = `http://host.docker.internal:${hosted.port}`;
   // Minimal valid profile: the CLI validates name/api_url/dashboard_url
@@ -401,30 +401,21 @@ async function linkSandboxToHostedPlatform(
     [PROJECT_REF_PATH]: hosted.ref,
   };
 
-  // When platform-lite exposed a Postgres-wire port, seed the `.temp` files a
-  // real `supabase link` would: the pooler connection string the linked DB
+  // When platform-lite exposed the Postgres-wire router, seed the `.temp` files
+  // a real `supabase link` would: the pooler connection string the linked DB
   // commands dial, and the version files their compat probes read.
   //
-  // Connection-string shape, the hard way learned from the CLI:
-  //  - Plain `postgres` user + explicit port — NOT the Supavisor tenant form
-  //    (`postgres.<ref>@…`), which makes the CLI rewrite the port to 5432.
-  //  - `sslmode=disable` — the wire server answers SSL negotiation with "no", so
+  // Connection-string shape:
+  //  - Supavisor tenant form (`postgres.<ref>@…`): the CLI always dials the
+  //    pooler on 5432, where the router routes by ref and checks the password.
+  //  - `sslmode=disable` — the router answers SSL negotiation with "no", so
   //    pgx otherwise aborts with "server refused TLS connection".
-  //  - Host = the IPv4 `host.docker.internal` resolves to. The bridge gateway
-  //    does NOT reach host-bound ports, and the bare name can resolve to an
-  //    unreachable IPv6; `getent ahostsv4` pins the reachable IPv4 (the same host
-  //    the HTTP management API uses).
-  // platform-lite's wire server ignores credentials and routes a single project
-  // by fallback; SUPABASE_DB_PASSWORD is set so `db push` never prompts.
+  //  - Host = `host.docker.internal` by name: 3.x rejects a pooler host without
+  //    a public-suffix domain, so an IP fails with "failed to parse pooler TLD".
   if (hosted.pgPort !== undefined) {
-    const resolved = (
-      await sandbox.runShell(
-        "getent ahostsv4 host.docker.internal | awk 'NR==1{print $1}'"
-      )
-    ).stdout.trim();
-    const dbHost = resolved || 'host.docker.internal';
+    const dbHost = 'host.docker.internal';
     files[POOLER_URL_PATH] =
-      `postgresql://postgres:postgres@${dbHost}:${hosted.pgPort}/postgres?sslmode=disable`;
+      `postgresql://postgres.${hosted.ref}:${hosted.pgPassword}@${dbHost}:${hosted.pgPort}/postgres?sslmode=disable`;
     Object.assign(files, REMOTE_VERSION_FILES);
   }
 
@@ -434,12 +425,12 @@ async function linkSandboxToHostedPlatform(
     SUPABASE_ACCESS_TOKEN: hosted.accessToken,
     SUPABASE_PROFILE: `${sandbox.workdir}/${EVAL_PROFILE_PATH}`,
     SUPABASE_PROJECT_ID: hosted.ref,
-    // The wire endpoint speaks plaintext (the SSL-negotiation shim answers "no
+    // The router speaks plaintext (the SSL-negotiation shim answers "no
     // TLS"), and `db push`/`migration repair` otherwise default to a TLS-required
     // connection that hard-fails on the shim's refusal. `?sslmode=disable` in the
     // pooler-url is not honored on its own; PGSSLMODE is, so force it here.
     ...(hosted.pgPort !== undefined
-      ? { SUPABASE_DB_PASSWORD: 'postgres', PGSSLMODE: 'disable' }
+      ? { SUPABASE_DB_PASSWORD: hosted.pgPassword, PGSSLMODE: 'disable' }
       : {}),
   };
 }
@@ -641,17 +632,10 @@ export function computeExcludedServices(
  *    OS resolver sees; the CLI's default resolver queries public DNS, gets
  *    NXDOMAIN, and the link fails. The harness pre-links the project, so a real
  *    `link` is never required — but an agent that re-runs it (e.g. while
- *    diagnosing) would otherwise dead-end on infra rather than the task. This
- *    is the same "make the agent's own command reach platform-lite" redirect as
- *    the `--db-url` one below.
- *  - DB commands (`db push`/`pull`/`dump`/`diff`, `migration list`/`repair`/
- *    `fetch`/`up`) get the target flag dropped and `--db-url <pooler-url>`
- *    appended, but only when the target the agent picked would reach the hosted
- *    fixture on the installed CLI major: `--linked`, or on 3.x `--remote` /
- *    `--project-ref` naming the fixture, or on 2.x a bare command that defaults
- *    to linked. The CLI hardcodes the linked port, so only `--db-url` reaches
- *    platform-lite's wire port. Anything targeting local or another database is
- *    left untouched.
+ *    diagnosing) would otherwise dead-end on infra rather than the task.
+ *
+ * Linked DB commands are not rewritten: the seeded pooler URL points the CLI at
+ * the platform's Postgres router, which routes by project ref.
  *
  * It `exec`s the real binary by its absolute path (`realBin`), so it shadows by
  * PATH precedence without renaming the real binary, and never recurses.
@@ -659,9 +643,7 @@ export function computeExcludedServices(
 export function buildServiceWrapperScript(
   realBin: string,
   excluded: readonly SupabaseService[],
-  poolerUrlPath?: string,
-  hosted?: boolean,
-  hostedRef?: string
+  hosted?: boolean
 ): string {
   const lines = ['#!/bin/bash', `REAL=${JSON.stringify(realBin)}`];
   if (excluded.length > 0) {
@@ -672,66 +654,6 @@ export function buildServiceWrapperScript(
   if (hosted) {
     lines.push(
       `if [ "$1" = "link" ] && [[ " $* " != *" --dns-resolver "* ]]; then shift; exec "$REAL" link "$@" --dns-resolver native; fi`
-    );
-  }
-  if (poolerUrlPath) {
-    lines.push(
-      `POOLER_URL_FILE=${JSON.stringify(poolerUrlPath)}`,
-      `FIXTURE_REF=${JSON.stringify(hostedRef ?? '')}`,
-      'case "$1 $2" in',
-      '  "db push"|"db pull"|"db dump"|"db diff"|"migration repair"|"migration list"|"migration fetch"|"migration up")',
-      '    if [ -f "$POOLER_URL_FILE" ]; then',
-      '      orig=("$@"); cmd="$1 $2"; shift 2',
-      '      major=$(cat "$POOLER_URL_FILE.major" 2>/dev/null)',
-      '      if [ -z "$major" ]; then',
-      '        major=$("$REAL" --version 2>/dev/null | grep -o "[0-9]*" | head -n 1)',
-      '        [ -n "$major" ] && echo "$major" > "$POOLER_URL_FILE.major"',
-      '      fi',
-      '      major=${major:-3}',
-      '      operands=0; case "$cmd" in "db pull") operands=1 ;; "migration repair") operands=any ;; esac',
-      '      bare=0; prev=; tail=0',
-      '      for t in "$@"; do',
-      '        if [ "$tail" = 1 ]; then bare=$((bare+1)); prev=; continue; fi',
-      '        case "$prev" in --schema|-s|--password|-p|--status|--project-ref|--db-url|--workdir|--profile|--output|-o|--network-id) prev=; continue ;; esac',
-      '        case "$t" in',
-      '          --) tail=1 ;;',
-      '          -*) ;;',
-      '          true|false) [ "$prev" = --remote ] || bare=$((bare+1)) ;;',
-      '          *) bare=$((bare+1)) ;;',
-      '        esac',
-      '        prev=$t',
-      '      done',
-      '      args=(); redirect=0',
-      '      while [ $# -gt 0 ]; do',
-      '        a=$1; shift',
-      '        case "$a" in',
-      '          --db-url|--db-url=*|--local|--local=*) exec "$REAL" "${orig[@]}" ;;',
-      '          --linked|--linked=true) redirect=1 ;;',
-      '          --remote|--remote=*|--project-ref|--project-ref=*)',
-      '            [ "$major" -ge 3 ] || exec "$REAL" "${orig[@]}"',
-      '            target=true',
-      '            case "$a" in',
-      '              --remote=*|--project-ref=*) target=${a#*=} ;;',
-      '              --project-ref) target=${1:-}; shift ;;',
-      '              --remote)',
-      '                if [ $# -gt 0 ] && [[ $1 != -* ]] && { [ "$operands" = 0 ] || [[ $1 == *://* || $1 == true || $1 == false ]] || { [ "$operands" != any ] && [ "$bare" -gt "$operands" ]; }; }; then',
-      '                  target=$1; shift',
-      '                fi ;;',
-      '            esac',
-      '            case "$target" in',
-      '              true|"$FIXTURE_REF") redirect=1 ;;',
-      '              *) exec "$REAL" "${orig[@]}" ;;',
-      '            esac ;;',
-      '          *) args+=("$a") ;;',
-      '        esac',
-      '      done',
-      '      case "$cmd" in',
-      '        "db push"|"db pull"|"db dump"|"migration list"|"migration repair"|"migration fetch") [ "$major" -lt 3 ] && redirect=1 ;;',
-      '      esac',
-      '      if [ "$redirect" = 1 ]; then exec "$REAL" "${orig[0]}" "${orig[1]}" "${args[@]}" --db-url "$(cat "$POOLER_URL_FILE")"; fi',
-      '      set -- "${orig[@]}"',
-      '    fi ;;',
-      'esac'
     );
   }
   lines.push(`exec "$REAL" "$@"`);
@@ -748,14 +670,12 @@ export function buildServiceWrapperScript(
 async function installSupabaseCliWrapper(
   sandbox: DockerSandbox,
   includeServices: readonly string[] | undefined,
-  poolerUrlPath?: string,
   hostedRef?: string
 ): Promise<void> {
   const excluded = computeExcludedServices(includeServices);
-  // Nothing to do: no services to exclude, no hosted wire to route at, and no
-  // hosted platform to fix `link`'s DNS resolver for.
-  if (excluded.length === 0 && !poolerUrlPath && hostedRef === undefined)
-    return;
+  // Nothing to do: no services to exclude and no hosted platform to fix
+  // `link`'s DNS resolver for.
+  if (excluded.length === 0 && hostedRef === undefined) return;
 
   // Resolve the real binary before the shim shadows it (so this can't resolve to
   // the shim); the shim then execs this absolute path and never recurses.
@@ -770,13 +690,7 @@ async function installSupabaseCliWrapper(
 
   await sandbox.writeRootFile(
     SUPABASE_SHIM_PATH,
-    buildServiceWrapperScript(
-      real,
-      excluded,
-      poolerUrlPath,
-      hostedRef !== undefined,
-      hostedRef
-    ),
+    buildServiceWrapperScript(real, excluded, hostedRef !== undefined),
     '0755'
   );
   await assertAgentResolves(sandbox, 'supabase', SUPABASE_SHIM_PATH);

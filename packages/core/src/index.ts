@@ -35,7 +35,7 @@ import {
   loadFunctionSeeds,
   MCP_SERVER_VERSION,
   type ManagementApiClient,
-  type PgServerHandle,
+  type SharedPgRegistration,
   type PlatformHandle,
   type ProjectInstance,
   type ServerHandle,
@@ -576,6 +576,8 @@ export type HostedLink = {
   /** Postgres-wire port for DB CLI workflows (`db push`/`migration repair`), when
    * the platform backend exposed one. Reached via host.docker.internal. */
   pgPort?: number;
+  /** Password for the project's `postgres.<ref>` tenant on the Postgres-wire router. */
+  pgPassword?: string;
   /** Project ref — must satisfy the CLI's `^[a-z]{20}$` format. */
   ref: string;
   /** Access token — must satisfy the CLI's `^sbp_[a-f0-9]{40}$` format. */
@@ -1481,9 +1483,12 @@ export interface PlatformBackend {
   url: string;
   ref: string;
   accessToken: string;
-  /** Postgres-wire port for DB CLI workflows (`db push`/`migration repair`),
-   * when `pgWire` was requested. Reached from a sandbox via host.docker.internal. */
+  /** Port of the shared Postgres-wire router for DB CLI workflows (`db push`/
+   * `migration repair`), when `pgWire` was requested. Reached from a sandbox via
+   * host.docker.internal. */
   pgPort?: number;
+  /** Password the router requires for this project's `postgres.<ref>` tenant. */
+  pgPassword?: string;
   mgmt: ManagementApiClient;
   client: SupabaseClient;
   getClient: () => SupabaseClient;
@@ -1506,10 +1511,12 @@ export async function bootPlatformBackend(opts: {
   /** Bind host for the HTTP server; defaults to 127.0.0.1. Use 0.0.0.0 to
    * reach the server from inside a sandbox container via host.docker.internal. */
   hostname?: string;
-  /** Also expose the project's database over the Postgres wire protocol (for
-   * `db push` / `migration repair`). Bound to `hostname` so the sandbox can
-   * reach it; the chosen port is returned as `pgPort`. */
-  pgWire?: boolean;
+  /** Also register the project on the shared Postgres-wire router (for
+   * `db push` / `migration repair`), which routes `postgres.<ref>` by project.
+   * Bound to `hostname` so the sandbox can reach it; defaults to port 5432, the
+   * only port the CLI dials. The port and password are returned as `pgPort` /
+   * `pgPassword`. */
+  pgWire?: boolean | { port?: number; password?: string };
 }): Promise<PlatformBackend> {
   const sql =
     opts.projectSeedSql && existsSync(opts.projectSeedSql)
@@ -1534,7 +1541,8 @@ export async function bootPlatformBackend(opts: {
   });
 
   let server: ServerHandle | undefined;
-  let pgServer: PgServerHandle | undefined;
+  let pgRegistration: SharedPgRegistration | undefined;
+  let pgPassword: string | undefined;
 
   try {
     server = await platform.listen(
@@ -1547,15 +1555,18 @@ export async function bootPlatformBackend(opts: {
     const instance = platform.getProject(ref);
     if (!instance) throw new Error(`platform backend: project missing: ${ref}`);
 
-    // Expose the database over the Postgres wire (the "pooler") when requested,
-    // bound to the same host as the HTTP server so the sandbox reaches both the
-    // same way (host.docker.internal). Closed alongside the HTTP server.
-    pgServer = opts.pgWire
-      ? await platform.listenPg(
-          opts.hostname ? { hostname: opts.hostname } : undefined
-        )
-      : undefined;
-    const pgPort = pgServer?.port;
+    // Same host as the HTTP server so the sandbox reaches both the same way
+    // (host.docker.internal).
+    if (opts.pgWire) {
+      const wire = opts.pgWire === true ? {} : opts.pgWire;
+      pgPassword = wire.password ?? randomBytes(16).toString('hex');
+      pgRegistration = await platform.attachSharedPg(ref, {
+        host: opts.hostname,
+        port: wire.port,
+        password: pgPassword,
+      });
+    }
+    const pgPort = pgRegistration?.port;
 
     let closed = false;
 
@@ -1564,6 +1575,7 @@ export async function bootPlatformBackend(opts: {
       ref,
       accessToken,
       pgPort,
+      pgPassword,
       mgmt: createManagementApiClient(server.url, accessToken),
       client: instance.app.getClient(),
       getClient: () => instance.app.getClient(),
@@ -1576,11 +1588,11 @@ export async function bootPlatformBackend(opts: {
       close: async () => {
         if (closed) return;
         closed = true;
-        await closePlatformResources(platform, server, pgServer);
+        await closePlatformResources(platform, server, pgRegistration);
       },
     };
   } catch (err) {
-    await closePlatformResources(platform, server, pgServer);
+    await closePlatformResources(platform, server, pgRegistration);
     throw err;
   }
 }
@@ -1679,7 +1691,7 @@ function withOpenAiZdrDefaults(
 async function closePlatformResources(
   platform: PlatformHandle,
   server?: ServerHandle,
-  pgServer?: PgServerHandle
+  pgRegistration?: SharedPgRegistration
 ): Promise<void> {
   const errors: unknown[] = [];
 
@@ -1687,7 +1699,7 @@ async function closePlatformResources(
   // their PGlite instances the pg-wire backends bridge to).
   for (const dispose of [
     server?.dispose.bind(server),
-    pgServer?.close.bind(pgServer),
+    pgRegistration?.close.bind(pgRegistration),
     platform.dispose.bind(platform),
   ]) {
     if (!dispose) continue;

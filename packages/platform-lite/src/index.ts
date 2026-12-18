@@ -2,7 +2,13 @@ import { z } from 'zod';
 import platformLitePackage from '../package.json' with { type: 'json' };
 
 export { createPlatform } from './app.js';
-export type { PlatformHandle, ServerHandle, PgServerHandle } from './app.js';
+export type {
+  PlatformHandle,
+  ServerHandle,
+  PgServerHandle,
+  SharedPgOptions,
+  SharedPgRegistration,
+} from './app.js';
 export type {
   AppOptions,
   ProjectSeed,

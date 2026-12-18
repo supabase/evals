@@ -244,8 +244,8 @@ No CLI gap blocks the journey on the Docker channels. The eval is parked until
   (`"_tag":"Error"`, `Cannot find project ref`, `Access token not provided`,
   `Confirmation required`, `failed to connect`, `unknown flag`, `command not
   found`, `unexpected status <3 digits>`, `failed to execute query` or `if any
-  flags in the group` (cobra's flag-group conflict, which the hosted wrapper
-  causes when it appends `--db-url` to a `--linked` dump or push), any case). For a dump, `pg_dump: error`, `Cannot connect to the Docker daemon` and
+  flags in the group` (cobra's flag-group conflict, such as `--linked` with
+  `--db-url`), any case). For a dump, `pg_dump: error`, `Cannot connect to the Docker daemon` and
   `error running container` count too. So a dump piped through `tee` or `tail`
   that printed the CLI's error isn't credited, and a failed attempt followed by
   a credited one passes.
@@ -254,8 +254,8 @@ No CLI gap blocks the journey on the Docker channels. The eval is parked until
   <path>.` for a dump (the CLI prints it for `--file`) and `Finished supabase db
   push.` for a push (matched through the ANSI colour codes the CLI writes in text
   mode). So `supabase db dump -f b.sql && grep -c COPY b.sql`, whose grep exits
-  1, and a push chained with a `migration list` the wrapper's flag conflict
-  broke are both credited. A dump to stdout or a redirect prints no such line,
+  1, and a push chained with a `migration list` that hit a flag conflict
+  are both credited. A dump to stdout or a redirect prints no such line,
   so it keeps the failure rule alone. A dry run prints the same success text, so
   a call that also runs `db push --dry-run` has no success override for its
   pushes, and one that also runs `db dump --dry-run` has none for its dumps:
@@ -468,8 +468,6 @@ ref. The judge ignores claims about anything else.
 
 The eval is listed in `PARKED_HOSTED_EVAL_IDS` in `experiments/cli/lib/skip.ts`, so no CLI experiment runs it. It needs `pg_dump` to work against platform-lite's PGlite wire endpoint, which hasn't been checked. A hosted run could fail at the dump for a reason that belongs to neither the agent nor the CLI. Once the dump is verified, set `hostedProject: true` in the frontmatter and remove the id from the parked set.
 
-A hosted run also needs the CLI wrapper to swap the target flag rather than append `--db-url` when a dump or push already has `--linked` or `--remote`. Until then only a bare dump or push reaches the hosted project, and an agent that passes `--linked` hits the flag conflict.
-
 ## Known limitations
 
 - The history and schema checks read only the final state. A reused project that
@@ -566,10 +564,9 @@ A hosted run also needs the CLI wrapper to swap the target flag rather than appe
   `"$(cat supabase/.temp/pooler-url)"`, still counts as local, like any other
   `--db-url` the command doesn't show, so that dump or push isn't credited. A
   missing or unreadable file leaves the loopback rule alone.
-- In hosted runs the CLI wrapper appends the hosted `--db-url` to a bare
-  `db dump` or `db push`, which masks next's local-by-default target: a bare
-  dump on next reaches the hosted project there, so a hosted run doesn't measure
-  whether an agent notices that the default changed.
+- In hosted runs the linked pooler URL points at the platform's router, so a
+  bare `db dump` or `db push` on 2.x reaches the hosted project as it does for
+  a user, and on next it targets the local stack.
 - The scorer doesn't read the repo's migration files. The history check names
   the seeded version, `20261027090000`, so a drop migration re-created under
   another timestamp fails it even when the schema check passes.

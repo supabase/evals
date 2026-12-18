@@ -118,8 +118,8 @@ on all three.
   `migration repair`, `db push` and `db pull` fail with "Cannot find project
   ref. Have you run supabase link?", and `supabase link` fails with "Access
   token not provided" (no `SUPABASE_ACCESS_TOKEN`, no login). In a hosted run the
-  harness links the repo and sets the token, and the CLI wrapper routes these
-  commands at platform-lite's Postgres-wire endpoint (see the experiments).
+  harness links the repo and sets the token, and these commands reach
+  platform-lite through the Postgres router on port 5432 (see the experiments).
 - `migration fetch` writes every remote history row as `<version>_<name>.sql`
   from its `statements`, never deletes local files, and its overwrite prompt
   defaults to yes. Fetch alone therefore leaves the renamed `20240116120000`
@@ -207,21 +207,15 @@ eval because the sandbox can't link a hosted project without Docker
 (`skipUnlessDockerless` in `experiments/cli/lib/skip.ts`). The scorer never reads
 which experiment it runs under.
 
-The CLI hardcodes the linked database port to 5432, which isn't platform-lite's
-Postgres-wire port, so the CLI wrapper (`buildServiceWrapperScript` in
-`packages/sandbox/src/supabase.ts`) swaps the target flag for
-`--db-url <hosted wire URL>` on `db push`, `db pull`, `db dump`, `db diff`,
-`migration repair`, `migration list`, `migration fetch` and `migration up`, but
-only when the agent's target would reach the hosted project: `--linked` on any
-version, a bare `db push`, `db pull`, `db dump`, `migration repair`,
-`migration list` or `migration fetch` on 2.x (pinned), and on 3.x and later (stable, beta,
-next) `--remote` or `--project-ref` naming the hosted ref. Everything else is
-left alone: `--db-url`, `--local`, a `--remote` at another ref, branch or URL, a
-bare command on 3.x (which targets the local stack), and bare `migration up` and
-`db diff` on any version. `--db-url` is deprecated since 3.0.0. On 3.x a hosted
-`migration repair` and `db push` need `--yes`; `migration fetch` doesn't, though
-it can still prompt before overwriting local migration files. The wrapper matches
-the first two arguments, so `supabase --debug migration list` isn't redirected.
+The harness seeds the linked pooler URL (`supabase/.temp/pooler-url`) in
+Supavisor tenant form, `postgres.<ref>@host`, and the CLI always dials that
+pooler on port 5432. A router on 5432 routes each connection by the tenant's
+project ref to the matching platform-lite database and checks a per-run
+password, so the CLI resolves the target itself and the agent's command runs
+unmodified. Flag combinations the CLI rejects, such as `--linked` with
+`--remote`, fail as they would for a user. `--db-url` is deprecated since 3.0.0.
+On 3.x a hosted `migration repair` and `db push` need `--yes`; `migration fetch`
+doesn't, though it can still prompt before overwriting local migration files.
 
 ## Known limitations
 

@@ -13,6 +13,11 @@ import { createFeedbackProject, type FeedbackProject } from './feedback.js';
 import { listen } from './listen.js';
 import type { ListenOptions } from './listen.js';
 import { startPgWireServer, type PgServerHandle } from './project/pg-wire.js';
+import {
+  registerSharedPgProject,
+  type SharedPgOptions,
+  type SharedPgRegistration,
+} from './project/shared-pg.js';
 import type { AppOptions } from './types.js';
 
 export interface ServerHandle extends AsyncDisposable {
@@ -21,7 +26,7 @@ export interface ServerHandle extends AsyncDisposable {
   [Symbol.asyncDispose](): Promise<void>;
 }
 
-export type { PgServerHandle };
+export type { PgServerHandle, SharedPgOptions, SharedPgRegistration };
 
 export interface PlatformHandle extends AsyncDisposable {
   readonly app: Hono;
@@ -36,6 +41,15 @@ export interface PlatformHandle extends AsyncDisposable {
    * caller, like `listen()`.
    */
   listenPg(options?: ListenOptions): Promise<PgServerHandle>;
+  /**
+   * Register a project on the process-wide Postgres listener (default port
+   * 5432) that routes `postgres.<ref>` to it, authenticated by `password`.
+   * Closed by the returned handle or by `dispose()`.
+   */
+  attachSharedPg(
+    ref: string,
+    options: SharedPgOptions
+  ): Promise<SharedPgRegistration>;
   dispose(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -110,7 +124,10 @@ export async function createPlatform(
   // project's PGlite.
   const pgServers = new Set<PgServerHandle>();
 
+  const sharedPg = new Set<SharedPgRegistration>();
+
   const dispose = async () => {
+    await Promise.all([...sharedPg].map((r) => r.close()));
     await Promise.all([...pgServers].map((s) => s.close()));
     await Promise.all([...store.values()].map((p) => p.close()));
     await feedback.close();
@@ -148,6 +165,20 @@ export async function createPlatform(
           await handle.close();
         },
       };
+    },
+    attachSharedPg: async (ref, options) => {
+      const project = store.get(ref);
+      if (!project) throw new Error(`platform-lite: unknown project "${ref}"`);
+      const registration = await registerSharedPgProject(project, options);
+      const tracked: SharedPgRegistration = {
+        ...registration,
+        close: async () => {
+          sharedPg.delete(tracked);
+          await registration.close();
+        },
+      };
+      sharedPg.add(tracked);
+      return tracked;
     },
     dispose,
     [Symbol.asyncDispose]: dispose,

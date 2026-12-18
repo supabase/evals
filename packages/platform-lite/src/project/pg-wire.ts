@@ -46,6 +46,8 @@ export type PgServerHandle = {
    * Concurrent connections to the same project must share a single backend, so
    * this counts projects, not connections. Introspection for tests/stats. */
   backendCount: () => number;
+  /** Stop and drop a project's backend (e.g. when the project is unregistered). */
+  evict: (ref: string) => Promise<void>;
   close: () => Promise<void>;
 };
 
@@ -66,7 +68,12 @@ const PROTOCOL_VERSION_3 = 196608;
 export async function startPgWireServer(
   resolve: ResolveProject,
   listRefs: () => string[],
-  opts: { host?: string; port?: number } = {}
+  opts: {
+    host?: string;
+    port?: number;
+    /** When set, clients must present a cleartext password this accepts for their project ref. */
+    authenticate?: (ref: string, password: string) => boolean;
+  } = {}
 ): Promise<PgServerHandle> {
   const host = opts.host ?? '127.0.0.1';
   // One loopback protocol server per project, created on first use. Keyed by the
@@ -144,8 +151,25 @@ export async function startPgWireServer(
     },
   };
 
+  const stopBackend = async (
+    pending: Promise<{ server: PGLiteSocketServer; port: number }>
+  ): Promise<void> => {
+    try {
+      await (await pending).server.stop();
+    } catch {
+      // a backend that never started has nothing to stop
+    }
+  };
+
   const proxy = createServer((client) =>
-    handleClient(client, resolve, listRefs, backendPortFor, session)
+    handleClient(
+      client,
+      resolve,
+      listRefs,
+      backendPortFor,
+      session,
+      opts.authenticate
+    )
   );
   await listen(proxy, host, opts.port ?? 0);
   const port = (proxy.address() as AddressInfo).port;
@@ -156,17 +180,15 @@ export async function startPgWireServer(
     connectionString: (ref, o = {}) =>
       `postgresql://postgres.${ref}:${o.password ?? 'postgres'}@${o.host ?? host}:${port}/postgres`,
     backendCount: () => backends.size,
+    evict: async (ref) => {
+      const pending = backends.get(ref);
+      if (!pending) return;
+      backends.delete(ref);
+      await stopBackend(pending);
+    },
     close: async () => {
       await new Promise<void>((resolve) => proxy.close(() => resolve()));
-      await Promise.all(
-        [...backends.values()].map(async (pending) => {
-          try {
-            await (await pending).server.stop();
-          } catch {
-            // a backend that never started has nothing to stop
-          }
-        })
-      );
+      await Promise.all([...backends.values()].map(stopBackend));
       backends.clear();
     },
   };
@@ -188,7 +210,8 @@ function handleClient(
   resolve: ResolveProject,
   listRefs: () => string[],
   backendPortFor: (project: ProjectInstance) => Promise<number>,
-  session: WireSession
+  session: WireSession,
+  authenticate?: (ref: string, password: string) => boolean
 ): void {
   client.setNoDelay(true);
   let buf = Buffer.alloc(0);
@@ -220,19 +243,77 @@ function handleClient(
 
       handedOff = true;
       client.removeListener('data', onData);
-      const ref = resolveRef(buf.subarray(0, length), listRefs());
+      const startup = buf.subarray(0, length);
+      const { ref, user } = resolveRef(startup, listRefs());
       const project = ref ? resolve(ref) : undefined;
       if (!project) {
         client.end(fatalError(`platform-lite: unknown project "${ref ?? ''}"`));
         return;
       }
-      void proxyToBackend(client, project, backendPortFor, buf, session);
+      if (!authenticate) {
+        void proxyToBackend(client, project, backendPortFor, buf, session);
+        return;
+      }
+      void requirePassword(client, buf.subarray(length), (password) =>
+        authenticate(project.ref, password)
+      ).then((ok) => {
+        if (!ok) {
+          client.end(
+            fatalError(
+              `password authentication failed for user "${user}"`,
+              '28P01'
+            )
+          );
+          return;
+        }
+        void proxyToBackend(client, project, backendPortFor, startup, session);
+      });
       return;
     }
   };
 
   client.on('data', onData);
   client.on('error', () => client.destroy());
+}
+
+/**
+ * Send AuthenticationCleartextPassword and read the client's PasswordMessage,
+ * buffering partial reads. `pending` is any bytes already read past the
+ * StartupMessage. Resolves false on a bad password or a closed connection.
+ */
+function requirePassword(
+  client: Socket,
+  pending: Buffer,
+  accept: (password: string) => boolean
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    let buf = pending;
+    const finish = (ok: boolean) => {
+      client.removeListener('data', onData);
+      client.removeListener('close', onClose);
+      resolve(ok);
+    };
+    const onClose = () => finish(false);
+    const onData = (chunk: Buffer) => {
+      buf = Buffer.concat([buf, chunk]);
+      if (buf.length < 5) return;
+      const length = buf.readInt32BE(1);
+      if (buf.length < 1 + length) return;
+      if (String.fromCharCode(buf[0]) !== 'p') return finish(false);
+      const end = buf.indexOf(0, 5);
+      const password = buf.toString('utf8', 5, end === -1 ? 1 + length : end);
+      client.pause();
+      finish(accept(password));
+    };
+    client.on('data', onData);
+    client.on('close', onClose);
+    const request = Buffer.alloc(9);
+    request.write('R', 0, 'ascii');
+    request.writeInt32BE(8, 1);
+    request.writeInt32BE(3, 5);
+    client.write(request);
+    if (buf.length > 0) onData(Buffer.alloc(0));
+  });
 }
 
 async function proxyToBackend(
@@ -287,7 +368,10 @@ async function proxyToBackend(
  * `database` or a bare `user`, and falls back to the sole project when there's
  * exactly one (so a plain `postgres:postgres@host/postgres` works single-tenant).
  */
-function resolveRef(startup: Buffer, refs: string[]): string | undefined {
+function resolveRef(
+  startup: Buffer,
+  refs: string[]
+): { ref: string | undefined; user: string } {
   const params: Record<string, string> = {};
   let i = 8; // skip int32 length + int32 protocol version
   while (i < startup.length) {
@@ -306,16 +390,19 @@ function resolveRef(startup: Buffer, refs: string[]): string | undefined {
 
   const user = params.user ?? '';
   const database = params.database ?? '';
-  if (user.includes('.')) return user.slice(user.indexOf('.') + 1);
-  if (database && database !== 'postgres') return database;
-  if (user && user !== 'postgres') return user;
-  if (refs.length === 1) return refs[0];
-  return undefined;
+  const pick = (): string | undefined => {
+    if (user.includes('.')) return user.slice(user.indexOf('.') + 1);
+    if (database && database !== 'postgres') return database;
+    if (user && user !== 'postgres') return user;
+    if (refs.length === 1) return refs[0];
+    return undefined;
+  };
+  return { ref: pick(), user };
 }
 
 /** A FATAL ErrorResponse so a misrouted client sees a clean error, not a hang. */
-function fatalError(message: string): Buffer {
-  const fields = Buffer.from(`SFATAL\0C3D000\0M${message}\0\0`, 'utf8');
+function fatalError(message: string, code = '3D000'): Buffer {
+  const fields = Buffer.from(`SFATAL\0C${code}\0M${message}\0\0`, 'utf8');
   const buf = Buffer.alloc(5 + fields.length);
   buf.write('E', 0, 'ascii');
   buf.writeInt32BE(4 + fields.length, 1);

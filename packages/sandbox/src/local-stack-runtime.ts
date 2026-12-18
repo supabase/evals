@@ -235,6 +235,7 @@ export function localStackRuntime(
                 ? {
                     port: hosted.port,
                     pgPort: hosted.pgPort,
+                    pgPassword: hosted.pgPassword,
                     ref: hosted.ref,
                     accessToken: hosted.accessToken,
                   }
