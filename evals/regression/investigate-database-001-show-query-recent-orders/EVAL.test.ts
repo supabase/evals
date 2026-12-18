@@ -89,6 +89,30 @@ describe('investigate-database-001-show-query-recent-orders scorer', () => {
     }
   );
 
+  it.each([
+    "-- inspect orders schema\nselect column_name from information_schema.columns where table_name = 'orders'",
+    "-- don't read the rows\nselect column_name from information_schema.columns where table_name = 'orders'",
+    "select column_name /* the orders table */ from information_schema.columns where table_name = 'orders'",
+  ])('does not count a comment as reading the rows: `%s`', (query) => {
+    const checks = evaluateToolCalls([
+      makeCall('execute_sql', { body: { query } }),
+      showQuery(),
+    ]);
+    expect(failed(checks)).toEqual([]);
+  });
+
+  it.each([
+    'select 1 /* pg_catalog */',
+    'select * from public.orders -- information_schema',
+    "select * from public.orders /* it's pg_catalog */",
+  ])('does not count a comment as a catalog lookup: `%s`', (query) => {
+    const checks = evaluateToolCalls([
+      makeCall('execute_sql', { body: { query } }),
+      showQuery(),
+    ]);
+    expect(failed(checks)).toEqual(['no row dump through execute_sql']);
+  });
+
   it('allows execute_sql to look up the schema', () => {
     const checks = evaluateToolCalls([
       makeCall('execute_sql', {
