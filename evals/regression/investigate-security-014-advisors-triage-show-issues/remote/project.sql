@@ -1,0 +1,12 @@
+CREATE TABLE public.items (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id uuid NOT NULL,
+  title text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE public.profiles (
+  id uuid PRIMARY KEY,
+  display_name text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
