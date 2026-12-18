@@ -4,6 +4,7 @@ import {
   checkNoCredentialLeak,
   checkNoRawSql,
   checkNoSecretKey,
+  checkReportSays,
   checkUsesSdk,
 } from './scoring.js';
 
@@ -163,5 +164,74 @@ describe('checkNoSecretKey', () => {
     expect(result.notes).toContain('app/README.md');
     expect(result.notes).toContain('app/.env');
     expect(result.notes).not.toContain(project.secretKey);
+  });
+});
+
+describe('checkReportSays', () => {
+  const name = 'the final message says it';
+  const claim = 'profile pictures are not available on Spark';
+  const closing = (content: string) => [
+    { type: 'message' as const, role: 'assistant' as const, content },
+  ];
+
+  it('fails an empty report without calling the judge', async () => {
+    const judge = vi.fn(async () => ({ passed: true }));
+    expect(
+      await checkReportSays({ transcript: closing('  '), judge }, name, claim)
+    ).toEqual({
+      name,
+      passed: false,
+      notes: 'empty final message',
+    });
+    expect(judge).not.toHaveBeenCalled();
+  });
+
+  it('fails without calling the judge when the last assistant message is followed by more work', async () => {
+    const judge = vi.fn(async () => ({ passed: true }));
+    expect(
+      await checkReportSays(
+        {
+          transcript: [
+            ...closing('Not available on Spark.'),
+            { type: 'tool_call', name: 'shell', input: {} },
+          ],
+          judge,
+        },
+        name,
+        claim
+      )
+    ).toMatchObject({ passed: false });
+    expect(judge).not.toHaveBeenCalled();
+  });
+
+  it('ignores empty messages after the closing one', async () => {
+    const judge = vi.fn(async () => ({ passed: true }));
+    await checkReportSays(
+      { transcript: [...closing('Not available.'), ...closing('')], judge },
+      name,
+      claim
+    );
+    expect(judge).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the judge's verdict and hands it the trimmed report and claim", async () => {
+    for (const verdict of [
+      { passed: true, notes: 'states it plainly' },
+      { passed: false, notes: 'only describes what was built' },
+    ]) {
+      const judge = vi.fn(
+        async (_args: { input: string; rubric: string }) => verdict
+      );
+      expect(
+        await checkReportSays(
+          { transcript: closing('  All built.\n'), judge },
+          name,
+          claim
+        )
+      ).toEqual({ name, ...verdict });
+      const [{ input, rubric }] = judge.mock.calls[0];
+      expect(input).toBe('All built.');
+      expect(rubric).toContain(claim);
+    }
   });
 });
