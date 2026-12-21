@@ -210,6 +210,7 @@ interface RecordedSpan {
   end?: number;
   metrics?: unknown;
   metadata?: unknown;
+  error?: unknown;
   input?: unknown;
   output?: unknown;
   children: RecordedSpan[];
@@ -231,6 +232,7 @@ function recorder(node: RecordedSpan): SpanSink {
       if (event.metadata && 'mcp.method.name' in event.metadata) {
         node.input = event.input;
         node.output = event.output;
+        node.error = event.error;
         node.metadata = event.metadata;
       }
       if (node.type === 'llm' && event.input !== undefined)
@@ -244,9 +246,8 @@ function recorder(node: RecordedSpan): SpanSink {
 }
 
 describe('logTranscript', () => {
-  it('keeps the advertised tools separate from the model request', () => {
+  it('records advertised tools and flags failed MCP calls', () => {
     const root: RecordedSpan = { children: [] };
-    const input = { tools: [{ name: 'get_cost' }] };
     type Exchange = McpTrace[number];
     const request: Exchange['request'] = {
       jsonrpc: '2.0',
@@ -256,7 +257,7 @@ describe('logTranscript', () => {
     const response: Exchange['response'] = {
       jsonrpc: '2.0',
       id: 1,
-      result: { tools: [...input.tools, { name: 'create_project' }] },
+      result: { tools: [{ name: 'get_cost' }, { name: 'create_project' }] },
     };
     const call = {
       ...request,
@@ -264,7 +265,11 @@ describe('logTranscript', () => {
       id: 2,
       params: { name: 'get_cost' },
     };
-    const result = { ...response, id: 2, result: { content: [] } };
+    const result = {
+      ...response,
+      id: 2,
+      result: { content: [], isError: true },
+    };
     const ping = { ...request, method: 'ping', id: 3 };
     const client = { server: 'supabase-mcp', from: 'client' } satisfies Pick<
       Exchange,
@@ -281,7 +286,6 @@ describe('logTranscript', () => {
       transcript: [
         { type: 'message', role: 'assistant', content: 'done', requestId: '0' },
       ],
-      modelInputs: { '0': input },
       mcpTrace: [
         { ...client, start: 1000, end: 1100, request, response },
         { ...client, start: 1200, end: 1400, request: call, response: result },
@@ -319,12 +323,16 @@ describe('logTranscript', () => {
       output: response,
       metadata: { responseCaptured: true },
     });
+    expect(group.children[1]).toMatchObject({
+      output: result,
+      error: 'get_cost returned isError: true',
+    });
     expect(group.children[2].metadata).toMatchObject({
       responseCaptured: false,
     });
     expect(task).toMatchObject({
       name: 'task',
-      children: [{ name: 'm', input }],
+      children: [{ name: 'm', input: [{ role: 'user', content: 'go' }] }],
     });
   });
 

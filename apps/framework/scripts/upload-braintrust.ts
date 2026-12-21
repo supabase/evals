@@ -97,7 +97,6 @@ interface PendingRow {
   modelProvider?: string;
   transcript: TranscriptPart[];
   mcpTrace?: McpTrace;
-  modelInputs?: Record<string, unknown>;
   toolLabels: (string | undefined)[];
   metadata: Record<string, unknown>;
   metrics: Record<string, number>;
@@ -432,9 +431,6 @@ async function loadExperimentRows(
       modelProvider: display?.modelProvider,
       transcript,
       mcpTrace: mcpTraceSchema.catch([]).parse(result.mcpTrace),
-      modelInputs: z
-        .record(z.string(), z.unknown())
-        .safeParse(result.modelInputs).data,
       toolLabels: toolLabels(result.toolCalls),
       sessionArchivePath: existsSync(sessionArchivePath)
         ? sessionArchivePath
@@ -554,6 +550,8 @@ function logMcpTrace(parent: SpanSink, messages: McpTrace = []) {
   return endTime;
 }
 
+const failedToolResult = z.object({ isError: z.literal(true) });
+
 function logMcpServer(parent: SpanSink, label: string, trace: McpTrace) {
   const group = parent.startSpan({
     name: `MCP (${label})`,
@@ -582,12 +580,18 @@ function logMcpServer(parent: SpanSink, label: string, trace: McpTrace) {
       metadata.responseCaptured = response !== undefined;
     }
     if (method === 'tools/call' && name) metadata['gen_ai.tool.name'] = name;
-    span.log({
-      input: request,
-      output: response,
-      metadata,
-      ...(response?.error ? { error: JSON.stringify(response.error) } : {}),
-    });
+
+    const event: LogEvent = { input: request, output: response, metadata };
+    if (response?.error) {
+      event.error = JSON.stringify(response.error);
+    } else if (
+      method === 'tools/call' &&
+      failedToolResult.safeParse(response?.result).success
+    ) {
+      event.error = `${name ?? method} returned isError: true`;
+    }
+
+    span.log(event);
     span.end({ endTime: end / 1000 });
   }
   const endTime = Math.max(...trace.map((rpc) => rpc.end)) / 1000;
@@ -641,7 +645,6 @@ export function logTranscript(
     | 'modelProvider'
     | 'transcript'
     | 'mcpTrace'
-    | 'modelInputs'
     | 'toolLabels'
     | 'startTime'
     | 'endTime'
@@ -803,9 +806,9 @@ export function logTranscript(
     span.end({ endTime });
   }
 
-  for (const { id, span, endTime, inputLength, message, usage } of requests) {
+  for (const { span, endTime, inputLength, message, usage } of requests) {
     span.log({
-      input: (id && row.modelInputs?.[id]) ?? history.slice(0, inputLength),
+      input: history.slice(0, inputLength),
       output: [message],
       ...(usage
         ? { metrics: tokenMetrics([{ model: row.modelId ?? '', ...usage }]) }

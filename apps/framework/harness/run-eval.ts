@@ -348,7 +348,6 @@ async function runOne(
     toolCalls: ToolCallRecord[];
     transcript: TranscriptPart[];
     mcpTrace: McpTrace;
-    modelInputs?: Record<string, unknown>;
     agentReport: string;
     stoppedReason: string;
     /**
@@ -496,7 +495,6 @@ async function runOne(
       transcript: run.transcript,
       agentReport: run.agentReport,
       mcpTrace: tracing.trace,
-      modelInputs: run.modelInputs,
       stoppedReason: run.stoppedReason,
       systemPrompt,
       usage: run.usage,
@@ -598,7 +596,6 @@ async function runOne(
     transcript: run.transcript,
     agentReport: run.agentReport,
     mcpTrace: tracing.trace,
-    modelInputs: run.modelInputs,
     stoppedReason: run.stoppedReason,
     systemPrompt,
     usage: run.usage,

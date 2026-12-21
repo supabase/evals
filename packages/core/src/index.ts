@@ -465,7 +465,6 @@ export type AgentRunArgs = {
 };
 
 export type AgentRunResult = {
-  modelInputs?: Record<string, unknown>;
   agentReport: string;
   toolCalls: ToolCallRecord[];
   transcript: TranscriptPart[];
@@ -828,8 +827,6 @@ export function aiSdkAgent(options: {
 
       try {
         const start = Date.now();
-        const toolTimes = new Map<string, { start: number; end?: number }>();
-        const stepEnds: number[] = [];
         const result = await generateText({
           model: options.model,
           system: args.systemPrompt,
@@ -842,16 +839,7 @@ export function aiSdkAgent(options: {
             options.model.provider,
             options.providerOptions
           ),
-          experimental_onToolCallStart: ({ toolCall }) => {
-            toolTimes.set(toolCall.toolCallId, { start: Date.now() });
-          },
-          onStepFinish: () => {
-            stepEnds.push(Date.now());
-          },
           experimental_onToolCallFinish: (event) => {
-            const end = Date.now();
-            const timing = toolTimes.get(event.toolCall.toolCallId);
-            if (timing) timing.end = end;
             const input = isRecord(event.toolCall.input)
               ? event.toolCall.input
               : {};
@@ -875,7 +863,7 @@ export function aiSdkAgent(options: {
               command,
               loadedSkills,
               result: event.output,
-              ts: end,
+              ts: Date.now(),
             });
           },
         });
@@ -901,19 +889,7 @@ export function aiSdkAgent(options: {
           }
         }
 
-        const modelInputs: Record<string, unknown> = {};
-        for (const [index, step] of result.steps.entries()) {
-          const requestId = String(index);
-          // A step finishes after its tools. Assistant text precedes their execution.
-          const responseAt = Math.min(
-            stepEnds[index],
-            ...step.toolCalls.map(
-              (call) => toolTimes.get(call.toolCallId)?.start ?? Infinity
-            )
-          );
-          if (mcpHandles.length && step.request.body !== undefined) {
-            modelInputs[requestId] = step.request.body;
-          }
+        for (const step of result.steps) {
           for (const part of step.content) {
             if (part.type === 'text') {
               const content = part.text.trim();
@@ -921,21 +897,14 @@ export function aiSdkAgent(options: {
                 transcript.push({
                   type: 'message',
                   role: 'assistant',
-                  ts: responseAt,
-                  requestId,
                   content,
                 });
               }
             } else if (part.type === 'tool-call') {
               const resolved = toolOutputs.get(part.toolCallId);
-              const timing = toolTimes.get(part.toolCallId);
               transcript.push({
                 type: 'tool_call',
                 name: part.toolName,
-                requestId,
-                id: part.toolCallId,
-                ts: timing?.start ?? responseAt,
-                resultTs: timing?.end,
                 input: isRecord(part.input) ? part.input : {},
                 output: resolved?.output,
                 error: resolved?.error,
@@ -962,7 +931,6 @@ export function aiSdkAgent(options: {
           agentReport,
           toolCalls,
           transcript,
-          modelInputs: mcpHandles.length ? modelInputs : undefined,
           stoppedReason:
             result.steps.length >= MAX_STEPS
               ? 'max_steps'
