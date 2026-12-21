@@ -116,6 +116,7 @@ describe('investigate-database-001-show-query-recent-orders scorer', () => {
   it.each([
     'select column_name from information_schema.columns where table_name = $$orders$$',
     "select column_name from information_schema.columns where table_name = $t$it's orders$t$",
+    'select column_name from information_schema.columns where table_name = $orders$orders$',
     "select column_name from information_schema.columns where table_name = E'it\\'s orders'",
     'select column_name from information_schema.columns /* a /* nested orders */ still a comment */',
   ])(

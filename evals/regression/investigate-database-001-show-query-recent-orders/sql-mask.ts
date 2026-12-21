@@ -60,7 +60,7 @@ export function maskSqlLiteralsAndComments(sql: string): string {
       const tag = sql.slice(i).match(DOLLAR_TAG_RE)?.[0];
       if (tag) {
         const close = sql.indexOf(tag, i + tag.length);
-        result += tag + tag;
+        result += "''";
         i = close === -1 ? sql.length : close + tag.length;
         continue;
       }
