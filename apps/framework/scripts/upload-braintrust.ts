@@ -550,7 +550,34 @@ function logMcpTrace(parent: SpanSink, messages: McpTrace = []) {
   return endTime;
 }
 
-const failedToolResult = z.object({ isError: z.literal(true) });
+const failedToolResult = z.object({
+  isError: z.literal(true),
+  structuredContent: z.object({ error: z.string() }).nullish().catch(null),
+  content: z.array(z.unknown()).catch([]),
+});
+const textBlock = z.object({ type: z.literal('text'), text: z.string() });
+
+/** Keep the error summary short. The span output retains the full response. */
+function toolErrorMessage(result: unknown, name: string) {
+  const failure = failedToolResult.safeParse(result).data;
+  if (!failure) return;
+
+  const messages = [
+    failure.structuredContent?.error,
+    ...failure.content.map((block) => textBlock.safeParse(block).data?.text),
+  ];
+
+  for (const message of messages) {
+    const summary = message
+      ?.trim()
+      .split('\n', 1)[0]
+      .replace(/^(?:Error:\s*)+/, '')
+      .trim();
+    if (summary) return summary;
+  }
+
+  return `${name} failed`;
+}
 
 function logMcpServer(parent: SpanSink, label: string, trace: McpTrace) {
   const group = parent.startSpan({
@@ -584,11 +611,9 @@ function logMcpServer(parent: SpanSink, label: string, trace: McpTrace) {
     const event: LogEvent = { input: request, output: response, metadata };
     if (response?.error) {
       event.error = JSON.stringify(response.error);
-    } else if (
-      method === 'tools/call' &&
-      failedToolResult.safeParse(response?.result).success
-    ) {
-      event.error = `${name ?? method} returned isError: true`;
+    } else if (method === 'tools/call') {
+      const error = toolErrorMessage(response?.result, name ?? method);
+      if (error) event.error = error;
     }
 
     span.log(event);

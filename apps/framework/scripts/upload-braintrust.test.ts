@@ -268,7 +268,11 @@ describe('logTranscript', () => {
     const result = {
       ...response,
       id: 2,
-      result: { content: [], isError: true },
+      result: {
+        isError: true,
+        structuredContent: { error: 'Error: Unknown region\n    at get_cost' },
+        content: [{ type: 'text', text: 'Unable to calculate cost' }],
+      },
     };
     const ping = { ...request, method: 'ping', id: 3 };
     const client = { server: 'supabase-mcp', from: 'client' } satisfies Pick<
@@ -325,7 +329,7 @@ describe('logTranscript', () => {
     });
     expect(group.children[1]).toMatchObject({
       output: result,
-      error: 'get_cost returned isError: true',
+      error: 'Unknown region',
     });
     expect(group.children[2].metadata).toMatchObject({
       responseCaptured: false,
