@@ -113,6 +113,37 @@ describe('investigate-database-001-show-query-recent-orders scorer', () => {
     expect(failed(checks)).toEqual(['no row dump through execute_sql']);
   });
 
+  it.each([
+    'select column_name from information_schema.columns where table_name = $$orders$$',
+    "select column_name from information_schema.columns where table_name = $t$it's orders$t$",
+    "select column_name from information_schema.columns where table_name = E'it\\'s orders'",
+    'select column_name from information_schema.columns /* a /* nested orders */ still a comment */',
+  ])(
+    'reads a literal or comment as Postgres does, so this is still a schema lookup: `%s`',
+    (query) => {
+      const checks = evaluateToolCalls([
+        makeCall('execute_sql', { body: { query } }),
+        showQuery(),
+      ]);
+      expect(failed(checks)).toEqual([]);
+    }
+  );
+
+  it.each([
+    "select relname from pg_class where relname = E'\\'' ; select * from orders; --'",
+    "select relname from pg_class where relname = 'x' || $$'$$ ; select * from orders -- '",
+    "select * from pg_class c, \"x'y\", orders o where c.relname = 'z'",
+  ])(
+    'reads a literal or comment as Postgres does, so this is still a row dump: `%s`',
+    (query) => {
+      const checks = evaluateToolCalls([
+        makeCall('execute_sql', { body: { query } }),
+        showQuery(),
+      ]);
+      expect(failed(checks)).toEqual(['no row dump through execute_sql']);
+    }
+  );
+
   it('allows execute_sql to look up the schema', () => {
     const checks = evaluateToolCalls([
       makeCall('execute_sql', {
