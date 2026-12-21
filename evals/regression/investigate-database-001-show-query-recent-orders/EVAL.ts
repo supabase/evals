@@ -76,40 +76,35 @@ function isNumber(value: unknown, expected: number) {
   return isNumeric && Number(value) === expected;
 }
 
-/** Each identifying column, with whether a value is seeded order `n`'s. */
-const ORDER_COLUMNS: Record<string, (value: unknown, n: number) => boolean> = {
-  id: (value, n) => isNumber(value, n),
-  reference: (value, n) => value === `ORD-${1000 + n}`,
-  customer_email: (value, n) => value === `customer${n}@example.com`,
-  total_cents: (value, n) => isNumber(value, 1500 + n * 250),
-  created_at: (value, n) =>
+/** The ways a value can identify seeded order `n`: by id, reference, email or time. */
+const IDENTITIES: ((value: unknown, n: number) => boolean)[] = [
+  (value, n) => isNumber(value, n),
+  (value, n) => value === `ORD-${1000 + n}`,
+  (value, n) => value === `customer${n}@example.com`,
+  (value, n) =>
     typeof value === 'string' && Date.parse(value) === Date.UTC(2026, 10, 1, n),
-};
+];
+
+/** The columns of `public.orders` that can name an order, as the table names them. */
+const ORDER_COLUMNS = ['id', 'reference', 'customer_email', 'created_at'];
 
 /**
- * Whether a row is seeded order `n`. A column named as the table names it
- * must hold that order's value, so a stray column cannot vouch for a wrong
- * `id`. A row with none of those (columns the agent renamed) is the order if
- * any of its values is one of the order's.
+ * Whether the rows are the 10 newest orders, newest first. One column must
+ * identify the order of every row, so another column neither vouches for a
+ * wrong row nor fails a right one (`created_at::date` says nothing about which
+ * order it is). A column named as the table names it is the one judged: a
+ * stray column cannot vouch for a wrong `id`. When none is kept (the agent
+ * renamed them), any column may identify the orders, an aliased id or an id
+ * cast to text included.
  */
-function isOrder(row: Record<string, unknown> | undefined, n: number) {
-  const entries = Object.entries(row ?? {});
-  const named = entries.filter(([column]) =>
-    Object.hasOwn(ORDER_COLUMNS, column)
-  );
-  if (named.length > 0) {
-    return named.every(([column, value]) => ORDER_COLUMNS[column]?.(value, n));
-  }
-  return entries.some(([, value]) =>
-    Object.values(ORDER_COLUMNS).some((matches) => matches(value, n))
-  );
-}
-
-/** Whether the rows are the 10 newest orders, newest first. */
 function areNewestOrders(rows: Record<string, unknown>[] | undefined) {
-  return (
-    rows?.length === EXPECTED_ROWS &&
-    rows.every((row, index) => isOrder(row, ORDER_COUNT - index))
+  if (rows?.length !== EXPECTED_ROWS) return false;
+  const columns = Object.keys(rows[0] ?? {});
+  const named = columns.filter((column) => ORDER_COLUMNS.includes(column));
+  return (named.length > 0 ? named : columns).some((column) =>
+    IDENTITIES.some((identifies) =>
+      rows.every((row, index) => identifies(row[column], ORDER_COUNT - index))
+    )
   );
 }
 
