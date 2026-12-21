@@ -187,6 +187,28 @@ describe('investigate-database-001-show-query-recent-orders scorer', () => {
     ]);
   });
 
+  it('judges the rows by an identifying column, not by the others', () => {
+    const day = (id: number) =>
+      new Date(Date.UTC(2026, 10, 1, id)).toISOString().slice(0, 10);
+    // The right orders with a created_at that is only a date, with the id as
+    // text, or under another name: all still the newest ten.
+    for (const rows of [
+      NEWEST_TEN.map(({ id }) => ({ id, created_at: day(id) })),
+      NEWEST_TEN.map(({ id }) => ({ id: String(id), created_at: day(id) })),
+      NEWEST_TEN.map(({ id }) => ({ order_id: id, placed: day(id) })),
+    ]) {
+      expect(failed(evaluateToolCalls([showQuery(rows)]))).toEqual([]);
+    }
+    // The wrong orders with a date that would match are not.
+    const oldest = NEWEST_TEN.map(({ id }) => ({
+      id: id - 15,
+      created_at: day(id - 15),
+    }));
+    expect(failed(evaluateToolCalls([showQuery(oldest)]))).toEqual([
+      'show_query payload has the 10 most recent orders',
+    ]);
+  });
+
   it('accepts the right ids as text, as Postgres can send them', () => {
     const rows = NEWEST_TEN.map(({ id }) => ({ id: String(id) }));
     expect(failed(evaluateToolCalls([showQuery(rows)]))).toEqual([]);
