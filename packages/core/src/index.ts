@@ -516,6 +516,8 @@ export type SandboxMount = {
 };
 
 export type LocalStackSessionArgs = {
+  /** The harness binds upstream servers to loopback when it proxies MCP. */
+  mcpHostname?: string;
   /**
    * The agent harness this session serves. Only `ai-sdk` calls the session's
    * in-process `tools`, so only it gets the prompt addendum describing them.
@@ -953,6 +955,8 @@ export type EvalRuntime = {
 };
 
 export type EvalSessionArgs = {
+  /** The harness binds upstream servers to loopback when it proxies MCP. */
+  mcpHostname?: string;
   projectSeedSql?: string;
   logsSeedJsonl?: string;
   functionsSeedDir?: string;
@@ -1040,7 +1044,7 @@ export function platformLiteRuntime(options: {
           const resolved = await mcpServer.createConfig({
             apiUrl: backend.url,
             accessToken: backend.accessToken,
-            hostname: args.hostname,
+            hostname: args.mcpHostname ?? args.hostname,
           });
           mcpServers[mcpServer.name] = resolved.config;
           mounts.push(...(resolved.mounts ?? []));

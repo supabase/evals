@@ -168,6 +168,7 @@ export function localStackRuntime(
         ? options.cliVersion
         : undefined,
     async startSession({
+      mcpHostname,
       agent,
       cliVersion,
       localDir,
@@ -219,7 +220,7 @@ export function localStackRuntime(
           : undefined;
 
       if (docker === 'available') {
-        const mcp = await resolveMcpServers(options, hosted);
+        const mcp = await resolveMcpServers(options, hosted, mcpHostname);
         return withMcpCleanup(mcp.cleanup, async () => {
           const env = await createAgentEnvironment({
             cliVersion: version,
@@ -305,7 +306,7 @@ export function localStackRuntime(
         );
       }
 
-      const mcp = await resolveMcpServers(options, undefined);
+      const mcp = await resolveMcpServers(options, undefined, mcpHostname);
       return withMcpCleanup(mcp.cleanup, async () => {
         const image = await ensureSupabaseSandboxImage();
         const sandbox = await DockerSandbox.create({
@@ -632,7 +633,9 @@ export function buildToolSurfaceAddendum(
  */
 export async function resolveMcpServers(
   options: LocalStackRuntimeOptions,
-  hosted?: HostedLink
+  hosted?: HostedLink,
+  // Without a proxy, sandboxed CLI agents connect through host.docker.internal.
+  hostname = '0.0.0.0'
 ) {
   if (options.mcpServers) return { mcpServers: options.mcpServers };
 
@@ -649,8 +652,7 @@ export async function resolveMcpServers(
           accessToken: hosted.accessToken,
         }
       : {}),
-    // Sandboxed CLI agents reach it through host.docker.internal.
-    hostname: '0.0.0.0',
+    hostname,
   });
   return { mcpServers: { supabase: config }, repoSources, cleanup };
 }
