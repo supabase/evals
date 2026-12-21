@@ -5,7 +5,7 @@ import {
   platformLiteRuntime,
   supabaseMcpServer,
 } from '@supabase-evals/core';
-import { isMcpAppsEval } from '../presets.js';
+import { isMcpAppsEval, SHOW_QUERY_EVAL_ID } from '../presets.js';
 
 // supabase/mcp#673 preview (show_issues description). Over HTTP, apps turn on with `experimental_apps`.
 const SHOW_ISSUES_MCP_VERSION =
@@ -28,6 +28,6 @@ export default defineExperiment({
     ],
   }),
   skills: ['supabase', 'supabase-postgres-best-practices'],
-  // Pi only runs the MCP Apps scenarios for now.
-  skipEval: (ev) => !isMcpAppsEval(ev),
+  // Pi only runs the MCP Apps scenarios for now. This build has no show_query.
+  skipEval: (ev) => !isMcpAppsEval(ev) || ev.id === SHOW_QUERY_EVAL_ID,
 });

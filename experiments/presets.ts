@@ -16,6 +16,10 @@ type ExperimentPreset = Pick<
 
 const skills = ['supabase', 'supabase-postgres-best-practices'];
 
+/** The eval that needs a build with `show_query`, which only its own experiment has. */
+export const SHOW_QUERY_EVAL_ID =
+  'investigate-database-001-show-query-recent-orders';
+
 export const isMcpAppsEval = (ev: {
   metadata: { customMetadata?: Record<string, unknown> };
 }) => ev.metadata.customMetadata?.mcpApps === true;
