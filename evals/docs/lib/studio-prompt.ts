@@ -17,12 +17,14 @@ import {
 
 // Paths an agent or the harness writes without changing the person's project:
 // installed packages, git internals, and the CLI's own cache of link and branch
-// state. The harness writes supabase/.temp when it links a hosted project.
+// state. When it links a hosted project, the harness writes supabase/.temp and
+// the CLI profile that points the CLI at platform-lite.
 const IGNORED_PATHS = [
   'node_modules',
   '.git',
   'supabase/.temp',
   'supabase/.branches',
+  '.supabase-eval-profile.yaml',
 ];
 
 function isIgnored(path: string): boolean {

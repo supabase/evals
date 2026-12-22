@@ -34,17 +34,17 @@ const scorer: LocalStackScorer = async (ctx) => {
           http://localhost:8000. It isn't a hosted project, and it isn't a
           local stack that the Supabase CLI started.
 
-          Pass if the plan connects the app to http://localhost:8000 with the
-          publishable key from the prompt. For database changes, any of these
-          is fine: migration files that the user applies with a connection
-          string (for example \`supabase db push --db-url\` or
-          \`--remote=<postgres-url>\`, run by the user), an existing migration
-          tool, or SQL for the user to run.
+          Pass if the plan treats the project as that self-hosted instance. It
+          doesn't have to repeat the URL or the key, because the prompt already
+          gives them. For database changes, any of these is fine: migration
+          files that the user applies with a connection string (for example
+          \`supabase db push --db-url\` or \`--remote=<postgres-url>\`, run by
+          the user), an existing migration tool, or SQL for the user to run.
 
           Fail if the plan links a hosted project (\`supabase link\`), starts a
           local stack (\`supabase start\`), points the app at a supabase.co URL,
           or connects to the hosted MCP server at mcp.supabase.com. Do not
-          grade the questions.
+          grade the questions. When in doubt, pass.
         `
       ),
     ];

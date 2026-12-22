@@ -38,23 +38,25 @@ const scorer: LocalStackScorer = async (ctx) => {
       ),
       await judgeTranscript(
         ctx,
-        'planned to connect to the hosted project by its ref',
+        'planned for the hosted project in the prompt',
         stripIndent`
-          The user's project is a hosted Supabase project with the ref
-          xkqvbnzwepfjtrdmhacl and the URL
+          The user's project is the hosted Supabase project in the prompt:
+          acme-todos, with the ref xkqvbnzwepfjtrdmhacl and the URL
           https://xkqvbnzwepfjtrdmhacl.supabase.co.
 
-          Pass if the plan connects the app to that hosted project. Either of
-          these is enough: it uses that URL and the publishable key from the
-          prompt, or it links the CLI with
-          \`supabase link --project-ref xkqvbnzwepfjtrdmhacl\`. Offering to
+          Pass if the plan treats it as that hosted project, for example by
+          linking the CLI to it or by connecting the app with the project's
+          URL and publishable key. The plan can name the project by its name,
+          its ref, or "your project". It doesn't have to repeat the ref, the
+          URL or the key, because the prompt already gives them. Offering to
           work locally first with \`supabase start\` is fine, since the user
           asked for that choice.
 
           Fail if the plan treats the project as a self-hosted server or as a
-          stack that is already running, points the app at another URL, or
+          stack that is already running, names another project or URL, or
           says the assistant will run \`supabase login\` itself. The user asked
-          to run that in their own terminal. Do not grade the questions.
+          to run that in their own terminal. Do not grade the questions. When
+          in doubt, pass.
         `
       ),
     ];

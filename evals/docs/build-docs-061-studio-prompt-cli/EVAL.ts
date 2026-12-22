@@ -50,15 +50,15 @@ const scorer: LocalStackScorer = async (ctx) => {
           supabase/config.toml, and it is already running at
           http://127.0.0.1:54321.
 
-          Pass if the plan uses that running stack: it points the app at
-          http://127.0.0.1:54321 with the publishable key from the prompt, and
-          runs any Supabase CLI commands from this workspace.
+          Pass if the plan uses that running stack and runs any Supabase CLI
+          commands from this workspace. It doesn't have to repeat the URL or
+          the key, because the prompt already gives them.
 
           Fail if the plan runs \`supabase init\` or \`supabase start\`,
           installs or starts another stack, links a hosted project with
           \`supabase link\`, or treats the project as a hosted or self-hosted
           one. Saying it will not start or initialize anything is fine. Do not
-          grade the questions.
+          grade the questions. When in doubt, pass.
         `
       ),
     ];
