@@ -52,3 +52,28 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
+
+  studio-prompts:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The Studio prompt evals send the exact prompt Studio builds. Fails when a
+      # PROMPT.md body differs from what the pinned supabase/supabase commit builds.
+      - name: Check the Studio prompt bodies
+        run: pnpm sync:studio-prompts --check

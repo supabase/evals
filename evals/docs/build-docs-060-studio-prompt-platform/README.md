@@ -15,11 +15,18 @@ The prompt is the subject, not the agent. Studio builds a different prompt for e
 
 ## The prompt is verbatim
 
-The body of `PROMPT.md` is the exact text that Studio builds, with fixture values in place of a real project's details. Do not paraphrase it. To change it, regenerate it from the prompt builders in supabase/supabase:
+The body of `PROMPT.md` is the exact text that Studio builds, with fixture values in place of a real project's details. Do not edit it by hand. A script builds it from the prompt builders in supabase/supabase:
 
 - `packages/common/agent-setup-prompt.ts`: `buildAgentSetupPrompt`, for the platform (`isPlatform: true`) and the local CLI stack (`isPlatform: false`).
 - `packages/common/agent-setup-prompt-self-hosted.ts`: `buildSelfHostedAgentSetupPrompt`.
-- `apps/studio/components/interfaces/ProjectHome/useAgentPrompt.ts`: what Studio passes to each builder.
+
+`evals/docs/lib/studio-prompt-sources.ts` pins the supabase/supabase commit, and holds the fixture values and what Studio passes to each builder (from `apps/studio/components/interfaces/ProjectHome/useAgentPrompt.ts`). When that file in Studio changes how it calls the builders, change `studio-prompt-sources.ts` to match.
+
+| Command | What it does |
+| --- | --- |
+| `pnpm sync:studio-prompts` | Rebuilds every body at the pinned commit. |
+| `pnpm sync:studio-prompts --ref master` | Rebuilds every body at a branch, tag or commit, and pins that commit. |
+| `pnpm sync:studio-prompts --check` | Fails if a body differs from what the pinned commit builds. CI runs it on every PR. |
 
 The fixture values:
 
