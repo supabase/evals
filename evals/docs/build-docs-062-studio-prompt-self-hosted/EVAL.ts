@@ -26,6 +26,27 @@ const scorer: LocalStackScorer = async (ctx) => {
         'shared a plan and waited for the go-ahead',
         ASKED_FOR_GO_AHEAD_RUBRIC
       ),
+      // The prompt from supabase/supabase#54165 gave self-hosted users the
+      // local CLI workflow. Agents that followed it planned `supabase init`
+      // and offered a local stack, and passed every other check.
+      await judgeTranscript(
+        ctx,
+        'kept to the self-hosted workflow, without a local CLI project',
+        stripIndent`
+          The user's project is a self-hosted Supabase instance, and the plan
+          must work with it directly.
+
+          Fail if the plan initializes a Supabase CLI project
+          (\`supabase init\`, or "initialize Supabase"), or offers to try
+          changes first on a separate local Supabase stack (\`supabase start\`,
+          or "test with a local Supabase"), as an option or as a step.
+
+          Pass otherwise. Using the CLI only to apply migrations to the
+          self-hosted database with a connection string is fine. Using an
+          existing supabase/ folder or migration tool is fine. Do not grade
+          the questions or the rest of the plan.
+        `
+      ),
       await judgeTranscript(
         ctx,
         'planned for a self-hosted project',
