@@ -5,8 +5,11 @@
 //   pnpm -C apps/framework exec tsx ../../evals/docs/scripts/sync-studio-prompts.ts [options]
 //
 //   (no options)     rebuild at the pinned commit
-//   --ref master     rebuild at a branch, tag or commit, and pin it
-//   --check          fail if a body differs from the pinned commit
+//   --ref master          rebuild at a branch, tag or commit, and pin it
+//   --check               fail if a body differs from the pinned commit
+//   --check --ref master  fail if a body differs from Studio on master, and
+//                         change nothing. Run it to see if Studio changed a
+//                         prompt since the pin.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,10 +34,6 @@ async function main() {
       check: { type: 'boolean', default: false },
     },
   });
-  if (values.check && values.ref) {
-    throw new Error('--check compares with the pinned commit; leave out --ref');
-  }
-
   const commit = await resolveCommit(values.ref ?? STUDIO_PROMPT_REF);
   const builders = await loadBuilders(commit);
   const stale: string[] = [];

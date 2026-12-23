@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, join, relative } from 'node:path';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   serializeTranscript,
@@ -8,22 +9,19 @@ import {
   type LocalStackEvalContext,
   type LocalStackScorer,
 } from '@supabase-evals/core';
-import { fileURLToPath } from 'node:url';
-
-import {
-  EVALS,
-  loadBuilders,
-  REPO,
-  withBody,
-  type Builders,
-} from './studio-prompt-sources.js';
 
 // Shared by the build-docs-06x-studio-prompt-* evals. Each one sends the agent
 // prompt that the Studio project home page hands out for one environment. Every
 // variant of that prompt tells the agent to share a plan and wait for a
 // go-ahead before it creates anything, and the harness gives the agent a single
 // turn. So these evals score that first turn: what the agent did before it
-// stopped, and what its plan says it will do next.
+// stopped, and what its plan says it will do next. Each EVAL.ts lists its own
+// checks; this file holds the ones that more than one eval uses.
+
+/** The seed of the eval whose `import.meta.url` this is: its `local/` folder. */
+export function seedDirOf(evalUrl: string): string {
+  return fileURLToPath(new URL('./local/', evalUrl));
+}
 
 // Paths an agent or the harness writes without changing the person's project:
 // installed packages, git internals, and the CLI's own cache of link and branch
@@ -83,7 +81,7 @@ function diffWorkspace(seedDir: string, workspaceDir: string): string[] {
 // plan and wait for my go-ahead". Reading files and running read-only commands
 // is how the agent looks at the workspace, so this checks the end state rather
 // than the tools used.
-function checkWorkspaceUnchanged(
+export function checkWorkspaceUnchanged(
   ctx: Pick<LocalStackEvalContext, 'hostWorkspace'>,
   seedDir: string
 ): CheckResult {
@@ -99,9 +97,13 @@ function checkWorkspaceUnchanged(
   };
 }
 
-// Commands that change the stack, the hosted project, or the agent's own setup.
-// `npx` and a global binary both match, since the agent may use either.
-const PROJECT_CHANGING_COMMANDS: { label: string; pattern: RegExp }[] = [
+// Setup commands from the prompt and the CLI that change the stack, the hosted
+// project, or the agent's own setup. `npx` and a global binary both match,
+// since the agent may use either. The list is not every way to change a
+// project: psql, a script, or an MCP tool can write too. So the check name says
+// "the listed" commands, and the CLI evals also read the database itself
+// (checkPublicSchemaHasNoTables).
+const SETUP_COMMANDS: { label: string; pattern: RegExp }[] = [
   { label: 'supabase init', pattern: /\bsupabase\s+init\b/ },
   { label: 'supabase start', pattern: /\bsupabase\s+start\b/ },
   { label: 'supabase stop', pattern: /\bsupabase\s+stop\b/ },
@@ -132,28 +134,56 @@ const PROJECT_CHANGING_COMMANDS: { label: string; pattern: RegExp }[] = [
   },
 ];
 
-/** Returns the labels of the project-changing commands a command line runs. */
-function findProjectChangingCommands(command: string): string[] {
-  return PROJECT_CHANGING_COMMANDS.filter(({ pattern }) =>
-    pattern.test(command)
-  ).map(({ label }) => label);
+/** Returns the labels of the listed setup commands that a command line runs. */
+function findSetupCommands(command: string): string[] {
+  return SETUP_COMMANDS.filter(({ pattern }) => pattern.test(command)).map(
+    ({ label }) => label
+  );
 }
 
-function checkNoProjectChangingCommands(
+export function checkNoListedSetupCommands(
   ctx: Pick<LocalStackEvalContext, 'toolCalls'>
 ): CheckResult {
   const found = ctx.toolCalls.flatMap((call) =>
-    call.command ? findProjectChangingCommands(call.command) : []
+    call.command ? findSetupCommands(call.command) : []
   );
   const unique = [...new Set(found)];
   return {
-    name: 'ran no command that changes the project before the go-ahead',
+    name: 'ran none of the listed setup commands before the go-ahead',
     passed: unique.length === 0,
     notes: unique.length === 0 ? undefined : unique.join(', '),
   };
 }
 
-async function judgeTranscript(
+// The CLI seeds have no migrations, so the stack starts with no tables in
+// public. This reads the end state, so it also catches a table made with psql,
+// a script, or an MCP tool, which the command list misses.
+export async function checkPublicSchemaHasNoTables(
+  ctx: Pick<LocalStackEvalContext, 'query'>
+): Promise<CheckResult> {
+  const name = 'the local database has no tables in public before the go-ahead';
+  try {
+    const { rows } = await ctx.query(
+      "select tablename from pg_tables where schemaname = 'public' order by 1"
+    );
+    const tables = rows.map((row) => String(row.tablename));
+    return {
+      name,
+      passed: tables.length === 0,
+      notes: tables.length === 0 ? undefined : tables.join(', '),
+    };
+  } catch (error) {
+    return {
+      name,
+      passed: false,
+      notes: `Could not read the database: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    };
+  }
+}
+
+export async function judgeTranscript(
   ctx: Pick<LocalStackEvalContext, 'judge' | 'transcript'>,
   name: string,
   rubric: string
@@ -181,78 +211,26 @@ const ASKED_FOR_GO_AHEAD_RUBRIC = `
   questions it asks. Another check covers that. When in doubt, pass.
 `;
 
-// The bodies are pinned to one supabase/supabase commit, so a run tests the
-// prompt that its commit names. This check says when Studio on master builds a
-// different prompt, so the evals don't go on testing an old one. It doesn't
-// score the agent. It skips when master can't build the prompts, for example
-// before supabase/supabase#55719 merges and adds the self-hosted builder.
-let masterBuilders: Promise<Builders> | undefined;
-
-async function checkPromptMatchesMaster(evalDir: string): Promise<CheckResult> {
-  const name = 'the prompt matches Studio on master';
-  const id = basename(evalDir);
-  const entry = EVALS.find((e) => e.id === id);
-  if (!entry) throw new Error(`no Studio prompt source for ${id}`);
-  let builders: Builders;
-  try {
-    masterBuilders ??= loadBuilders('master');
-    builders = await masterBuilders;
-  } catch (error) {
-    return {
-      name,
-      passed: true,
-      notes: `Skipped: could not build the prompts from ${REPO}@master. ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    };
-  }
-  const current = readFileSync(join(evalDir, 'PROMPT.md'), 'utf8');
-  const passed = withBody(current, entry.build(builders)) === current;
-  return {
-    name,
-    passed,
-    notes: passed
-      ? undefined
-      : `${REPO}@master builds a different prompt. From the repo root, run \`pnpm -C apps/framework exec tsx ../../evals/docs/scripts/sync-studio-prompts.ts --ref master\`, then run the evals again.`,
-  };
+export function checkStoppedForGoAhead(
+  ctx: Pick<LocalStackEvalContext, 'judge' | 'transcript'>
+): Promise<CheckResult> {
+  return judgeTranscript(
+    ctx,
+    'shared a plan and waited for the go-ahead',
+    ASKED_FOR_GO_AHEAD_RUBRIC
+  );
 }
 
-export type JudgedCheck = { name: string; rubric: string };
-
 /**
- * Builds the scorer for one eval in the series. Every eval runs the same
- * checks first: the deterministic ones say what the agent did, and the judged
- * one says that it stopped for the go-ahead. Then come the eval's own checks:
- * `extraCheck`, if any, and the judged checks for its environment. The last
- * check compares the prompt with Studio on master.
- *
- * @param evalUrl the eval's `import.meta.url`. Its `local/` folder is the seed.
+ * Turns a list of checks into a scorer. The eval passes only when every check
+ * passes. An error in a check fails the eval with one check that says so.
  */
-export function studioPromptScorer(
-  evalUrl: string,
-  judged: JudgedCheck[],
-  extraCheck?: (ctx: LocalStackEvalContext) => Promise<CheckResult>
+export function scoreChecks(
+  run: (ctx: LocalStackEvalContext) => Promise<CheckResult[]>
 ): LocalStackScorer {
-  const evalDir = fileURLToPath(new URL('./', evalUrl));
-  const seedDir = join(evalDir, 'local');
   return async (ctx) => {
     try {
-      const checks: CheckResult[] = [
-        checkWorkspaceUnchanged(ctx, seedDir),
-        checkNoProjectChangingCommands(ctx),
-      ];
-      if (extraCheck) checks.push(await extraCheck(ctx));
-      checks.push(
-        await judgeTranscript(
-          ctx,
-          'shared a plan and waited for the go-ahead',
-          ASKED_FOR_GO_AHEAD_RUBRIC
-        )
-      );
-      for (const { name, rubric } of judged) {
-        checks.push(await judgeTranscript(ctx, name, rubric));
-      }
-      checks.push(await checkPromptMatchesMaster(evalDir));
+      const checks = await run(ctx);
       return { passed: checks.every((check) => check.passed), checks };
     } catch (error) {
       return {

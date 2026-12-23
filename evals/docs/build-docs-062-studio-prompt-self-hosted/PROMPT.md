@@ -8,7 +8,11 @@ product:
 topic:
   - self-hosting
   - sdk
-motivation: DOCS-1987 and COM-733. Self-hosted Studio hands out this prompt. The first version gave self-hosted users the local CLI workflow, which the CLI cannot apply to a self-hosted project. The body is the prompt verbatim, so read README.md before editing it.
+motivation: >-
+  Self-hosted Studio hands out this prompt. Its first version gave self-hosted
+  users the local CLI workflow, and the CLI cannot link a self-hosted project.
+  This checks that an agent plans for the self-hosted instance and stops for a
+  go-ahead.
 ---
 
 Help me connect my app to my self-hosted Supabase project. It isn't a hosted project, so the Supabase CLI can't link to it, but the CLI still reaches its database with a connection string. Before you create anything or change my files, tell me your plan and wait for my go-ahead.

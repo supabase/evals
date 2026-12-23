@@ -12,7 +12,12 @@ services:
   - gotrue
   - kong
   - postgrest
-motivation: DOCS-1987 and COM-734. The local CLI stack prompt has no step to bring in the tables a linked hosted project already has, so this eval is expected to fail until COM-734 is fixed. The body is the prompt verbatim, so read README.md before editing it.
+motivation: >-
+  Studio in a local CLI stack hands out this prompt, and it has no step that
+  brings in the tables a linked hosted project already has. An agent can then
+  build a local schema that clashes with them. This checks that the plan
+  brings in the hosted tables first, and it fails until the prompt has that
+  step.
 ---
 
 Help me connect my app to my Supabase project "Default Project". It's a local development stack that I started with the Supabase CLI, and it's already running on this computer. Before you create anything or change my files, tell me your plan and wait for my go-ahead. If you can't run terminal commands, add the MCP server below as a connector instead and build through it.

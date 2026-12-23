@@ -7,7 +7,11 @@ product:
   - data-api
 topic:
   - sdk
-motivation: DOCS-1987 and COM-733. The Studio project home page hands out this prompt for a hosted project. Its CLI and self-hosted variants shipped wrong, and no eval caught it. The body is the prompt verbatim, so read README.md before editing it.
+motivation: >-
+  The Studio project home page hands out this prompt for a hosted project. The
+  first version of the prompt gave local CLI and self-hosted users steps that
+  were wrong for them, and no eval caught it. This checks that an agent given
+  the hosted prompt plans for that hosted project and stops for a go-ahead.
 ---
 
 Help me connect my app to my Supabase project "acme-todos". Before you create anything or change my files, tell me your plan and wait for my go-ahead. If you can't run terminal commands, add the MCP server below as a connector instead and build through it.

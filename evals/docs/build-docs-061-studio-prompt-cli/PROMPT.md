@@ -12,7 +12,11 @@ services:
   - gotrue
   - kong
   - postgrest
-motivation: DOCS-1987 and COM-733. Studio inside a local CLI stack hands out this prompt. The first version told the agent to init and start a stack that was already running. The body is the prompt verbatim, so read README.md before editing it.
+motivation: >-
+  Studio in a local CLI stack hands out this prompt. Its first version told the
+  agent to install the CLI, run supabase init, and start a stack that was
+  already running. This checks that an agent plans to use the running stack
+  and stops for a go-ahead.
 ---
 
 Help me connect my app to my Supabase project "Default Project". It's a local development stack that I started with the Supabase CLI, and it's already running on this computer. Before you create anything or change my files, tell me your plan and wait for my go-ahead. If you can't run terminal commands, add the MCP server below as a connector instead and build through it.
