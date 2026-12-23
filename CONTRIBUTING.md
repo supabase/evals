@@ -42,6 +42,8 @@ Reserve LLM-as-a-judge checks via `ctx.judge()` for semantic or free-form outcom
 
 Prefer building checks declaratively and returning the list in one place instead of accumulating checks within branching logic, so the list remains stable if one path fails.
 
+Make sure your scorer works as expected by writing tests in `EVAL.test.ts` alongside `EVAL.ts`. Wire them into the root `pnpm test` script if needed.
+
 ## Adding an experiment
 
 Add a `*.experiment.ts` file under `experiments/<suite>/` for the agent, model, and runtime setup you want to compare. Experiment discovery only scans this suite directory depth, so supporting files can live beside experiments or in nested directories. Reuse the base configs exported from `experiments/presets.ts` where they fit.
