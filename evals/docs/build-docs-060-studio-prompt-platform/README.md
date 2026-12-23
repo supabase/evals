@@ -20,21 +20,13 @@ The body of `PROMPT.md` is the exact text that Studio builds, with fixture value
 - `packages/common/agent-setup-prompt.ts`: `buildAgentSetupPrompt`, for the platform (`isPlatform: true`) and the local CLI stack (`isPlatform: false`).
 - `packages/common/agent-setup-prompt-self-hosted.ts`: `buildSelfHostedAgentSetupPrompt`.
 
-`evals/docs/lib/studio-prompt-sources.ts` pins the supabase/supabase commit, and holds the fixture values and what Studio passes to each builder (from `apps/studio/components/interfaces/ProjectHome/useAgentPrompt.ts`). When that file in Studio changes how it calls the builders, change `studio-prompt-sources.ts` to match.
+`apps/framework/scripts/sync-studio-prompts.ts` pins the supabase/supabase commit. It also holds the fixture values and what Studio passes to each builder (from `apps/studio/components/interfaces/ProjectHome/useAgentPrompt.ts`). When Studio changes how it calls the builders, change the script to match. The fixture values for the CLI are the real values of the stack that the harness starts. The platform and self-hosted values are fake.
 
 | Command | What it does |
 | --- | --- |
 | `pnpm sync:studio-prompts` | Rebuilds every body at the pinned commit. |
 | `pnpm sync:studio-prompts --ref master` | Rebuilds every body at a branch, tag or commit, and pins that commit. |
 | `pnpm sync:studio-prompts --check` | Fails if a body differs from what the pinned commit builds. CI runs it on every PR. |
-
-The fixture values:
-
-| Environment | Values |
-| --- | --- |
-| Platform | Name `acme-todos`, ref `xkqvbnzwepfjtrdmhacl`, the `https://<ref>.supabase.co` URL, a fake publishable key, the hosted MCP URL with the ref, the four connection strings, and dashboard links for the secret key and database password. |
-| CLI | Name `Default Project`, the CLI's default local URL (`http://127.0.0.1:54321`) and publishable key. These are the real values of the stack that the harness starts, so the agent can use them. |
-| Self-hosted | The default address of the self-hosted Docker setup (`http://localhost:8000`), a fake publishable key, and pooler strings with the `[POOLER_TENANT_ID]` placeholder. |
 
 ## One turn, so the checks score the plan
 
@@ -58,7 +50,7 @@ The mistakes that COM-733 reported show up in the plan. The first CLI prompt tol
 
 ## Check against the old prompt
 
-To confirm that the series catches the original regression, build the CLI and self-hosted prompts from the merge commit of supabase/supabase#54165 (`ae69341f6a5f58f2189fd89a9a47e8e5ca2be136`). Before #55719, Studio built the `isPlatform: false` prompt for both environments. Put each prompt in place of the body of `PROMPT.md` in `build-docs-061` and `build-docs-062`, run them, and then restore the files. The plan check must fail. Do not commit the old prompts.
+To confirm that the series catches the original regression, run `build-docs-061` and `build-docs-062` with the `isPlatform: false` prompt from the merge commit of supabase/supabase#54165 (`ae69341f6a5f58f2189fd89a9a47e8e5ca2be136`). The plan checks must fail. Do not commit the old prompts.
 
 ## Run it
 

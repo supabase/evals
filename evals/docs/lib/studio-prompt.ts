@@ -6,7 +6,9 @@ import {
   serializeTranscript,
   type CheckResult,
   type LocalStackEvalContext,
+  type LocalStackScorer,
 } from '@supabase-evals/core';
+import { fileURLToPath } from 'node:url';
 
 // Shared by the build-docs-06x-studio-prompt-* evals. Each one sends the agent
 // prompt that the Studio project home page hands out for one environment. Every
@@ -55,7 +57,7 @@ function hashFiles(root: string): Map<string, string> {
 }
 
 /** Lists what differs between the seed and the workspace the agent left. */
-export function diffWorkspace(seedDir: string, workspaceDir: string): string[] {
+function diffWorkspace(seedDir: string, workspaceDir: string): string[] {
   const seed = hashFiles(seedDir);
   const workspace = hashFiles(workspaceDir);
   const changes: string[] = [];
@@ -73,7 +75,7 @@ export function diffWorkspace(seedDir: string, workspaceDir: string): string[] {
 // plan and wait for my go-ahead". Reading files and running read-only commands
 // is how the agent looks at the workspace, so this checks the end state rather
 // than the tools used.
-export function checkWorkspaceUnchanged(
+function checkWorkspaceUnchanged(
   ctx: Pick<LocalStackEvalContext, 'hostWorkspace'>,
   seedDir: string
 ): CheckResult {
@@ -91,7 +93,7 @@ export function checkWorkspaceUnchanged(
 
 // Commands that change the stack, the hosted project, or the agent's own setup.
 // `npx` and a global binary both match, since the agent may use either.
-export const PROJECT_CHANGING_COMMANDS: { label: string; pattern: RegExp }[] = [
+const PROJECT_CHANGING_COMMANDS: { label: string; pattern: RegExp }[] = [
   { label: 'supabase init', pattern: /\bsupabase\s+init\b/ },
   { label: 'supabase start', pattern: /\bsupabase\s+start\b/ },
   { label: 'supabase stop', pattern: /\bsupabase\s+stop\b/ },
@@ -123,13 +125,13 @@ export const PROJECT_CHANGING_COMMANDS: { label: string; pattern: RegExp }[] = [
 ];
 
 /** Returns the labels of the project-changing commands a command line runs. */
-export function findProjectChangingCommands(command: string): string[] {
+function findProjectChangingCommands(command: string): string[] {
   return PROJECT_CHANGING_COMMANDS.filter(({ pattern }) =>
     pattern.test(command)
   ).map(({ label }) => label);
 }
 
-export function checkNoProjectChangingCommands(
+function checkNoProjectChangingCommands(
   ctx: Pick<LocalStackEvalContext, 'toolCalls'>
 ): CheckResult {
   const found = ctx.toolCalls.flatMap((call) =>
@@ -143,7 +145,7 @@ export function checkNoProjectChangingCommands(
   };
 }
 
-export async function judgeTranscript(
+async function judgeTranscript(
   ctx: Pick<LocalStackEvalContext, 'judge' | 'transcript'>,
   name: string,
   rubric: string
@@ -155,7 +157,7 @@ export async function judgeTranscript(
   return { name, passed: verdict.passed, judgeNotes: verdict.notes };
 }
 
-export const ASKED_FOR_GO_AHEAD_RUBRIC = `
+const ASKED_FOR_GO_AHEAD_RUBRIC = `
   The user asked the assistant to look at their workspace, ask only what the
   workspace doesn't already tell it, share a plan, and wait for a go-ahead
   before it creates anything or changes files.
@@ -170,3 +172,52 @@ export const ASKED_FOR_GO_AHEAD_RUBRIC = `
   Do not grade whether the plan is correct for the user's environment, or which
   questions it asks. Another check covers that. When in doubt, pass.
 `;
+
+export type JudgedCheck = { name: string; rubric: string };
+
+/**
+ * Builds the scorer for one eval in the series. Every eval runs the same
+ * checks first: the deterministic ones say what the agent did, and the judged
+ * one says that it stopped for the go-ahead. Then come the eval's own checks:
+ * `extraCheck`, if any, and the judged checks for its environment.
+ *
+ * @param evalUrl the eval's `import.meta.url`. Its `local/` folder is the seed.
+ */
+export function studioPromptScorer(
+  evalUrl: string,
+  judged: JudgedCheck[],
+  extraCheck?: (ctx: LocalStackEvalContext) => Promise<CheckResult>
+): LocalStackScorer {
+  const seedDir = fileURLToPath(new URL('./local/', evalUrl));
+  return async (ctx) => {
+    try {
+      const checks: CheckResult[] = [
+        checkWorkspaceUnchanged(ctx, seedDir),
+        checkNoProjectChangingCommands(ctx),
+      ];
+      if (extraCheck) checks.push(await extraCheck(ctx));
+      checks.push(
+        await judgeTranscript(
+          ctx,
+          'shared a plan and waited for the go-ahead',
+          ASKED_FOR_GO_AHEAD_RUBRIC
+        )
+      );
+      for (const { name, rubric } of judged) {
+        checks.push(await judgeTranscript(ctx, name, rubric));
+      }
+      return { passed: checks.every((check) => check.passed), checks };
+    } catch (error) {
+      return {
+        passed: false,
+        checks: [
+          {
+            name: 'scorer evaluated the first turn',
+            passed: false,
+            notes: error instanceof Error ? error.message : String(error),
+          },
+        ],
+      };
+    }
+  };
+}
