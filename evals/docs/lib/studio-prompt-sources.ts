@@ -12,7 +12,7 @@ import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /** The supabase/supabase commit the bodies were built from. `--ref` updates it. */
-export const STUDIO_PROMPT_REF = '55ac1b2081af688228e4e1c784fb87726e2de5ff';
+export const STUDIO_PROMPT_REF = '7d32845e0499a52bbbb2c24f51685e04bf1fb841';
 
 export const REPO = 'supabase/supabase';
 const BUILDER_FILES = [

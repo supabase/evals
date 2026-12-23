@@ -44,6 +44,6 @@ Do the following:
 8. Finish by telling me what you changed and how to run my app.
 
 As we build, keep every change in my codebase:
-- Database: edit the schema files in supabase/schemas and run `npx supabase db schema declarative sync -f <name> --apply`.
+- Database: edit the schema files in supabase/schemas in the folder my stack was started from, and run `npx supabase db schema declarative sync -f <name> --apply` there.
 - Settings such as auth providers, redirect URLs and storage buckets go in the config file in supabase/ (config.jsonc, or config.toml in an older project), and Edge Functions in supabase/functions.
-- Before anything reaches my remote project, tell me in plain terms what will change, then ask me how I apply it. I can push migrations to any Postgres database with `npx supabase db push --remote=<postgres-url>` (add `--dry-run` to preview), or with `--remote` alone for a hosted project I've linked.
+- Before anything reaches my remote project, tell me in plain terms what will change, then ask me how I apply it. I can push migrations to any Postgres database with `npx supabase db push --remote=<postgres-url>` (add `--dry-run` to preview), or with `--remote` alone for a hosted project I've linked. For that hosted project, I can also push settings with `npx supabase config push --yes` and deploy Edge Functions with `npx supabase functions deploy --yes`. For a self-hosted project, tell me what to set or deploy there, since the CLI can't push settings or functions to it.
