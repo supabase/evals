@@ -227,6 +227,9 @@ export function buildDocsResult(toolCalls: ToolCallRecord[]): DocsResult {
 
   for (const call of toolCalls) {
     const { tool, body, result } = call;
+    // These channels can deliver text without exposing it in the trace.
+    // An explicit tool failure rules out a read even for those channels.
+    const failed = call.error !== undefined;
 
     if (tool.toolName === 'search_docs') {
       const graphqlQuery = body.graphql_query;
@@ -234,8 +237,8 @@ export function buildDocsResult(toolCalls: ToolCallRecord[]): DocsResult {
       calls.push({
         source: 'search_docs',
         query: graphqlQuery,
-        hasContent: queryRequestsContent(graphqlQuery),
-        pages: extractPages(result),
+        hasContent: !failed && queryRequestsContent(graphqlQuery),
+        pages: failed ? [] : extractPages(result),
         resultChars: resultCharCount(result),
       });
       continue;
@@ -250,7 +253,7 @@ export function buildDocsResult(toolCalls: ToolCallRecord[]): DocsResult {
       calls.push({
         source: 'web_fetch',
         query: prompt ?? call.url,
-        hasContent: true,
+        hasContent: !failed,
         pages: [{ url: call.url }],
         resultChars: resultCharCount(result),
       });
@@ -276,7 +279,8 @@ export function buildDocsResult(toolCalls: ToolCallRecord[]): DocsResult {
         calls.push({
           source: 'web_search',
           query,
-          pages: citations.map((url) => ({ url })),
+          hasContent: failed ? false : undefined,
+          pages: failed ? [] : citations.map((url) => ({ url })),
           resultChars: resultCharCount(result),
         });
         continue;
@@ -298,7 +302,7 @@ export function buildDocsResult(toolCalls: ToolCallRecord[]): DocsResult {
         calls.push({
           source: 'web_search',
           query,
-          hasContent: true,
+          hasContent: !failed,
           pages: [{ url: action.url }],
           resultChars: resultCharCount(result),
         });
@@ -308,13 +312,14 @@ export function buildDocsResult(toolCalls: ToolCallRecord[]): DocsResult {
       if (action?.type === 'search') {
         if (!/supabase/i.test(query)) continue;
         // No page to attribute: the hits never reach the client. `hasContent`
-        // stays unknown rather than false, because those hits carry snippet
-        // text the model may well have read, and we can't see it either way.
+        // stays unknown unless the search failed, because those hits carry
+        // snippet text the model may well have read.
         // The gain over the url-shape fallback is knowing this wasn't a page
         // open even when the query happens to be a bare url.
         calls.push({
           source: 'web_search',
           query,
+          hasContent: failed ? false : undefined,
           pages: [],
           resultChars: resultCharCount(result),
         });
@@ -330,14 +335,14 @@ export function buildDocsResult(toolCalls: ToolCallRecord[]): DocsResult {
       //
       // Codex reports no result for these calls, the same way `web_fetch`
       // carries no body here. `hasContent` says the channel delivers page text
-      // to the model, not that the harness captured it. An open that 404s
-      // looks the same as one that served the page.
+      // to the model, not that the harness captured it. Without a reported
+      // error, a 404 looks the same as a successfully served page.
       if (action?.type === 'other' && URL_PATTERN.test(query)) {
         if (!isSupabaseApexUrl(query)) continue;
         calls.push({
           source: 'web_search',
           query,
-          hasContent: true,
+          hasContent: !failed,
           pages: [{ url: query }],
           resultChars: resultCharCount(result),
         });
@@ -351,6 +356,7 @@ export function buildDocsResult(toolCalls: ToolCallRecord[]): DocsResult {
         calls.push({
           source: 'web_search',
           query,
+          hasContent: failed ? false : undefined,
           pages: [{ url: query }],
           resultChars: resultCharCount(result),
         });
@@ -358,13 +364,13 @@ export function buildDocsResult(toolCalls: ToolCallRecord[]): DocsResult {
       }
 
       if (!/supabase/i.test(query)) continue;
-      const pages = extractPages(result);
+      const pages = failed ? [] : extractPages(result);
       // Claude Code's WebSearch result never carries page text, only
       // title/url per hit, so any pages found here are hits, not reads.
       calls.push({
         source: 'web_search',
         query,
-        hasContent: pages.length > 0 ? false : undefined,
+        hasContent: failed || pages.length > 0 ? false : undefined,
         pages,
         resultChars: resultCharCount(result),
       });
@@ -376,7 +382,7 @@ export function buildDocsResult(toolCalls: ToolCallRecord[]): DocsResult {
       const urls = shellFetchUrls(command);
       if (!command || urls.length === 0) continue;
       // A non-zero exit already proves the fetch failed.
-      if (call.error) continue;
+      if (failed) continue;
       // With no shell output at all, nothing from the fetch reached the model.
       if (typeof result !== 'string' || result.length === 0) continue;
       // curl without -f/--fail exits 0 on a 4xx/5xx. wget doesn't need the
