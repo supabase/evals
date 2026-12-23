@@ -96,6 +96,9 @@ importers:
       '@biomejs/biome':
         specifier: 1.9.4
         version: 1.9.4
+      '@electric-sql/pglite':
+        specifier: 'catalog:'
+        version: 0.4.5
       '@supabase-evals/core':
         specifier: workspace:*
         version: link:packages/core
