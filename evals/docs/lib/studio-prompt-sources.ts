@@ -1,31 +1,24 @@
-// Builds the bodies of the build-docs-06x-studio-prompt-* PROMPT.md files from
-// the prompt builders in supabase/supabase, so the evals send the exact prompt
-// that the Studio project home page hands out.
+// Where the bodies of the build-docs-06x-studio-prompt-* PROMPT.md files come
+// from: the prompt builders in supabase/supabase, called the way the Studio
+// project home page calls them. scripts/sync-studio-prompts.ts writes the
+// bodies, and the scorer in studio-prompt.ts checks them against master.
+// Read build-docs-060-studio-prompt-platform/README.md.
 //
-//   pnpm sync:studio-prompts                  rebuild at the pinned commit
-//   pnpm sync:studio-prompts --ref master     rebuild at a branch, tag or commit, and pin it
-//   pnpm sync:studio-prompts --check          fail if a body differs from the pinned commit
-//
-// The builders are dependency-free TypeScript. The script fetches them into a
-// temporary folder and imports them, so it runs the code at that commit.
-// Read evals/docs/build-docs-060-studio-prompt-platform/README.md.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// The builders are dependency-free TypeScript. loadBuilders fetches them into
+// a temporary folder and imports them, so it runs the code at that commit.
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
+import { basename, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 /** The supabase/supabase commit the bodies were built from. `--ref` updates it. */
-const STUDIO_PROMPT_REF = '55ac1b2081af688228e4e1c784fb87726e2de5ff';
+export const STUDIO_PROMPT_REF = '55ac1b2081af688228e4e1c784fb87726e2de5ff';
 
-const REPO = 'supabase/supabase';
+export const REPO = 'supabase/supabase';
 const BUILDER_FILES = [
   'packages/common/agent-setup-prompt.ts',
   'packages/common/agent-setup-prompt-self-hosted.ts',
 ];
-
-const SCRIPT_PATH = fileURLToPath(import.meta.url);
-const DOCS_DIR = resolve(SCRIPT_PATH, '../../../../evals/docs');
 const FRONTMATTER = /^---\n[\s\S]*?\n---\n/;
 
 const PROJECT_REF = 'xkqvbnzwepfjtrdmhacl';
@@ -83,13 +76,13 @@ const SELF_HOSTED_PROJECT = {
   },
 };
 
-type Builders = {
+export type Builders = {
   buildAgentSetupPrompt: (options: object) => string;
   buildSelfHostedAgentSetupPrompt: (options: object) => string;
 };
 
 /** Each eval, and how Studio builds its prompt. */
-const EVALS: { id: string; build: (b: Builders) => string }[] = [
+export const EVALS: { id: string; build: (b: Builders) => string }[] = [
   {
     id: 'build-docs-060-studio-prompt-platform',
     build: (b) =>
@@ -113,7 +106,7 @@ const EVALS: { id: string; build: (b: Builders) => string }[] = [
   },
 ];
 
-async function resolveCommit(ref: string): Promise<string> {
+export async function resolveCommit(ref: string): Promise<string> {
   if (/^[0-9a-f]{40}$/.test(ref)) return ref;
   const response = await fetch(
     `https://api.github.com/repos/${REPO}/commits/${encodeURIComponent(ref)}`,
@@ -125,7 +118,7 @@ async function resolveCommit(ref: string): Promise<string> {
   return (await response.text()).trim();
 }
 
-async function loadBuilders(commit: string): Promise<Builders> {
+export async function loadBuilders(commit: string): Promise<Builders> {
   // One folder for both files, so their relative imports resolve
   const dir = mkdtempSync(join(tmpdir(), 'studio-prompts-'));
   try {
@@ -148,64 +141,8 @@ async function loadBuilders(commit: string): Promise<Builders> {
 }
 
 /** Keeps the frontmatter and replaces the body. */
-function withBody(promptMd: string, body: string): string {
+export function withBody(promptMd: string, body: string): string {
   const frontmatter = promptMd.match(FRONTMATTER)?.[0];
   if (!frontmatter) throw new Error('PROMPT.md has no frontmatter');
   return `${frontmatter}\n${body.trimEnd()}\n`;
 }
-
-async function main() {
-  const { values } = parseArgs({
-    options: {
-      ref: { type: 'string' },
-      check: { type: 'boolean', default: false },
-    },
-  });
-  if (values.check && values.ref) {
-    throw new Error('--check compares with the pinned commit; leave out --ref');
-  }
-
-  const commit = await resolveCommit(values.ref ?? STUDIO_PROMPT_REF);
-  const builders = await loadBuilders(commit);
-  const stale: string[] = [];
-
-  for (const { id, build } of EVALS) {
-    const path = join(DOCS_DIR, id, 'PROMPT.md');
-    const current = readFileSync(path, 'utf8');
-    const expected = withBody(current, build(builders));
-    if (current === expected) continue;
-    stale.push(id);
-    if (!values.check) writeFileSync(path, expected);
-  }
-
-  if (values.check) {
-    if (stale.length > 0) {
-      console.error(
-        `These PROMPT.md bodies differ from what ${REPO}@${commit} builds:\n` +
-          stale.map((id) => `  evals/docs/${id}/PROMPT.md`).join('\n') +
-          "\nDon't edit them by hand. Run `pnpm sync:studio-prompts`, or `pnpm sync:studio-prompts --ref <ref>` to move to another commit."
-      );
-      process.exit(1);
-    }
-    console.log(`All Studio prompt bodies match ${REPO}@${commit}.`);
-    return;
-  }
-
-  if (commit !== STUDIO_PROMPT_REF) {
-    writeFileSync(
-      SCRIPT_PATH,
-      readFileSync(SCRIPT_PATH, 'utf8').replace(
-        /const STUDIO_PROMPT_REF = '[0-9a-f]{40}';/,
-        `const STUDIO_PROMPT_REF = '${commit}';`
-      )
-    );
-    console.log(`Pinned ${REPO}@${commit}.`);
-  }
-  console.log(
-    stale.length > 0
-      ? `Updated ${stale.join(', ')}.`
-      : 'Every body was already up to date.'
-  );
-}
-
-await main();

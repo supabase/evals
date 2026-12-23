@@ -52,8 +52,3 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
-
-      # The Studio prompt evals send the exact prompt Studio builds. Fails when a
-      # PROMPT.md body differs from what the pinned supabase/supabase commit builds.
-      - name: Check the Studio prompt bodies
-        run: pnpm sync:studio-prompts --check

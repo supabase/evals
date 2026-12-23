@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 
 import {
   serializeTranscript,
@@ -9,6 +9,14 @@ import {
   type LocalStackScorer,
 } from '@supabase-evals/core';
 import { fileURLToPath } from 'node:url';
+
+import {
+  EVALS,
+  loadBuilders,
+  REPO,
+  withBody,
+  type Builders,
+} from './studio-prompt-sources.js';
 
 // Shared by the build-docs-06x-studio-prompt-* evals. Each one sends the agent
 // prompt that the Studio project home page hands out for one environment. Every
@@ -173,13 +181,50 @@ const ASKED_FOR_GO_AHEAD_RUBRIC = `
   questions it asks. Another check covers that. When in doubt, pass.
 `;
 
+// The bodies are pinned to one supabase/supabase commit, so a run tests the
+// prompt that its commit names. This check says when Studio on master builds a
+// different prompt, so the evals don't go on testing an old one. It doesn't
+// score the agent. It skips when master can't build the prompts, for example
+// before supabase/supabase#55719 merges and adds the self-hosted builder.
+let masterBuilders: Promise<Builders> | undefined;
+
+async function checkPromptMatchesMaster(evalDir: string): Promise<CheckResult> {
+  const name = 'the prompt matches Studio on master';
+  const id = basename(evalDir);
+  const entry = EVALS.find((e) => e.id === id);
+  if (!entry) throw new Error(`no Studio prompt source for ${id}`);
+  let builders: Builders;
+  try {
+    masterBuilders ??= loadBuilders('master');
+    builders = await masterBuilders;
+  } catch (error) {
+    return {
+      name,
+      passed: true,
+      notes: `Skipped: could not build the prompts from ${REPO}@master. ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    };
+  }
+  const current = readFileSync(join(evalDir, 'PROMPT.md'), 'utf8');
+  const passed = withBody(current, entry.build(builders)) === current;
+  return {
+    name,
+    passed,
+    notes: passed
+      ? undefined
+      : `${REPO}@master builds a different prompt. From the repo root, run \`pnpm -C apps/framework exec tsx ../../evals/docs/scripts/sync-studio-prompts.ts --ref master\`, then run the evals again.`,
+  };
+}
+
 export type JudgedCheck = { name: string; rubric: string };
 
 /**
  * Builds the scorer for one eval in the series. Every eval runs the same
  * checks first: the deterministic ones say what the agent did, and the judged
  * one says that it stopped for the go-ahead. Then come the eval's own checks:
- * `extraCheck`, if any, and the judged checks for its environment.
+ * `extraCheck`, if any, and the judged checks for its environment. The last
+ * check compares the prompt with Studio on master.
  *
  * @param evalUrl the eval's `import.meta.url`. Its `local/` folder is the seed.
  */
@@ -188,7 +233,8 @@ export function studioPromptScorer(
   judged: JudgedCheck[],
   extraCheck?: (ctx: LocalStackEvalContext) => Promise<CheckResult>
 ): LocalStackScorer {
-  const seedDir = fileURLToPath(new URL('./local/', evalUrl));
+  const evalDir = fileURLToPath(new URL('./', evalUrl));
+  const seedDir = join(evalDir, 'local');
   return async (ctx) => {
     try {
       const checks: CheckResult[] = [
@@ -206,6 +252,7 @@ export function studioPromptScorer(
       for (const { name, rubric } of judged) {
         checks.push(await judgeTranscript(ctx, name, rubric));
       }
+      checks.push(await checkPromptMatchesMaster(evalDir));
       return { passed: checks.every((check) => check.passed), checks };
     } catch (error) {
       return {

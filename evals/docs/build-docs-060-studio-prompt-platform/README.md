@@ -20,13 +20,17 @@ The body of `PROMPT.md` is the exact text that Studio builds, with fixture value
 - `packages/common/agent-setup-prompt.ts`: `buildAgentSetupPrompt`, for the platform (`isPlatform: true`) and the local CLI stack (`isPlatform: false`).
 - `packages/common/agent-setup-prompt-self-hosted.ts`: `buildSelfHostedAgentSetupPrompt`.
 
-`apps/framework/scripts/sync-studio-prompts.ts` pins the supabase/supabase commit. It also holds the fixture values and what Studio passes to each builder (from `apps/studio/components/interfaces/ProjectHome/useAgentPrompt.ts`). When Studio changes how it calls the builders, change the script to match. The fixture values for the CLI are the real values of the stack that the harness starts. The platform and self-hosted values are fake.
+`evals/docs/lib/studio-prompt-sources.ts` pins the supabase/supabase commit. It also holds the fixture values and what Studio passes to each builder (from `apps/studio/components/interfaces/ProjectHome/useAgentPrompt.ts`). When Studio changes how it calls the builders, change that file to match. The fixture values for the CLI are the real values of the stack that the harness starts. The platform and self-hosted values are fake.
 
-| Command | What it does |
+`evals/docs/scripts/sync-studio-prompts.ts` writes the bodies. Run it from the repo root with `pnpm -C apps/framework exec tsx ../../evals/docs/scripts/sync-studio-prompts.ts`, and add one of these options:
+
+| Option | What it does |
 | --- | --- |
-| `pnpm sync:studio-prompts` | Rebuilds every body at the pinned commit. |
-| `pnpm sync:studio-prompts --ref master` | Rebuilds every body at a branch, tag or commit, and pins that commit. |
-| `pnpm sync:studio-prompts --check` | Fails if a body differs from what the pinned commit builds. CI runs it on every PR. |
+| None | Rebuilds every body at the pinned commit. |
+| `--ref master` | Rebuilds every body at a branch, tag or commit, and pins that commit. |
+| `--check` | Fails if a body differs from what the pinned commit builds. |
+
+Each eval run also checks the prompt against Studio on `master` ("the prompt matches Studio on master"). When Studio changes a prompt, that check fails and tells you to run the script with `--ref master`. It skips when `master` can't build the prompts, for example before supabase/supabase#55719 merges.
 
 ## One turn, so the checks score the plan
 
