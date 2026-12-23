@@ -23,7 +23,8 @@ export { loadFunctionSeeds } from './seed.js';
 export const MCP_SERVER_VERSION = z
   .string()
   .regex(
-    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/,
+    // TEMPORARY: the pkg.pr.new alternative goes away once 0.23.0 is on npm.
+    /^((0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)|https:\/\/pkg\.pr\.new\/@supabase\/mcp-server-supabase@[0-9a-f]+)$/,
     'MCP version must be an exact stable version'
   )
   .parse(platformLitePackage.devDependencies['@supabase/mcp-server-supabase']);

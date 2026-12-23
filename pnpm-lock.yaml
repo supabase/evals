@@ -383,8 +383,8 @@ importers:
         specifier: ^2.4.0
         version: 2.4.0
       '@supabase/mcp-server-supabase':
-        specifier: 0.22.0
-        version: 0.22.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
+        specifier: https://pkg.pr.new/@supabase/mcp-server-supabase@f6e52ae
+        version: https://pkg.pr.new/@supabase/mcp-server-supabase@f6e52ae(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@types/node':
         specifier: 'catalog:'
         version: 22.19.20
@@ -2188,15 +2188,17 @@ packages:
       vite:
         optional: true
 
-  '@supabase/mcp-server-supabase@0.22.0':
-    resolution: {integrity: sha512-uUKXJBWQb0dCFSOKsKF2k5AS5WiFLrelQteDoOLLPnczyI05UQr1S5aDgIJYMhqoevgU1w4Mo5aM4F+qxftZYA==}
+  '@supabase/mcp-server-supabase@https://pkg.pr.new/@supabase/mcp-server-supabase@f6e52ae':
+    resolution: {integrity: sha512-BRJw8PZXblEZ0Nhx+K2pUH37cPTGDFQmNqWR2rBnkh5ITLiYSR6QAoeMHAlsBqx0wo15fr3VRWjF1CpMco4Maw==, tarball: https://pkg.pr.new/@supabase/mcp-server-supabase@f6e52ae}
+    version: 0.23.0
     hasBin: true
     peerDependencies:
       '@modelcontextprotocol/server': ^2.0.0
       zod: ^3.25.0 || ^4.0.0
 
-  '@supabase/mcp-utils@0.12.0':
-    resolution: {integrity: sha512-5ax+F2MpUiy/nVm/CH1hrvXfpoM0WILKKkH6WhdSfw4Dg7R48+fyB15OAZhn+l2o/ah12P/9Geg2FEEvxdcBMg==}
+  '@supabase/mcp-utils@https://pkg.pr.new/supabase/mcp/@supabase/mcp-utils@f6e52ae':
+    resolution: {integrity: sha512-T8+eWwRauhw2Xp5nduJhU6aDvHZBeCblGMtcysCYKTgj1RPC0Sl87e5jAWntgG8kViMsmFrD6zlT2vi56bNhfw==, tarball: https://pkg.pr.new/supabase/mcp/@supabase/mcp-utils@f6e52ae}
+    version: 0.12.1
     peerDependencies:
       '@modelcontextprotocol/server': ^2.0.0
       zod: ^3.25.0 || ^4.0.0
@@ -6443,19 +6445,19 @@ snapshots:
       - supports-color
       - typescript
 
-  '@supabase/mcp-server-supabase@0.22.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
+  '@supabase/mcp-server-supabase@https://pkg.pr.new/@supabase/mcp-server-supabase@f6e52ae(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
     dependencies:
       '@mjackson/multipart-parser': 0.10.1
       '@modelcontextprotocol/node': 2.1.2(@modelcontextprotocol/server@2.4.0)
       '@modelcontextprotocol/server': 2.4.0
-      '@supabase/mcp-utils': 0.12.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
+      '@supabase/mcp-utils': https://pkg.pr.new/supabase/mcp/@supabase/mcp-utils@f6e52ae(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       common-tags: 1.8.2
       gqlmin: 0.3.2
       graphql: 16.14.2
       openapi-fetch: 0.13.8
       zod: 4.6.7
 
-  '@supabase/mcp-utils@0.12.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
+  '@supabase/mcp-utils@https://pkg.pr.new/supabase/mcp/@supabase/mcp-utils@f6e52ae(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
     dependencies:
       '@modelcontextprotocol/server': 2.4.0
       zod: 4.6.7

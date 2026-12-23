@@ -135,7 +135,7 @@ describe('supabaseMcpServer().createConfig', () => {
 
   it.each([
     ['platform-lite pin', undefined, MCP_SERVER_VERSION],
-    ['explicit version', '0.22.x', '0.22.x'],
+    ['explicit version', '0.22.x', '@supabase/mcp-server-supabase@0.22.x'],
   ] as const)('launches the %s via npx', async (_, version, expected) => {
     clearEnv();
     const { launched, repoSources } = await launch(
@@ -144,10 +144,7 @@ describe('supabaseMcpServer().createConfig', () => {
     );
     expect(repoSources).toBeUndefined();
     expect(launched.command).toBe('npx');
-    expect(launched.args.slice(0, 2)).toEqual([
-      '-y',
-      `@supabase/mcp-server-supabase@${expected}`,
-    ]);
+    expect(launched.args.slice(0, 2)).toEqual(['-y', expected]);
     expect(launched.args).toContain('--api-url');
   });
 
