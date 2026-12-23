@@ -1251,13 +1251,10 @@ export function supabaseMcpServer(
         };
       }
 
-      const version = options.version ?? MCP_SERVER_VERSION;
       // No TTY on the host to confirm a package install.
       return start('npx', [
         '-y',
-        /^https?:\/\//.test(version)
-          ? version
-          : `@supabase/mcp-server-supabase@${version}`,
+        `@supabase/mcp-server-supabase@${options.version ?? MCP_SERVER_VERSION}`,
       ]);
     },
   };
