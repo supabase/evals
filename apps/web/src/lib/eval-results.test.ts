@@ -8,10 +8,15 @@ import {
   UNASSIGNED_PRODUCT,
   getEvalIds,
   getExperimentRationale,
+  getExperimentUploadDates,
+  getLastRunDate,
+  getModelSummaries,
   getProductKeys,
   getProductResults,
   getVisibleExperiments,
+  runTokens,
   scoreResults,
+  summarizeExperiment,
   sortResults,
   sortedResults,
 } from "@/lib/eval-results"
@@ -24,6 +29,34 @@ it("reads the rationale carried by the published result", () => {
   })
   expect(getExperimentRationale("pinned", [result])).toEqual(rationale)
   expect(getExperimentRationale("other", [result])).toBeUndefined()
+})
+
+describe("experiment upload dates", () => {
+  const results = [
+    makeResult({
+      experiment: "older",
+      experimentCreatedAt: "2026-11-03T00:00:00.000Z",
+    }),
+    makeResult({
+      experiment: "newer",
+      experimentCreatedAt: "2026-11-18T00:00:00.000Z",
+    }),
+    makeResult({ experiment: "undated" }),
+  ]
+
+  it("lists dated experiments newest first and skips undated ones", () => {
+    expect(getExperimentUploadDates(results)).toEqual([
+      { experiment: "newer", createdAt: "2026-11-18T00:00:00.000Z" },
+      { experiment: "older", createdAt: "2026-11-03T00:00:00.000Z" },
+    ])
+  })
+
+  it("reports the newest upload as the last run", () => {
+    expect(getLastRunDate(results)).toBe("2026-11-18T00:00:00.000Z")
+    expect(
+      getLastRunDate([makeResult({ experiment: "undated" })])
+    ).toBeUndefined()
+  })
 })
 
 describe("sortResults", () => {
@@ -223,5 +256,83 @@ describe("the results fixture", () => {
       .map(([experiment]) => experiment)
 
     expect(inconsistent).toEqual([])
+  })
+})
+
+describe("model summaries", () => {
+  const withSkills = { available: ["supabase"], loaded: ["supabase"] }
+  const withoutSkills = { available: [], loaded: [] }
+
+  it("pairs an experiment with its without-skills twin", () => {
+    const results = [
+      makeResult({ experiment: "codex", skills: withSkills }),
+      makeResult({
+        experiment: "codex-no-skills",
+        skills: withoutSkills,
+        passed: false,
+      }),
+      makeResult({ experiment: "claude", skills: withSkills, passed: false }),
+    ]
+
+    expect(
+      getModelSummaries(results).map((model) => [
+        model.key,
+        model.withSkills?.experiment,
+        model.withoutSkills?.experiment,
+      ])
+    ).toEqual([
+      ["codex", "codex", "codex-no-skills"],
+      ["claude", "claude", undefined],
+    ])
+  })
+
+  it("takes medians and skips runs without timing or tokens", () => {
+    const results = [
+      makeResult({
+        experiment: "codex",
+        agentRunDurationMs: 10_000,
+        traceUsage: { inputTokens: 900, outputTokens: 100 },
+      }),
+      makeResult({
+        experiment: "codex",
+        agentRunDurationMs: 30_000,
+        traceUsage: { inputTokens: 2_500, outputTokens: 500 },
+      }),
+      makeResult({ experiment: "codex", agentRunDurationMs: 0 }),
+    ]
+
+    expect(summarizeExperiment("codex", results)).toEqual({
+      experiment: "codex",
+      passed: 3,
+      total: 3,
+      medianDurationMs: 20_000,
+      medianTokens: 2_000,
+    })
+  })
+
+  it("falls back to harness usage when the trace has no tokens", () => {
+    expect(
+      runTokens(
+        makeResult({
+          usage: [
+            {
+              model: "a",
+              inputTokens: 100,
+              outputTokens: 10,
+              cacheReadInputTokens: 0,
+              cacheWriteInputTokens: 0,
+            },
+            {
+              model: "b",
+              inputTokens: 50,
+              outputTokens: 5,
+              cacheReadInputTokens: 0,
+              cacheWriteInputTokens: 0,
+            },
+          ],
+        })
+      )
+    ).toBe(165)
+    expect(runTokens(makeResult())).toBeUndefined()
   })
 })

@@ -4,9 +4,12 @@ import { ChevronRightIcon } from "lucide-react"
 
 import { EvalDetails } from "@/components/results/eval-details"
 import { ExperimentLabel } from "@/components/results/experiment-label"
+import { ScoreDonut } from "@/components/results/score-donut"
 import {
   activateOnKeyDown,
   clickableTableItemClassName,
+  formatDuration,
+  formatTokenCount,
   passFailClassName,
   passRateClassName,
   sampleSetLabel,
@@ -29,7 +32,12 @@ import {
   type GroupBy,
   type TableSelection,
 } from "@/lib/dimensions"
-import { scoreResults, type ParsedResult } from "@/lib/eval-results"
+import {
+  runTokens,
+  scoreResults,
+  summarizeRuns,
+  type ParsedResult,
+} from "@/lib/eval-results"
 import { selectionQueryKeys, selectionQueryParsers } from "@/lib/url-state"
 import { cn } from "@/lib/utils"
 
@@ -58,6 +66,51 @@ export function nextGroupRunExpansion(
   sourcePath: string
 ) {
   return current === sourcePath ? groupKey : sourcePath
+}
+
+/*
+ * The score column stays put while the rest scrolls, so it is opaque rather
+ * than tinting with the row: a translucent sticky cell would show the columns
+ * passing beneath it.
+ */
+const stickyScoreCellClassName = "sticky right-0 bg-card"
+
+const emptyMetric = <span className="text-muted-foreground/50">—</span>
+
+/** Time and tokens, aggregated for an eval's row and exact for a single run. */
+function MetricCells({
+  durationMs,
+  tokens,
+  dense,
+}: {
+  durationMs?: number
+  tokens?: number
+  dense?: boolean
+}) {
+  const cell = cn(
+    "border-r border-b border-border px-3 text-right",
+    dense ? "py-2" : "py-2.5"
+  )
+  const value = "font-mono text-xs text-muted-foreground"
+
+  return (
+    <>
+      <td className={cell}>
+        {durationMs === undefined ? (
+          emptyMetric
+        ) : (
+          <span className={value}>{formatDuration(durationMs)}</span>
+        )}
+      </td>
+      <td className={cell}>
+        {tokens === undefined ? (
+          emptyMetric
+        ) : (
+          <span className={value}>{formatTokenCount(tokens)}</span>
+        )}
+      </td>
+    </>
+  )
 }
 
 function RunCell({
@@ -102,8 +155,9 @@ function RunCell({
 function DetailsRow({ columns, run }: { columns: number; run: ParsedResult }) {
   return (
     <tr>
+      {/* The dimension columns, plus time, tokens and status. */}
       <td
-        colSpan={columns + 1}
+        colSpan={columns + 3}
         className="border-b border-border bg-secondary/35 px-6 py-5"
       >
         <EvalDetails result={run} />
@@ -148,7 +202,10 @@ export function SelectionSheet({
   const dimension = DIMENSIONS[selection.dimension]
   const runs = dimension.filter(selection.key, sourceResults)
   const pinned = new Set<GroupBy>([dimension.id, ...(dimension.implies ?? [])])
-  const columns = DIMENSION_ORDER.filter((facet) => !pinned.has(facet.id))
+  // Journey is held back for now; it repeats what the eval id already says.
+  const columns = DIMENSION_ORDER.filter(
+    (facet) => !pinned.has(facet.id) && facet.id !== "stage"
+  )
   const orderedRuns = orderRuns(runs, columns, sourceResults)
   const groups = groupRuns(orderedRuns)
   const { passed, total } = scoreResults(runs)
@@ -170,8 +227,9 @@ export function SelectionSheet({
 
   return (
     <SheetContent className="max-w-4xl shadow-none">
-      <SheetHeader className="flex-row items-end justify-between gap-6">
-        <SheetTitle className="flex min-w-0 flex-col gap-1 pr-0 font-heading tracking-normal">
+      <SheetHeader className="flex-row items-center gap-4">
+        <ScoreDonut passed={passed} total={total} taskCount={groups.length} />
+        <SheetTitle className="flex min-w-0 flex-col gap-1 pr-8 font-heading tracking-normal">
           <span className="text-xl leading-none font-medium text-muted-foreground">
             {dimension.caption?.(selection.key) ?? dimension.label}
           </span>
@@ -179,16 +237,11 @@ export function SelectionSheet({
             {dimensionShortTitle(dimension, selection.key)}
           </span>
         </SheetTitle>
-        <SheetDescription className="flex shrink-0 flex-col items-end gap-3 pb-0.5 text-right">
-          <span>
-            {passed} of {total} runs pass
-            {passRate !== null ? (
-              <>
-                {" / "}
-                <span className={passRateClassName(passRate)}>{passRate}%</span>
-              </>
-            ) : null}
-          </span>
+        {/* The donut's figure and tooltip carry this for sighted readers; it
+            stays here as the dialog's description. */}
+        <SheetDescription className="sr-only">
+          {passed} of {total} runs pass
+          {passRate !== null ? `, ${passRate}%` : ""}
         </SheetDescription>
       </SheetHeader>
       <div className="min-h-0 flex-1 overflow-auto">
@@ -196,7 +249,7 @@ export function SelectionSheet({
           <table
             className={cn(
               "w-full border-collapse text-[13px]",
-              columns.length > 2 && "min-w-[720px]"
+              columns.length > 1 && "min-w-[860px]"
             )}
           >
             <thead className="sticky top-0 z-10 bg-secondary/95 text-muted-foreground backdrop-blur">
@@ -215,7 +268,29 @@ export function SelectionSheet({
                     {facet.label}
                   </th>
                 ))}
-                <th className={cn(tableHeadCellClassName, "w-28 px-3 py-2")}>
+                <th
+                  className={cn(
+                    tableHeadCellClassName,
+                    "px-3 py-2 text-right whitespace-nowrap"
+                  )}
+                >
+                  Avg time / run
+                </th>
+                <th
+                  className={cn(
+                    tableHeadCellClassName,
+                    "px-3 py-2 text-right whitespace-nowrap"
+                  )}
+                >
+                  Avg tokens / run
+                </th>
+                <th
+                  className={cn(
+                    tableHeadCellClassName,
+                    // Opaque, so the columns scrolling under it stay hidden.
+                    "sticky right-0 z-20 w-28 bg-secondary px-3 py-2"
+                  )}
+                >
                   Status
                 </th>
               </tr>
@@ -249,7 +324,16 @@ export function SelectionSheet({
                             expanded={expandedRun === run.sourcePath}
                           />
                         ))}
-                        <td className="border-b border-border px-3 py-2.5">
+                        <MetricCells
+                          durationMs={run.agentRunDurationMs || undefined}
+                          tokens={runTokens(run)}
+                        />
+                        <td
+                          className={cn(
+                            "border-b border-border px-3 py-2.5",
+                            stickyScoreCellClassName
+                          )}
+                        >
                           <span
                             className={cn(
                               "font-mono text-xs",
@@ -270,6 +354,8 @@ export function SelectionSheet({
                 const passedRuns = groupRunsList.filter(
                   (run) => run.passed
                 ).length
+                // The same aggregate the results table shows for a model.
+                const groupMetrics = summarizeRuns(groupRunsList)
                 const groupExpanded =
                   expandedRun === groupKey ||
                   groupRunsList.some((run) => run.sourcePath === expandedRun)
@@ -294,7 +380,16 @@ export function SelectionSheet({
                           expanded={groupExpanded}
                         />
                       ))}
-                      <td className="border-b border-border px-3 py-2.5">
+                      <MetricCells
+                        durationMs={groupMetrics.medianDurationMs}
+                        tokens={groupMetrics.medianTokens}
+                      />
+                      <td
+                        className={cn(
+                          "border-b border-border px-3 py-2.5",
+                          stickyScoreCellClassName
+                        )}
+                      >
                         <span
                           title={`${passedRuns} of ${groupRunsList.length} runs passed`}
                           className={cn(
@@ -348,7 +443,17 @@ export function SelectionSheet({
                                   className="border-r border-b border-border px-3 py-2"
                                 />
                               ))}
-                              <td className="border-b border-border px-3 py-2">
+                              <MetricCells
+                                dense
+                                durationMs={run.agentRunDurationMs || undefined}
+                                tokens={runTokens(run)}
+                              />
+                              <td
+                                className={cn(
+                                  "border-b border-border px-3 py-2",
+                                  stickyScoreCellClassName
+                                )}
+                              >
                                 <span
                                   className={cn(
                                     "font-mono text-xs",

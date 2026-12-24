@@ -9,6 +9,7 @@ import {
   getProductResults,
   getStageResults,
   getVisibleExperiments,
+  isWithoutSkillsExperiment,
   sortResults,
   sortedResults,
   type JourneyStage,
@@ -108,7 +109,10 @@ export const DIMENSIONS: Record<GroupBy, Dimension> = {
     shortTitle: (key) => formatModelColumnLabel(getExperimentDisplay(key), key),
     caption: (key) => {
       const display = getExperimentDisplay(key)
-      return display ? AGENT_LABELS[display.agent] : undefined
+      const agent = display ? AGENT_LABELS[display.agent] : undefined
+      return isWithoutSkillsExperiment(key)
+        ? [agent, "Without skills"].filter(Boolean).join(" · ")
+        : agent
     },
   },
   eval: {
@@ -157,7 +161,7 @@ export const DIMENSION_ORDER = [
   DIMENSIONS.product,
 ]
 
-/** Order the group-by control offers the axes in. */
+/** Every axis a detail sheet can open on. */
 export const GROUP_BY_OPTIONS = [
   "model",
   "eval",
