@@ -46,19 +46,25 @@ export function readRepeatedFlag(rawArgs: string[], name: string): string[] {
     const arg = rawArgs[index];
     if (!arg) continue;
 
+    let value: string;
     if (arg.startsWith(prefix)) {
-      values.push(...splitList(arg.slice(prefix.length)));
+      value = arg.slice(prefix.length);
+    } else if (arg === `--${name}`) {
+      const next = rawArgs[index + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error(`--${name} requires a value`);
+      }
+      value = next;
+      index += 1;
+    } else {
       continue;
     }
 
-    if (arg === `--${name}`) {
-      const value = rawArgs[index + 1];
-      if (!value || value.startsWith('--')) {
-        throw new Error(`--${name} requires a value`);
-      }
-      values.push(...splitList(value));
-      index += 1;
+    const items = splitList(value);
+    if (items.length === 0) {
+      throw new Error(`--${name} requires a value`);
     }
+    values.push(...items);
   }
 
   return values;
