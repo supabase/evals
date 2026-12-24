@@ -11,6 +11,7 @@ export type {
 } from './app.js';
 export type {
   AppOptions,
+  OrganizationPlan,
   ProjectSeed,
   LogRow,
   EdgeFunctionSeed,

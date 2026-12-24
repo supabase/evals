@@ -82,7 +82,7 @@ async function build(options: AppOptions): Promise<{
   const app = new Hono();
 
   const routeBundles = [
-    createAccountRoutes(store),
+    createAccountRoutes(store, options.organizationPlan),
     createDatabaseRoutes(store),
     createFunctionsRoutes(store),
     createSecretsRoutes(store),
