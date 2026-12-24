@@ -8,6 +8,7 @@ import {
   evalResultSchema,
   experimentRationaleSchema,
 } from "@supabase-evals/core/eval-metadata"
+import { benchmarkPins } from "../src/data/benchmark-pins.ts"
 import { publication } from "../src/data/publication.ts"
 
 const app = resolve(dirname(fileURLToPath(import.meta.url)), "..")
@@ -67,32 +68,58 @@ export function attachRationales(
   entries: typeof publication
 ) {
   return experiments.map((experiment) => {
+    const name = experiment.metadata.experiment
     const entry = entries.find(
       ({ withSkills, withoutSkills }) =>
-        withSkills === experiment.id || withoutSkills === experiment.id
+        withSkills === name || withoutSkills === name
     )
     if (!entry) throw new Error(`Missing rationale for ${experiment.id}`)
     return { ...experiment, rationale: entry.rationale }
   })
 }
 
+type Manifest = Record<string, Record<string, string>>
+type Pins = Map<string, { name: string; scenarios: Set<string> }>
+
+function variantNames(entries: typeof publication) {
+  return entries.flatMap(({ withSkills, withoutSkills }) => [
+    withSkills,
+    withoutSkills,
+  ])
+}
+
 export function publicationPins(
+  manifest: Manifest,
   entries: typeof publication,
-  allowPartial: boolean
+  evalIds: string[],
+  allowPartial = false
 ) {
-  const pinEntries: [string, string][] = []
-  for (const { experiment, withSkills, withoutSkills } of entries) {
-    if ((!withSkills || !withoutSkills) && !allowPartial)
-      throw new Error(`Missing pinned variants: ${experiment}`)
-    if (withSkills) pinEntries.push([experiment, withSkills])
-    if (withoutSkills)
-      pinEntries.push([`${experiment}-no-skills`, withoutSkills])
-  }
-  const pins = Object.fromEntries(pinEntries)
-  if (Object.keys(pins).length !== pinEntries.length)
+  const names = variantNames(entries)
+  if (new Set(names).size !== names.length)
     throw new Error("Publication must contain distinct experiment names")
+
+  const pins: Pins = new Map()
+  for (const [scenario, variants] of Object.entries(manifest)) {
+    if (!evalIds.includes(scenario))
+      throw new Error(`Unknown scenario: ${scenario}`)
+    for (const [name, id] of Object.entries(variants)) {
+      if (!names.includes(name)) throw new Error(`Unknown experiment: ${name}`)
+      const pin = pins.get(id) ?? { name, scenarios: new Set<string>() }
+      if (pin.name !== name)
+        throw new Error(`Conflicting experiments for ${id}`)
+      pin.scenarios.add(scenario)
+      pins.set(id, pin)
+    }
+  }
+  if (!allowPartial) {
+    for (const scenario of evalIds)
+      for (const name of names)
+        if (!manifest[scenario]?.[name])
+          throw new Error(`Missing pin: ${scenario}/${name}`)
+  }
   return pins
 }
+
 type Root = z.infer<typeof rootSchema>
 type Child = z.infer<typeof childSchema>
 type Usage = z.infer<typeof usageSchema>
@@ -109,7 +136,7 @@ export function assemble(
   roots: Root[],
   children: Child[],
   usages: Usage[],
-  evalIds: string[],
+  pins: Pins,
   allowPartial = false
 ) {
   if (!experiments.length || !roots.length)
@@ -141,6 +168,8 @@ export function assemble(
     if (rootKeys.has(key)) throw new Error(`Duplicate root span: ${key}`)
     rootKeys.add(key)
     const exp = experimentMap.get(row.experiment_id)
+    // A full experiment can still supply other scenarios after a partial refresh.
+    if (!pins.get(row.experiment_id)?.scenarios.has(row.metadata.eval)) continue
     const score = childMap.get(`${key}/passed`)
     const task = childMap.get(`${key}/task`)
     if (
@@ -226,9 +255,12 @@ export function assemble(
     usages.some((u) => !rootKeys.has(keyOf(u)))
   )
     throw new Error("Orphaned span or usage group")
+  if (!results.length) throw new Error("Publication has no results")
   if (!allowPartial) {
-    for (const exp of experiments)
-      for (const evalId of evalIds) {
+    for (const [id, pin] of pins) {
+      const exp = experimentMap.get(id)
+      if (!exp) throw new Error(`Missing experiment: ${id}`)
+      for (const evalId of pin.scenarios) {
         const pair = `${exp.metadata.experiment}/${evalId}`,
           runs = pairs.get(pair)
         if (
@@ -243,6 +275,7 @@ export function assemble(
           throw new Error(`Incomplete results: ${pair}`)
         pairs.delete(pair)
       }
+    }
     if (pairs.size)
       throw new Error(`Unexpected results: ${[...pairs.keys()].join(", ")}`)
   }
@@ -300,29 +333,34 @@ export function createBraintrustRequest(
 export async function fetchExperiments(
   request: BraintrustRequest,
   projectId: string,
-  pinned: Record<string, string>
+  pins: Pins
 ) {
-  const entries = Object.entries(pinned)
-  const ids = entries.map(([, id]) => uuid.parse(id))
-  if (!ids.length || new Set(ids).size !== ids.length)
-    throw new Error("Publication must contain distinct experiment IDs")
-  const url = new URL("https://api.braintrust.dev/v1/experiment")
-  url.searchParams.set("project_id", uuid.parse(projectId))
-  for (const id of ids) url.searchParams.append("ids", id)
-  const data = z
-    .object({ objects: z.array(experimentSchema) })
-    .parse(await (await request(url)).json())
-  const names = new Map(entries.map(([name, id]) => [id, name]))
-  for (const experiment of data.objects) {
-    if (names.get(experiment.id) !== experiment.metadata.experiment)
+  const ids = [...pins.keys()].map((id) => uuid.parse(id))
+  if (!ids.length) throw new Error("Publication has no pins")
+  const experiments: z.infer<typeof experimentSchema>[] = []
+  // Each ID adds 41 bytes to the URL. A full manifest can exceed the URL limit.
+  const batchSize = 100
+  for (let i = 0; i < ids.length; i += batchSize) {
+    const url = new URL("https://api.braintrust.dev/v1/experiment")
+    url.searchParams.set("project_id", uuid.parse(projectId))
+    for (const id of ids.slice(i, i + batchSize))
+      url.searchParams.append("ids", id)
+    const data = z
+      .object({ objects: z.array(experimentSchema) })
+      .parse(await (await request(url)).json())
+    experiments.push(...data.objects)
+  }
+  const names = new Map(pins)
+  for (const experiment of experiments) {
+    if (names.get(experiment.id)?.name !== experiment.metadata.experiment)
       throw new Error(`Unexpected experiment: ${experiment.id}`)
     names.delete(experiment.id)
   }
   if (names.size)
     throw new Error(
-      `Missing pinned experiments: ${[...names.values()].join(", ")}`
+      `Missing pinned experiments: ${[...names.values()].map((pin) => pin.name).join(", ")}`
     )
-  return data.objects
+  return experiments
 }
 
 export async function query<T>(
@@ -431,42 +469,13 @@ export async function fetchUsage(
   return usages
 }
 
-async function main() {
-  const allowPartial = process.env.EVALS_ALLOW_PARTIAL === "1"
-  if (allowPartial && !process.argv.includes("--dev"))
-    throw new Error("EVALS_ALLOW_PARTIAL is only supported by pnpm web")
-  const startedAt = performance.now()
-  console.log("Loading Braintrust publication...")
-  const apiKey = process.env.BRAINTRUST_API_KEY,
-    projectId = process.env.BRAINTRUST_PROJECT_ID
-  if (!apiKey || !projectId)
-    throw new Error(
-      "Set BRAINTRUST_API_KEY and BRAINTRUST_PROJECT_ID in the repository .env"
-    )
-  uuid.parse(projectId)
-  const headers = {
-    Authorization: `Bearer ${apiKey}`,
-    "Content-Type": "application/json",
+export async function loadBenchmarkPins(allowPartial = false) {
+  const files = await readdir(resolve(root, "experiments/benchmark"))
+  for (const name of variantNames(publication)) {
+    if (!files.includes(name + ".experiment.ts"))
+      throw new Error(`Missing benchmark experiment: ${name}`)
   }
-  const request = createBraintrustRequest(headers, fetch)
-  const pins = publicationPins(publication, allowPartial)
-  const experiments = attachRationales(
-    await fetchExperiments(request, projectId, pins),
-    publication
-  )
-  const experimentNames = (
-    await readdir(resolve(root, "experiments/benchmark"))
-  )
-    .filter((name) => name.endsWith(".experiment.ts"))
-    .map((name) => name.slice(0, -".experiment.ts".length))
-  const missing = experimentNames.filter((name) => !(name in pins))
-  const unexpected = Object.keys(pins).filter(
-    (name) => !experimentNames.includes(name)
-  )
-  if (!allowPartial && (missing.length || unexpected.length))
-    console.warn(
-      `Published experiments differ from current benchmark. Missing: ${missing.join(", ") || "none"}. Unexpected: ${unexpected.join(", ") || "none"}.`
-    )
+
   const evalIds = []
   for (const dir of await readdir(resolve(root, "evals/benchmark"), {
     withFileTypes: true,
@@ -491,6 +500,32 @@ async function main() {
       }
     }
   if (!evalIds.length) throw new Error("No benchmark evals found")
+  return publicationPins(benchmarkPins, publication, evalIds, allowPartial)
+}
+
+async function main() {
+  const allowPartial = process.env.EVALS_ALLOW_PARTIAL === "1"
+  if (allowPartial && !process.argv.includes("--dev"))
+    throw new Error("EVALS_ALLOW_PARTIAL is only supported by pnpm web")
+  const startedAt = performance.now()
+  console.log("Loading Braintrust publication...")
+  const apiKey = process.env.BRAINTRUST_API_KEY,
+    projectId = process.env.BRAINTRUST_PROJECT_ID
+  if (!apiKey || !projectId)
+    throw new Error(
+      "Set BRAINTRUST_API_KEY and BRAINTRUST_PROJECT_ID in the repository .env"
+    )
+  uuid.parse(projectId)
+  const headers = {
+    Authorization: `Bearer ${apiKey}`,
+    "Content-Type": "application/json",
+  }
+  const request = createBraintrustRequest(headers, fetch)
+  const pins = await loadBenchmarkPins(allowPartial)
+  const experiments = attachRationales(
+    await fetchExperiments(request, projectId, pins),
+    publication
+  )
   const source = from(experiments.map((e) => e.id))
   const roots = await query(
     request,
@@ -508,7 +543,7 @@ async function main() {
     roots,
     children,
     usages,
-    evalIds,
+    pins,
     allowPartial
   )
   if (allowPartial)
