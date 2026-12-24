@@ -103,12 +103,35 @@ export function createOpencodeRunner(
     defaultModel: DEFAULT_OPENCODE_MODEL,
     sessionDir: '"$HOME/.local/share/opencode"',
 
-    async install(sandbox, version) {
+    async install(sandbox, version, apiKey) {
       await npmInstallGlobal(
         sandbox,
         `${this.cliPackage}@${version}`,
         this.displayName
       );
+
+      // The pinned CLI's bundled catalog lacks Qwen 4 on first launch.
+      if (model !== 'alibaba/qwen4-35b-a3b') return;
+
+      const catalog = await sandbox.exec(
+        `${npmGlobalBin('opencode')} models ${GATEWAY_PROVIDER_ID} --refresh`,
+        {
+          timeoutMs: 30_000,
+          env: {
+            [this.apiKeyEnvVar]: apiKey,
+            OPENCODE_DISABLE_AUTOUPDATE: '1',
+          },
+        }
+      );
+      if (!catalog.ok) {
+        throw new Error(
+          `OpenCode model refresh failed: ${catalog.stderr || catalog.stdout}`
+        );
+      }
+      const id = `${GATEWAY_PROVIDER_ID}/${model}`;
+      if (!catalog.stdout.split(/\r?\n/).includes(id)) {
+        throw new Error(`OpenCode model missing after refresh: ${id}`);
+      }
     },
 
     // stdout has no user message record, so read its time from the session db.
