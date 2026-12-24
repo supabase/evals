@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { parseClaudeCodeToolCall } from './agents/claude-code/parser.js';
+import { codexParser } from './agents/codex/parser.js';
+import { adaptTranscript } from './parsers/adapt.js';
 import {
   buildDocsResult,
   rehydrateTruncatedDocsResults,
@@ -159,6 +161,92 @@ describe('buildDocsResult', () => {
       },
     ]);
   });
+
+  it('keeps a failed WebFetch as an attempt without crediting a read', () => {
+    const url = 'https://supabase.com/docs/guides/functions';
+    const { calls } = buildDocsResult([
+      toolCall(
+        'WebFetch',
+        { url },
+        { name: 'web_fetch', url, error: 'Timeout' }
+      ),
+    ]);
+    expect(calls).toEqual([
+      { source: 'web_fetch', query: url, pages: [{ url }], hasContent: false },
+    ]);
+  });
+
+  it('does not credit a failed search_docs request for selecting content', () => {
+    const { calls } = buildDocsResult([
+      toolCall(
+        'search_docs',
+        {
+          graphql_query:
+            '{ searchDocs(query: "cron") { nodes { href content } } }',
+        },
+        {
+          error: 'Timeout',
+          result: { href: 'https://supabase.com/docs/guides/cron' },
+        }
+      ),
+    ]);
+    expect(calls[0]).toMatchObject({ hasContent: false, pages: [] });
+  });
+
+  it('retains failed web searches without treating partial results as hits', () => {
+    const url = 'https://supabase.com/docs/guides/cron';
+    const query = 'supabase cron';
+    const failure = { name: 'web_search', error: '' } as const;
+    const { calls } = buildDocsResult([
+      toolCall('web_search', { query, action: { type: 'search' } }, failure),
+      toolCall('web_search', { query: url }, failure),
+      toolCall(
+        'web_search',
+        { query },
+        { ...failure, result: { citations: [url] } }
+      ),
+      toolCall('WebSearch', { query }, { ...failure, result: { href: url } }),
+    ]);
+    expect(calls).toMatchObject([
+      { hasContent: false, pages: [] },
+      { hasContent: false, pages: [{ url }] },
+      { hasContent: false, pages: [] },
+      { hasContent: false, pages: [] },
+    ]);
+  });
+
+  it.each(['other', 'open_page', 'find_in_page'])(
+    'distinguishes a failed Codex %s from a successful retry without a body',
+    (type) => {
+      const url = 'https://supabase.com/docs/guides/functions';
+      const raw = ['failed', 'completed', undefined]
+        .map((status) =>
+          JSON.stringify({
+            type: 'item.completed',
+            item: {
+              type: 'web_search',
+              id: status ?? 'unknown',
+              query: url,
+              action: type === 'other' ? { type } : { type, url },
+              status,
+            },
+          })
+        )
+        .join('\n');
+      const { toolCalls, transcript } = adaptTranscript(
+        codexParser.parseTranscript(raw).events
+      );
+      expect(toolCalls[0].error).toBe('Tool call failed');
+      expect(transcript[0]).toMatchObject({ error: toolCalls[0].error });
+      const { calls } = buildDocsResult(toolCalls);
+      expect(calls.map((call) => call.hasContent)).toEqual([false, true, true]);
+      expect(calls.map((call) => call.pages)).toEqual([
+        [{ url }],
+        [{ url }],
+        [{ url }],
+      ]);
+    }
+  );
 
   it("takes a WebFetch call's query from its prompt arg, not the url, since the prompt is what actually varies the result", () => {
     const result = buildDocsResult([

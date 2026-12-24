@@ -818,6 +818,8 @@ export function aiSdkAgent(options: {
         }
       }
       const toolCalls: ToolCallRecord[] = [];
+      const toolErrorMessage = (error: unknown) =>
+        error instanceof Error ? error.message : String(error);
       const transcript: TranscriptPart[] = [
         { type: 'message', role: 'system', content: args.systemPrompt },
         { type: 'message', role: 'user', content: args.userPrompt },
@@ -864,7 +866,9 @@ export function aiSdkAgent(options: {
               body: input,
               command,
               loadedSkills,
-              result: event.output,
+              ...(event.success
+                ? { result: event.output }
+                : { error: toolErrorMessage(event.error) }),
               ts: Date.now(),
             });
           },
@@ -882,10 +886,7 @@ export function aiSdkAgent(options: {
               toolOutputs.set(part.toolCallId, { output: part.output });
             } else if (part.type === 'tool-error') {
               toolOutputs.set(part.toolCallId, {
-                error:
-                  part.error instanceof Error
-                    ? part.error.message
-                    : String(part.error),
+                error: toolErrorMessage(part.error),
               });
             }
           }
