@@ -5,6 +5,7 @@ import {
   attachRationales,
   createBraintrustRequest,
   fetchExperiments,
+  loadBenchmarkPins,
   publicationPins,
   retryAfterMs,
 } from "./fetch-braintrust.ts"
@@ -65,19 +66,25 @@ const pins = new Map([
 const make = (roots = [root], children = [score, task], usages = [usage]) =>
   assemble([experiment], roots, children, usages, pins)
 
+test("benchmark pins cover every scenario and reference existing experiments", async () => {
+  await loadBenchmarkPins()
+})
+
+const pair = { withSkills: "example", withoutSkills: "baseline" }
+
 test("carries the pinned experiment's rationale into published results", () => {
   const rationale = {
     summary: ["A ", { text: "model", url: "https://example.com" }, "."],
   }
   const withoutSkills = "d2e33ddc-64f1-4392-892c-d4db9f3d0146"
-  const entries = [{ experiment: "example", rationale }]
+  const entries = [{ ...pair, rationale }]
   const [pinned, unskilled] = attachRationales(
     [
       experiment,
       {
         ...experiment,
         id: withoutSkills,
-        metadata: { ...experiment.metadata, experiment: "example-no-skills" },
+        metadata: { ...experiment.metadata, experiment: "baseline" },
       },
     ],
     entries
@@ -90,11 +97,11 @@ test("carries the pinned experiment's rationale into published results", () => {
 })
 
 test("requires a pin for each scenario and variant outside partial mode", () => {
-  const entry = { experiment: "example", rationale: { summary: ["A model."] } }
+  const entry = { ...pair, rationale: { summary: ["A model."] } }
   const manifest = { one: { example: id } }
   assert.throws(
     () => publicationPins(manifest, [entry], ["one"]),
-    /Missing pin: one\/example-no-skills/
+    /Missing pin: one\/baseline/
   )
   assert.throws(() => publicationPins({}, [entry], ["one"]), /Missing pin/)
   assert.throws(
@@ -107,11 +114,7 @@ test("requires a pin for each scenario and variant outside partial mode", () => 
   )
   assert.throws(
     () =>
-      publicationPins(
-        { one: { example: id, "example-no-skills": id } },
-        [entry],
-        ["one"]
-      ),
+      publicationPins({ one: { example: id, baseline: id } }, [entry], ["one"]),
     /Conflicting/
   )
   assert.equal(publicationPins(manifest, [entry], ["one"], true).size, 1)
@@ -121,7 +124,7 @@ test("replaces one scenario without mixing attempts or usage from the old experi
   const fresh = "d2e33ddc-64f1-4392-892c-d4db9f3d0146"
   const selected = publicationPins(
     { "example-eval": { example: fresh }, other: { example: id } },
-    [{ experiment: "example", rationale: { summary: ["Example"] } }],
+    [{ ...pair, rationale: { summary: ["Example"] } }],
     ["example-eval", "other"],
     true
   )

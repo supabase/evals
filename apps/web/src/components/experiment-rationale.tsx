@@ -1,4 +1,5 @@
 import { ExperimentLabel } from "@/components/results/experiment-label"
+import { publication } from "@/data/publication"
 import {
   getExperimentRationale,
   getExperimentResults,
@@ -8,7 +9,9 @@ import {
 
 function uploadDates(experiment: string) {
   const dates = new Set<string>()
-  for (const name of [experiment, experiment + "-no-skills"]) {
+  const pair = publication.find((entry) => entry.withSkills === experiment)
+  const names = pair ? [experiment, pair.withoutSkills] : [experiment]
+  for (const name of names) {
     for (const { experimentCreatedAt } of getExperimentResults(name)) {
       if (experimentCreatedAt) dates.add(experimentCreatedAt.slice(0, 10))
     }

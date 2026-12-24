@@ -1,3 +1,5 @@
+import type { PublishedExperiment } from "./publication.ts"
+
 // Each ID selects all attempts for one scenario and experiment.
 export const benchmarkPins = {
   "build-auth-001-email-password-flow": {
@@ -322,4 +324,4 @@ export const benchmarkPins = {
     "opencode-kimi-k3": "66f84377-4b0d-4be2-8f41-8e0756cbc40a",
     "opencode-kimi-k3-no-skills": "63331944-8a8c-4396-8add-d6fbe88f80d3",
   },
-}
+} satisfies Record<string, Record<PublishedExperiment, string>>

@@ -68,8 +68,11 @@ export function attachRationales(
   entries: typeof publication
 ) {
   return experiments.map((experiment) => {
-    const name = experiment.metadata.experiment.replace(/-no-skills$/, "")
-    const entry = entries.find((entry) => entry.experiment === name)
+    const name = experiment.metadata.experiment
+    const entry = entries.find(
+      ({ withSkills, withoutSkills }) =>
+        withSkills === name || withoutSkills === name
+    )
     if (!entry) throw new Error(`Missing rationale for ${experiment.id}`)
     return { ...experiment, rationale: entry.rationale }
   })
@@ -79,9 +82,9 @@ type Manifest = Record<string, Record<string, string>>
 type Pins = Map<string, { name: string; scenarios: Set<string> }>
 
 function variantNames(entries: typeof publication) {
-  return entries.flatMap(({ experiment }) => [
-    experiment,
-    experiment + "-no-skills",
+  return entries.flatMap(({ withSkills, withoutSkills }) => [
+    withSkills,
+    withoutSkills,
   ])
 }
 
@@ -466,36 +469,13 @@ export async function fetchUsage(
   return usages
 }
 
-async function main() {
-  const allowPartial = process.env.EVALS_ALLOW_PARTIAL === "1"
-  if (allowPartial && !process.argv.includes("--dev"))
-    throw new Error("EVALS_ALLOW_PARTIAL is only supported by pnpm web")
-  const startedAt = performance.now()
-  console.log("Loading Braintrust publication...")
-  const apiKey = process.env.BRAINTRUST_API_KEY,
-    projectId = process.env.BRAINTRUST_PROJECT_ID
-  if (!apiKey || !projectId)
-    throw new Error(
-      "Set BRAINTRUST_API_KEY and BRAINTRUST_PROJECT_ID in the repository .env"
-    )
-  uuid.parse(projectId)
-  const headers = {
-    Authorization: `Bearer ${apiKey}`,
-    "Content-Type": "application/json",
+export async function loadBenchmarkPins(allowPartial = false) {
+  const files = await readdir(resolve(root, "experiments/benchmark"))
+  for (const name of variantNames(publication)) {
+    if (!files.includes(name + ".experiment.ts"))
+      throw new Error(`Missing benchmark experiment: ${name}`)
   }
-  const request = createBraintrustRequest(headers, fetch)
-  const published = variantNames(publication)
-  const experimentNames = (
-    await readdir(resolve(root, "experiments/benchmark"))
-  )
-    .filter((name) => name.endsWith(".experiment.ts"))
-    .map((name) => name.slice(0, -".experiment.ts".length))
-  const missing = experimentNames.filter((name) => !published.includes(name))
-  const unexpected = published.filter((name) => !experimentNames.includes(name))
-  if (!allowPartial && (missing.length || unexpected.length))
-    console.warn(
-      `Published experiments differ from current benchmark. Missing: ${missing.join(", ") || "none"}. Unexpected: ${unexpected.join(", ") || "none"}.`
-    )
+
   const evalIds = []
   for (const dir of await readdir(resolve(root, "evals/benchmark"), {
     withFileTypes: true,
@@ -520,12 +500,28 @@ async function main() {
       }
     }
   if (!evalIds.length) throw new Error("No benchmark evals found")
-  const pins = publicationPins(
-    benchmarkPins,
-    publication,
-    evalIds,
-    allowPartial
-  )
+  return publicationPins(benchmarkPins, publication, evalIds, allowPartial)
+}
+
+async function main() {
+  const allowPartial = process.env.EVALS_ALLOW_PARTIAL === "1"
+  if (allowPartial && !process.argv.includes("--dev"))
+    throw new Error("EVALS_ALLOW_PARTIAL is only supported by pnpm web")
+  const startedAt = performance.now()
+  console.log("Loading Braintrust publication...")
+  const apiKey = process.env.BRAINTRUST_API_KEY,
+    projectId = process.env.BRAINTRUST_PROJECT_ID
+  if (!apiKey || !projectId)
+    throw new Error(
+      "Set BRAINTRUST_API_KEY and BRAINTRUST_PROJECT_ID in the repository .env"
+    )
+  uuid.parse(projectId)
+  const headers = {
+    Authorization: `Bearer ${apiKey}`,
+    "Content-Type": "application/json",
+  }
+  const request = createBraintrustRequest(headers, fetch)
+  const pins = await loadBenchmarkPins(allowPartial)
   const experiments = attachRationales(
     await fetchExperiments(request, projectId, pins),
     publication

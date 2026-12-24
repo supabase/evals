@@ -3,7 +3,8 @@ import { experimentRationaleSchema } from "@supabase-evals/core/eval-metadata"
 
 const publicationSchema = z.array(
   z.object({
-    experiment: z.string(),
+    withSkills: z.string(),
+    withoutSkills: z.string(),
     rationale: experimentRationaleSchema,
   })
 )
@@ -13,7 +14,8 @@ type Publication = z.infer<typeof publicationSchema>[number]
 // Review the rationale when updating a model or its reasoning effort.
 const entries = [
   {
-    experiment: "claude-code-opus-5.5",
+    withSkills: "claude-code-opus-5.5",
+    withoutSkills: "claude-code-opus-5.5-no-skills",
     rationale: {
       summary: [
         "Claude Code's ",
@@ -31,7 +33,8 @@ const entries = [
     },
   },
   {
-    experiment: "claude-code-sonnet-5.5",
+    withSkills: "claude-code-sonnet-5.5",
+    withoutSkills: "claude-code-sonnet-5.5-no-skills",
     rationale: {
       summary: [
         "Claude Code's ",
@@ -49,7 +52,8 @@ const entries = [
     },
   },
   {
-    experiment: "codex-gpt-6-luna",
+    withSkills: "codex-gpt-6-luna",
+    withoutSkills: "codex-gpt-6-luna-no-skills",
     rationale: {
       summary: [
         "A cost-effective model for everyday tasks, and the one behind the ",
@@ -62,7 +66,8 @@ const entries = [
     },
   },
   {
-    experiment: "codex-gpt-6.1-sol",
+    withSkills: "codex-gpt-6.1-sol",
+    withoutSkills: "codex-gpt-6.1-sol-no-skills",
     rationale: {
       summary: [
         {
@@ -74,7 +79,8 @@ const entries = [
     },
   },
   {
-    experiment: "grok-4.7",
+    withSkills: "grok-4.7",
+    withoutSkills: "grok-4.7-no-skills",
     rationale: {
       summary: [
         "Grok Build's ",
@@ -92,7 +98,8 @@ const entries = [
     },
   },
   {
-    experiment: "opencode-kimi-k3",
+    withSkills: "opencode-kimi-k3",
+    withoutSkills: "opencode-kimi-k3-no-skills",
     rationale: {
       summary: [
         "Included as an ",
@@ -104,6 +111,9 @@ const entries = [
       ],
     },
   },
-] satisfies Publication[]
+] as const satisfies readonly Publication[]
+
+type Entry = (typeof entries)[number]
+export type PublishedExperiment = Entry["withSkills" | "withoutSkills"]
 
 export const publication = publicationSchema.parse(entries)

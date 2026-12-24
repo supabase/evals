@@ -1,12 +1,16 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
+vi.mock("@/data/publication", () => ({
+  publication: [{ withSkills: "test-experiment", withoutSkills: "baseline" }],
+}))
+
 vi.mock("@/lib/eval-results", () => ({
   getSuiteResults: () => [],
   getVisibleExperiments: () => ["test-experiment"],
   getExperimentDisplay: () => undefined,
   getExperimentResults: (name: string) =>
-    name.endsWith("-no-skills")
+    name === "baseline"
       ? [{ experimentCreatedAt: "2026-12-24T18:53:01.928Z" }]
       : [
           { experimentCreatedAt: "2026-10-28T18:53:01.928Z" },
