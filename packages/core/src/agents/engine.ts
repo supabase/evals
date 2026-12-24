@@ -46,10 +46,9 @@ function modelProviderForAgent(id: AgentRunner['id']): ModelProvider {
       return 'openai';
     case 'grok':
       return 'spacexai';
+    case 'pi':
     case 'opencode':
-      throw new Error(
-        'opencode is multi-provider; its runner sets `modelProvider` from the model id'
-      );
+      throw new Error(`${id} must set modelProvider on its runner`);
     case 'ai-sdk':
       throw new Error('ai-sdk agents are not created through createCliAgent');
   }
@@ -121,7 +120,7 @@ export function createCliAgent<M extends string = string>(
         reasoningEffort: options.reasoningEffort,
         timeoutSec: args.timeoutSec,
       });
-      const { events } = raw
+      const { events, summary } = raw
         ? parser.parseTranscript(raw, {
             mcpServerNames: Object.keys(args.mcpServers ?? {}),
           })
@@ -148,6 +147,7 @@ export function createCliAgent<M extends string = string>(
         archiveSession(),
       ]);
       const adapted = adaptTranscript(events);
+      const promptAt = enriched?.promptAt ?? summary?.promptAt;
 
       // Surface run failures that would otherwise be invisible in results
       // (visible under --debug): the CLI's own error events, or a run that
@@ -169,15 +169,18 @@ export function createCliAgent<M extends string = string>(
         toolCalls: adapted.toolCalls,
         transcript: adapted.transcript,
         stoppedReason:
-          runner.deriveStopReason?.(raw, command) ?? processStopReason(command),
-        usage: runner.extractUsage?.(raw, options.model),
+          runner.deriveStopReason?.(raw, command) ??
+          (command.ok ? summary?.stoppedReason : undefined) ??
+          processStopReason(command),
+        usage: summary?.usage ?? runner.extractUsage?.(raw, options.model),
         stepCount:
-          (enriched ? enriched.stepCount : undefined) ??
+          enriched?.stepCount ??
+          summary?.stepCount ??
           runner.extractStepCount?.(raw),
         // 0 when the task's time is unknown or it never ran.
-        durationMs: taskDurationMs(adapted.transcript, enriched?.promptAt) ?? 0,
+        durationMs: taskDurationMs(adapted.transcript, promptAt) ?? 0,
         startedAt: start,
-        promptAt: enriched ? enriched.promptAt : undefined,
+        promptAt,
       };
     },
   };

@@ -23,6 +23,7 @@ const API_KEY_ENV_VAR = 'ENGINE_TEST_API_KEY';
 /** A parser that reports one assistant message, so the engine stays quiet. */
 const parser: AgentTranscriptParser = {
   parseTranscript: () => ({
+    errors: [],
     events: [{ type: 'message', role: 'assistant', content: 'done' }],
   }),
 };

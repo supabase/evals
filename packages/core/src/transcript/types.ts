@@ -43,7 +43,7 @@ export type ToolCall =
   | { kind: 'mcp'; server: string; toolName: string }
   | { kind: 'other'; toolName: string };
 
-import type { ModelUsage } from '../eval-metadata.js';
+import type { AgentUsage, ModelUsage } from '../eval-metadata.js';
 
 /** Token usage of the model request that emitted an event. */
 export type RequestUsage = Omit<ModelUsage, 'model'>;
@@ -96,6 +96,8 @@ export interface TranscriptEvent {
     cwd?: string;
     /** Skill names loaded by this call, when the parser can identify any. */
     loadedSkills?: string[];
+    /** Text shown to the model when the raw result also includes app-only data. */
+    modelOutput?: string;
     /** Tool result payload (for `tool_result`). */
     result?: unknown;
     /** Whether the tool call succeeded (for `tool_result`). */
@@ -109,4 +111,11 @@ export interface TranscriptEvent {
 export interface ParsedTranscript {
   events: TranscriptEvent[];
   errors: string[];
+  /** Run totals available while parsing, without decoding the stream again. */
+  summary?: {
+    stepCount: number;
+    promptAt?: number;
+    usage?: AgentUsage;
+    stoppedReason?: string;
+  };
 }

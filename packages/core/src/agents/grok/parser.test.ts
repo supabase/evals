@@ -12,6 +12,7 @@ function recordingSandbox() {
       calls.push({ command, env: options?.env });
       return { ok: true, exitCode: 0, stdout: '', stderr: '' };
     },
+    async copyToHost() {},
     async readFile() {
       return '';
     },

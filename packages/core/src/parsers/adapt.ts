@@ -21,6 +21,7 @@ export interface AdaptedTranscript {
 }
 
 interface ResolvedResult {
+  modelOutput?: string;
   result?: unknown;
   error?: string;
   ts?: number;
@@ -33,6 +34,7 @@ export function adaptTranscript(events: TranscriptEvent[]): AdaptedTranscript {
   for (const event of events) {
     if (event.type !== 'tool_result' || !event.tool?.id) continue;
     resultsById.set(event.tool.id, {
+      modelOutput: event.tool.modelOutput,
       ...toResolved(event.tool.result, event.tool.success),
       ...timed(event.timestamp),
     });
@@ -74,8 +76,14 @@ export function adaptTranscript(events: TranscriptEvent[]): AdaptedTranscript {
         type: 'tool_call',
         name: call.toolName,
         input: body,
-        output: resolved?.error === undefined ? resolved?.result : undefined,
-        error: resolved?.error,
+        output:
+          resolved?.error === undefined
+            ? (resolved?.modelOutput ?? resolved?.result)
+            : undefined,
+        error:
+          resolved?.error === undefined
+            ? undefined
+            : (resolved.modelOutput ?? resolved.error),
         ...timed(event.timestamp),
         ...(resolved?.ts ? { resultTs: resolved.ts } : {}),
         ...(event.tool.id ? { id: event.tool.id } : {}),

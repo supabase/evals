@@ -11,7 +11,7 @@
  * into every project scope the CLI harnesses discover natively:
  *
  *   - `.claude/skills/`  — Claude Code's project scope.
- *   - `.agents/skills/`  — Codex's and OpenCode's project scope.
+ *   - `.agents/skills/`  — Codex, OpenCode and Pi's project scope.
  *   - `.grok/skills/`    — Grok Build's project scope.
  *
  * Each CLI then discovers, advertises and loads the skills itself, in its own
@@ -31,7 +31,7 @@ export const SKILLS_CLI_VERSION = '1.7.0';
 
 /** Claude Code's project scope. */
 const CLAUDE_CODE_SKILLS_DIR = '.claude/skills';
-/** Codex's and OpenCode's shared project scope. */
+/** Codex, OpenCode and Pi's shared project scope. */
 const AGENTS_SKILLS_DIR = '.agents/skills';
 /** Grok Build's project scope. */
 const GROK_SKILLS_DIR = '.grok/skills';
@@ -52,6 +52,7 @@ const SKILLS_PATH_BY_AGENT: Record<AgentHarnessId, string | null> = {
   codex: AGENTS_SKILLS_DIR,
   grok: GROK_SKILLS_DIR,
   opencode: AGENTS_SKILLS_DIR,
+  pi: AGENTS_SKILLS_DIR,
 };
 
 const installAgents: AgentHarnessId[] = [];
@@ -59,12 +60,13 @@ const installDirs: string[] = [];
 for (const id of agentHarnessIdSchema.options) {
   const dir = SKILLS_PATH_BY_AGENT[id];
   if (dir === null) continue;
-  installAgents.push(id);
+  // Pi already reads Codex's .agents/skills. Selecting Pi also installs a second copy.
+  if (id !== 'pi') installAgents.push(id);
   if (!installDirs.includes(dir)) installDirs.push(dir);
 }
 
 /**
- * `skills add --agent` ids we install for — every harness with a project scope.
+ * `skills add --agent` ids we install for to cover every project scope.
  * Installed unconditionally rather than only for the experiment's own harness:
  * the ids collapse to a handful of directories, an unused one costs a directory
  * copy of a few kilobytes, and keeping one code path means no agent id has to
@@ -82,7 +84,7 @@ export const SKILLS_INSTALL_AGENTS: readonly AgentHarnessId[] = installAgents;
 
 /**
  * Every workspace-relative directory `SKILLS_INSTALL_AGENTS` populates, deduped
- * (`codex` and `opencode` share `.agents/skills`). Verified after install.
+ * (`codex`, `pi` and `opencode` share `.agents/skills`). Verified after install.
  */
 export const SKILLS_INSTALL_DIRS: readonly string[] = installDirs;
 

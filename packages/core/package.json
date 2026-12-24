@@ -12,10 +12,13 @@
     "./json": "./src/json.ts"
   },
   "scripts": {
+    "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "devDependencies": {
+    "@earendil-works/pi-coding-agent": "catalog:",
     "@opencode-ai/sdk": "catalog:",
+    "pi-mcp-adapter": "catalog:",
     "vitest": "catalog:"
   },
   "dependencies": {
