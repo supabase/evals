@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { agentHarnessIdSchema } from '@supabase-evals/core';
 import { parseEvalMarkdown } from '@supabase-evals/core/eval-markdown';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -126,7 +127,9 @@ describe('buildSkillsPrompt', () => {
     // Each CLI walks its own project scope and advertises the skills itself.
     // Our listing would duplicate that and name `files_read`, an ai-sdk-only
     // tool.
-    for (const agent of ['claude-code', 'codex', 'grok', 'opencode'] as const) {
+    for (const agent of agentHarnessIdSchema.options.filter(
+      (id) => id !== 'ai-sdk'
+    )) {
       expect(buildSkillsPrompt(agent, entries)).toBe('');
       expect(buildSkillsPrompt(agent, [])).toBe('');
     }
@@ -134,7 +137,7 @@ describe('buildSkillsPrompt', () => {
 });
 
 describe('buildSkillsAddCommand', () => {
-  it('installs for every CLI harness, source before the variadic --agent', () => {
+  it('installs for every CLI skill directory, source before the variadic --agent', () => {
     const command = buildSkillsAddCommand('/tmp/staging');
     expect(command).toBe(
       "skills add '/tmp/staging' --agent claude-code codex grok opencode --skill '*' --copy --yes"
@@ -251,7 +254,9 @@ describe('buildToolSurfaceAddendum', () => {
   it('is empty for every CLI agent, which never sees these tools', () => {
     // createCliAgent ignores `args.tools`; a CLI agent works the workspace with
     // its own built-in tools, so naming ours would describe tools it lacks.
-    for (const agent of ['claude-code', 'codex', 'grok', 'opencode'] as const) {
+    for (const agent of agentHarnessIdSchema.options.filter(
+      (id) => id !== 'ai-sdk'
+    )) {
       expect(buildToolSurfaceAddendum(agent)).toBe('');
       expect(buildToolSurfaceAddendum(agent, { skipCliInstall: true })).toBe(
         ''
