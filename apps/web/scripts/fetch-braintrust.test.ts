@@ -59,45 +59,119 @@ const usage: Parameters<typeof assemble>[3][number] = {
   input_tokens: 12,
   output_tokens: 3,
 }
+const pins = new Map([
+  [id, { name: "example", scenarios: new Set(["example-eval"]) }],
+])
 const make = (roots = [root], children = [score, task], usages = [usage]) =>
-  assemble([experiment], roots, children, usages, ["example-eval"])
+  assemble([experiment], roots, children, usages, pins)
 
 test("carries the pinned experiment's rationale into published results", () => {
   const rationale = {
     summary: ["A ", { text: "model", url: "https://example.com" }, "."],
   }
   const withoutSkills = "d2e33ddc-64f1-4392-892c-d4db9f3d0146"
-  const entries = [
-    { experiment: "example", withSkills: id, withoutSkills, rationale },
-  ]
+  const entries = [{ experiment: "example", rationale }]
   const [pinned, unskilled] = attachRationales(
-    [experiment, { ...experiment, id: withoutSkills }],
+    [
+      experiment,
+      {
+        ...experiment,
+        id: withoutSkills,
+        metadata: { ...experiment.metadata, experiment: "example-no-skills" },
+      },
+    ],
     entries
   )
   assert.deepEqual(unskilled.rationale, rationale)
-  const [result] = assemble(
-    [pinned],
-    [root],
-    [score, task],
-    [usage],
-    ["example-eval"]
-  )
+  const [result] = assemble([pinned], [root], [score, task], [usage], pins)
   assert.deepEqual(result.experimentRationale, rationale)
   assert.equal(result.experimentCreatedAt, experiment.created)
   assert.throws(() => attachRationales([experiment], []), /Missing rationale/)
 })
 
-test("requires both variants outside partial mode and rejects duplicate names", () => {
-  const rationale = { summary: ["A model."] }
-  const entry = { experiment: "example", withSkills: id, rationale }
+test("requires a pin for each scenario and variant outside partial mode", () => {
+  const entry = { experiment: "example", rationale: { summary: ["A model."] } }
+  const manifest = { one: { example: id } }
   assert.throws(
-    () => publicationPins([entry], false),
-    /Missing pinned variants/
+    () => publicationPins(manifest, [entry], ["one"]),
+    /Missing pin: one\/example-no-skills/
   )
-  assert.deepEqual(publicationPins([entry], true), { example: id })
+  assert.throws(() => publicationPins({}, [entry], ["one"]), /Missing pin/)
   assert.throws(
-    () => publicationPins([entry, entry], true),
-    /distinct experiment names/
+    () => publicationPins(manifest, [entry, entry], ["one"], true),
+    /distinct/
+  )
+  assert.throws(
+    () => publicationPins(manifest, [entry], ["other"]),
+    /Unknown scenario/
+  )
+  assert.throws(
+    () =>
+      publicationPins(
+        { one: { example: id, "example-no-skills": id } },
+        [entry],
+        ["one"]
+      ),
+    /Conflicting/
+  )
+  assert.equal(publicationPins(manifest, [entry], ["one"], true).size, 1)
+})
+
+test("replaces one scenario without mixing attempts or usage from the old experiment", () => {
+  const fresh = "d2e33ddc-64f1-4392-892c-d4db9f3d0146"
+  const selected = publicationPins(
+    { "example-eval": { example: fresh }, other: { example: id } },
+    [{ experiment: "example", rationale: { summary: ["Example"] } }],
+    ["example-eval", "other"],
+    true
+  )
+  const other = {
+    ...root,
+    id: "other",
+    root_span_id: "other",
+    metadata: {
+      ...root.metadata,
+      eval: "other",
+      source_path: "benchmark/example/other/run-1/result.json",
+    },
+  }
+  const spans = [score, task]
+  const rows: (typeof root)[] = [
+    root,
+    other,
+    { ...root, experiment_id: fresh, scores: { passed: 1 } },
+  ]
+  const children: (typeof score)[] = [
+    ...spans,
+    ...spans.map((s) => ({ ...s, id: s.id + "2", root_span_id: "other" })),
+    { ...task, experiment_id: fresh },
+    { ...score, experiment_id: fresh, scores: { passed: 1 } },
+  ]
+  const experiments = [experiment, { ...experiment, id: fresh }]
+  const results = assemble(
+    experiments,
+    rows,
+    children,
+    [usage, { ...usage, experiment_id: fresh, input_tokens: 42 }],
+    selected
+  )
+  assert.deepEqual(
+    results.map((r) => [r.eval, r.passed, r.traceUsage?.inputTokens]),
+    [
+      ["example-eval", true, 42],
+      ["other", false, undefined],
+    ]
+  )
+  assert.throws(
+    () =>
+      assemble(
+        experiments,
+        rows.slice(0, 2),
+        children.slice(0, 4),
+        [],
+        selected
+      ),
+    /Incomplete/
   )
 })
 
@@ -181,14 +255,7 @@ test("allows partial publications only when requested", () => {
     metadata: { ...experiment.metadata, expected_runs: undefined },
   }
   assert.throws(
-    () =>
-      assemble(
-        [partial],
-        [root],
-        [score, task],
-        [usage],
-        ["example-eval", "another-eval"]
-      ),
+    () => assemble([partial], [root], [score, task], [usage], pins),
     /Incomplete/
   )
   const results = assemble(
@@ -196,17 +263,17 @@ test("allows partial publications only when requested", () => {
     [root],
     [score, task],
     [usage],
-    ["example-eval", "another-eval"],
+    pins,
     true
   )
   assert.equal(results.length, 1)
-  assert.throws(() => assemble([partial], [], [], [], [], true), /no results/)
+  assert.throws(() => assemble([partial], [], [], [], pins, true), /no results/)
   assert.throws(
-    () => assemble([partial], [root], [score], [], [], true),
+    () => assemble([partial], [root], [score], [], pins, true),
     /Missing or inconsistent/
   )
   assert.throws(
-    () => assemble([partial], [root, root], [score, task], [], [], true),
+    () => assemble([partial], [root, root], [score, task], [], pins, true),
     /Duplicate/
   )
 })
@@ -218,9 +285,35 @@ test("identifies invalid results", () => {
   )
 })
 
+test("splits large manifests across requests without dropping experiments", async () => {
+  const manifest = new Map(pins)
+  for (let i = 0; i < 275; i++)
+    manifest.set(crypto.randomUUID(), {
+      name: experiment.metadata.experiment,
+      scenarios: new Set(["example-eval"]),
+    })
+  const results = await fetchExperiments(
+    async (url) => {
+      const request = new URL(url)
+      assert.ok(request.href.length < 8192)
+      return Response.json({
+        objects: request.searchParams
+          .getAll("ids")
+          .map((id) => ({ ...experiment, id })),
+      })
+    },
+    crypto.randomUUID(),
+    manifest
+  )
+  assert.equal(results.length, manifest.size)
+})
+
 test("fetches only pinned experiments and validates their identities", async () => {
   const secondId = "d2e33ddc-64f1-4392-892c-d4db9f3d0146"
-  const pinned = { example: id, second: secondId }
+  const pinned = new Map([
+    ...pins,
+    [secondId, { name: "second", scenarios: new Set(["example-eval"]) }],
+  ])
   const projectId = "448cc19e-afdf-4e96-b92a-6e02522603a0"
   let requested: URL | undefined
   const request = async (url: string | URL) => {
@@ -260,13 +353,9 @@ test("fetches only pinned experiments and validates their identities", async () 
           ],
         }),
       projectId,
-      { example: id }
+      pins
     ),
     /Unexpected experiment/
-  )
-  await assert.rejects(
-    fetchExperiments(request, projectId, { example: id, second: id }),
-    /distinct/
   )
 })
 

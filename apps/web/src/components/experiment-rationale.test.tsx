@@ -5,9 +5,13 @@ vi.mock("@/lib/eval-results", () => ({
   getSuiteResults: () => [],
   getVisibleExperiments: () => ["test-experiment"],
   getExperimentDisplay: () => undefined,
-  getExperimentResults: () => [
-    { experimentCreatedAt: "2026-10-28T18:53:01.928Z" },
-  ],
+  getExperimentResults: (name: string) =>
+    name.endsWith("-no-skills")
+      ? [{ experimentCreatedAt: "2026-12-24T18:53:01.928Z" }]
+      : [
+          { experimentCreatedAt: "2026-10-28T18:53:01.928Z" },
+          { experimentCreatedAt: "2026-10-28T18:53:02.928Z" },
+        ],
   getExperimentRationale: () => ({
     summary: [
       "See the ",
@@ -25,8 +29,9 @@ describe("inline rationale links", () => {
     expect(html).toContain('See the <a href="https://example.com/model"')
     expect(html).toContain(">model</a>.")
     expect(html).toContain("Experiment upload dates")
-    expect(html).toContain(
-      'dateTime="2026-10-28T18:53:01.928Z">2026-10-28</time>'
-    )
+    expect(html.match(/<time[^>]*>([^<]+)<\/time>/g)).toEqual([
+      '<time dateTime="2026-10-28">2026-10-28</time>',
+      '<time dateTime="2026-12-24">2026-12-24</time>',
+    ])
   })
 })

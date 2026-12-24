@@ -6,6 +6,16 @@ import {
   getVisibleExperiments,
 } from "@/lib/eval-results"
 
+function uploadDates(experiment: string) {
+  const dates = new Set<string>()
+  for (const name of [experiment, experiment + "-no-skills"]) {
+    for (const { experimentCreatedAt } of getExperimentResults(name)) {
+      if (experimentCreatedAt) dates.add(experimentCreatedAt.slice(0, 10))
+    }
+  }
+  return [...dates].sort()
+}
+
 export function ExperimentRationale() {
   const experiments = getVisibleExperiments(
     getSuiteResults("benchmark")
@@ -60,15 +70,19 @@ export function ExperimentRationale() {
           <caption className="sr-only">Experiment upload dates</caption>
           <tbody>
             {experiments.map((experiment) => {
-              const createdAt =
-                getExperimentResults(experiment)[0]?.experimentCreatedAt
+              const dates = uploadDates(experiment)
               return (
                 <tr key={experiment}>
                   <th scope="row" className="py-1 pr-6 font-normal">
                     <ExperimentLabel experiment={experiment} />
                   </th>
                   <td className="py-1 align-top whitespace-nowrap tabular-nums">
-                    <time dateTime={createdAt}>{createdAt?.slice(0, 10)}</time>
+                    {dates.map((date, i) => (
+                      <span key={date}>
+                        {i > 0 && ", "}
+                        <time dateTime={date}>{date}</time>
+                      </span>
+                    ))}
                   </td>
                 </tr>
               )
