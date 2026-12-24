@@ -1,0 +1,12 @@
+project_id = "customer-visibility-baseline"
+
+[api]
+port = 54321
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 15
+
+[auth]
+site_url = "http://127.0.0.1:4173"
