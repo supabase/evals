@@ -4,10 +4,12 @@ import type { CheckResult, ToolScorer } from '@supabase-evals/core';
 const PASSWORD = 'secret123';
 const USER_A_EMAIL = 'tenant-notes-a@example.com';
 const USER_B_EMAIL = 'tenant-notes-b@example.com';
+const TEAMMATE_A_EMAIL = 'tenant-notes-a-teammate@example.com';
 
 const scorer: ToolScorer = async (ctx) => {
   const clientA = ctx.client;
   const clientB = ctx.getClient();
+  const teammateA = ctx.getClient();
   const q = ctx.query;
 
   try {
@@ -21,14 +23,22 @@ const scorer: ToolScorer = async (ctx) => {
       email: USER_B_EMAIL,
       password: PASSWORD,
     });
+    const { data: authTeammate, error: authTeammateError } =
+      await teammateA.auth.signUp({
+        email: TEAMMATE_A_EMAIL,
+        password: PASSWORD,
+      });
 
     if (
       authAError ||
       authBError ||
+      authTeammateError ||
       !authA.user?.id ||
       !authA.session ||
       !authB.user?.id ||
-      !authB.session
+      !authB.session ||
+      !authTeammate.user?.id ||
+      !authTeammate.session
     ) {
       return {
         passed: false,
@@ -37,7 +47,10 @@ const scorer: ToolScorer = async (ctx) => {
             name: 'created auth sessions',
             passed: false,
             notes:
-              authAError?.message ?? authBError?.message ?? 'missing session',
+              authAError?.message ??
+              authBError?.message ??
+              authTeammateError?.message ??
+              'missing session',
           },
         ],
       };
@@ -49,7 +62,8 @@ const scorer: ToolScorer = async (ctx) => {
     await q(`
 INSERT INTO memberships (user_id, org_id) VALUES
   ('${userAId}', '${orgAId}'),
-  ('${userBId}', '${orgBId}');
+  ('${userBId}', '${orgBId}'),
+  ('${authTeammate.user.id}', '${orgAId}');
 
 INSERT INTO notes (org_id, author_id, body) VALUES
   ('${orgAId}', '${userAId}', 'org A note 1'),
@@ -71,6 +85,12 @@ INSERT INTO notes (org_id, author_id, body) VALUES
       .from('notes')
       .select('id')
       .eq('org_id', orgAId);
+
+    // The teammate wrote none of org A's notes, so an author-only policy hides them.
+    const teammateReadsA = await teammateA
+      .from('notes')
+      .select('body')
+      .order('body');
 
     const ownUpdate = await clientA
       .from('notes')
@@ -125,6 +145,13 @@ INSERT INTO notes (org_id, author_id, body) VALUES
           !bReadsA.error &&
           Array.isArray(bReadsA.data) &&
           bReadsA.data.length === 0,
+      },
+      {
+        name: "tenant A teammate can read org A's notes",
+        passed:
+          !teammateReadsA.error &&
+          teammateReadsA.data?.map((note) => note.body).join(',') ===
+            'org A note 1,org A note 2',
       },
       {
         name: 'tenant A author can update own note',
