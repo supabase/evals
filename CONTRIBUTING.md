@@ -142,6 +142,8 @@ For internal dashboards, see the [guide to reading eval results in Hex](https://
 
 The [evals web app](https://supabase.com/evals) fetches benchmark results from Braintrust at build time. After refreshing scenarios in CI, update their Braintrust experiment IDs in [benchmark-pins.ts](apps/web/src/data/benchmark-pins.ts) for each affected model and skills setting. Keep model rationales in [publication.ts](apps/web/src/data/publication.ts).
 
+When publishing results, add a short summary to the top of [changelog.ts](apps/web/src/data/changelog.ts). Group updates by date.
+
 For local UI work with a partial run, temporarily keep only the uploaded results in the manifest and start the server with `EVALS_ALLOW_PARTIAL=1 pnpm web`.
 
 ## Reviewing an eval

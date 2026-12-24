@@ -1,23 +1,9 @@
 import { ExperimentLabel } from "@/components/results/experiment-label"
-import { publication } from "@/data/publication"
 import {
   getExperimentRationale,
-  getExperimentResults,
   getSuiteResults,
   getVisibleExperiments,
 } from "@/lib/eval-results"
-
-function uploadDates(experiment: string) {
-  const dates = new Set<string>()
-  const pair = publication.find((entry) => entry.withSkills === experiment)
-  const names = pair ? [experiment, pair.withoutSkills] : [experiment]
-  for (const name of names) {
-    for (const { experimentCreatedAt } of getExperimentResults(name)) {
-      if (experimentCreatedAt) dates.add(experimentCreatedAt.slice(0, 10))
-    }
-  }
-  return [...dates].sort()
-}
 
 export function ExperimentRationale() {
   const experiments = getVisibleExperiments(
@@ -65,34 +51,6 @@ export function ExperimentRationale() {
           )
         })}
       </ul>
-      <div className="mt-6 text-xs text-muted-foreground">
-        <h3 className="text-sm font-medium text-foreground">
-          Experiment upload dates
-        </h3>
-        <table className="mt-3 text-left">
-          <caption className="sr-only">Experiment upload dates</caption>
-          <tbody>
-            {experiments.map((experiment) => {
-              const dates = uploadDates(experiment)
-              return (
-                <tr key={experiment}>
-                  <th scope="row" className="py-1 pr-6 font-normal">
-                    <ExperimentLabel experiment={experiment} />
-                  </th>
-                  <td className="py-1 align-top whitespace-nowrap tabular-nums">
-                    {dates.map((date, i) => (
-                      <span key={date}>
-                        {i > 0 && ", "}
-                        <time dateTime={date}>{date}</time>
-                      </span>
-                    ))}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
     </section>
   )
 }
