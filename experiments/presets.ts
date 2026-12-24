@@ -85,3 +85,12 @@ export const opencodeKimiK3 = {
   localStack: localStackRuntime(),
   skills,
 } satisfies ExperimentPreset;
+
+export const opencodeQwen4 = {
+  agent: opencodeAgent({
+    model: 'alibaba/qwen4-35b-a3b',
+  }),
+  runtime: defaultRuntime(),
+  localStack: localStackRuntime(),
+  skills,
+} satisfies ExperimentPreset;

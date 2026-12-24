@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CommandResult } from '../../index.js';
 import {
   buildOpencodeConfig,
@@ -24,11 +24,52 @@ describe('opencode runner', () => {
     expect(providerForModel('anthropic/claude-sonnet-5-5')).toBe('anthropic');
     expect(providerForModel('openai/gpt-5.4')).toBe('openai');
     expect(providerForModel('moonshotai/kimi-k3')).toBe('moonshotai');
+    expect(providerForModel('alibaba/qwen4-35b-a3b')).toBe('alibaba');
   });
+
+  it('skips the catalog refresh for Kimi', async () => {
+    const runner = createOpencodeRunner('moonshotai/kimi-k3');
+    const exec = vi.fn().mockResolvedValue({ ok: true });
+    await runner.install(
+      { workspace: '/w', exec, readFile: vi.fn(), copyToHost: vi.fn() },
+      runner.defaultCliVersion,
+      'key'
+    );
+    expect(exec).not.toHaveBeenCalledWith(
+      expect.stringContaining('models vercel --refresh'),
+      expect.anything()
+    );
+  });
+
+  it.each([
+    [false, '', 'OpenCode model refresh failed'],
+    [true, 'vercel/alibaba/qwen4-max', 'OpenCode model missing after refresh'],
+    [true, 'vercel/alibaba/qwen4-35b-a3b\n', undefined],
+  ])(
+    'checks the refreshed Qwen catalog (ok=%s, models=%s)',
+    async (ok, stdout, error) => {
+      const runner = createOpencodeRunner('alibaba/qwen4-35b-a3b');
+      const exec = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true })
+        .mockResolvedValueOnce({ ok, stdout, stderr: '' });
+      const install = runner.install(
+        { workspace: '/w', exec, readFile: vi.fn(), copyToHost: vi.fn() },
+        runner.defaultCliVersion,
+        'key'
+      );
+      if (error) await expect(install).rejects.toThrow(error);
+      else await expect(install).resolves.toBeUndefined();
+      expect(exec).toHaveBeenLastCalledWith(
+        expect.stringContaining('models vercel --refresh'),
+        expect.anything()
+      );
+    }
+  );
 
   it('throws a clear error for a vendor missing from the provider enum', () => {
     expect(() => providerForModel('mistral/some-model')).toThrowError(
-      /Unsupported model vendor in "mistral\/some-model".*anthropic, openai, moonshotai, spacexai/
+      /Unsupported model vendor in "mistral\/some-model".*anthropic, openai, moonshotai, spacexai, alibaba/
     );
   });
 
