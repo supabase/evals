@@ -1133,12 +1133,14 @@ const MCP_ELICITATION_TOOLS = [
 export function supabaseMcpServer(
   options: {
     features?: string[];
-    /** Defaults to platform-lite's npm pin. Requires `--http-token`. */
+    /** npm version or tag, or a package URL such as a pkg.pr.new preview. Requires `--http-token`. */
     version?: string;
     /** Build a supabase/mcp branch, tag, or full commit SHA instead. */
     revision?: string;
     /** Tools that run without a confirmation elicitation. Defaults to all. */
     skipElicitations?: string[];
+    /** Enables MCP Apps with `experimental_apps=true` on the agent's MCP URL. */
+    experimentalApps?: boolean;
   } = {}
 ): McpServerDefinition {
   if (options.revision !== undefined && options.version !== undefined) {
@@ -1212,10 +1214,14 @@ export function supabaseMcpServer(
           },
           secrets: [token, httpToken],
         });
+        const url = new URL(server.url);
+        if (options.experimentalApps) {
+          url.searchParams.set('experimental_apps', 'true');
+        }
         return {
           config: {
             type: 'http',
-            url: server.url,
+            url: url.href,
             headers: { Authorization: `Bearer ${httpToken}` },
           },
           cleanup: server.close,
@@ -1252,10 +1258,13 @@ export function supabaseMcpServer(
         };
       }
 
+      const version = options.version ?? MCP_SERVER_VERSION;
       // No TTY on the host to confirm a package install.
       return start('npx', [
         '-y',
-        `@supabase/mcp-server-supabase@${options.version ?? MCP_SERVER_VERSION}`,
+        /^https?:\/\//.test(version)
+          ? version
+          : `@supabase/mcp-server-supabase@${version}`,
       ]);
     },
   };
