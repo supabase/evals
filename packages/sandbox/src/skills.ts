@@ -31,7 +31,7 @@ export const SKILLS_CLI_VERSION = '1.7.0';
 
 /** Claude Code's project scope. */
 const CLAUDE_CODE_SKILLS_DIR = '.claude/skills';
-/** Codex's and OpenCode's shared project scope. */
+/** Codex's, OpenCode's, and Pi's shared project scope. */
 const AGENTS_SKILLS_DIR = '.agents/skills';
 /** Grok Build's project scope. */
 const GROK_SKILLS_DIR = '.grok/skills';
@@ -52,19 +52,20 @@ const SKILLS_PATH_BY_AGENT: Record<AgentHarnessId, string | null> = {
   codex: AGENTS_SKILLS_DIR,
   grok: GROK_SKILLS_DIR,
   opencode: AGENTS_SKILLS_DIR,
+  pi: AGENTS_SKILLS_DIR,
 };
 
 const installAgents: AgentHarnessId[] = [];
 const installDirs: string[] = [];
 for (const id of agentHarnessIdSchema.options) {
   const dir = SKILLS_PATH_BY_AGENT[id];
-  if (dir === null) continue;
+  if (dir === null || installDirs.includes(dir)) continue;
   installAgents.push(id);
-  if (!installDirs.includes(dir)) installDirs.push(dir);
+  installDirs.push(dir);
 }
 
 /**
- * `skills add --agent` ids we install for — every harness with a project scope.
+ * `skills add --agent` ids we install for — one per harness project scope.
  * Installed unconditionally rather than only for the experiment's own harness:
  * the ids collapse to a handful of directories, an unused one costs a directory
  * copy of a few kilobytes, and keeping one code path means no agent id has to
@@ -81,8 +82,10 @@ for (const id of agentHarnessIdSchema.options) {
 export const SKILLS_INSTALL_AGENTS: readonly AgentHarnessId[] = installAgents;
 
 /**
- * Every workspace-relative directory `SKILLS_INSTALL_AGENTS` populates, deduped
- * (`codex` and `opencode` share `.agents/skills`). Verified after install.
+ * Every workspace-relative directory `SKILLS_INSTALL_AGENTS` populates. One
+ * `--agent` id per directory: `codex`, `opencode`, and `pi` share
+ * `.agents/skills`, and the CLI's own `pi` id would add a duplicate `.pi/skills`
+ * that Pi also discovers. Verified after install.
  */
 export const SKILLS_INSTALL_DIRS: readonly string[] = installDirs;
 
