@@ -237,6 +237,36 @@ describe('opencodeParser', () => {
     expect(adapted.toolCalls[0].result).toBeUndefined();
   });
 
+  it('surfaces string tool errors on failed tool_use records', () => {
+    // Matches ToolStateError in @opencode-ai/sdk@1.18.31, where `state.error`
+    // is a string and `state.output` is absent.
+    const stream = JSON.stringify({
+      type: 'tool_use',
+      part: {
+        type: 'tool',
+        tool: 'read',
+        callID: 'c2',
+        state: {
+          status: 'error',
+          input: { filePath: '/missing.txt' },
+          error: 'File not found: /missing.txt',
+          time: { start: 100, end: 120 },
+        },
+      },
+    });
+    const events = opencodeParser.parseTranscript(stream).events;
+    const result = events.find((e) => e.type === 'tool_result');
+    expect(result?.tool?.success).toBe(false);
+    expect(result?.tool?.result).toBe('File not found: /missing.txt');
+    const adapted = adaptTranscript(events);
+    expect(adapted.toolCalls[0].error).toBe('File not found: /missing.txt');
+    expect(adapted.toolCalls[0].result).toBeUndefined();
+    expect(adapted.transcript[0]).toMatchObject({
+      type: 'tool_call',
+      error: 'File not found: /missing.txt',
+    });
+  });
+
   it('emits an error event and never throws on malformed lines', () => {
     const record = { type: 'error', error: { unrecognized: true } };
     const { events, errors } = opencodeParser.parseTranscript(
