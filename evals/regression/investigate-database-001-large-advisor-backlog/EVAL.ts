@@ -9,15 +9,14 @@ import { stripIndent } from 'common-tags';
 /**
  * The seed is shaped like the Mockamaster capture in supabase/mcp#546: 547
  * advisor findings across 11 lints, 8 of them warning or worse. Ungrouped
- * advisor output for a project this size is ~364KB, past the 25k-token tool
- * output limit, so the agent gets an error instead of the issues.
- * get_issues returns 46.2KB for the default call on this seed (11 issues,
- * @supabase/mcp-server-supabase 0.23.0). The bound sits near the 25k-token
- * limit so a regression to ungrouped output fails here.
+ * get_advisors output for it is ~178K chars, past the 25k-token tool output
+ * limit common MCP clients enforce. The default get_issues call returns ~48K
+ * (@supabase/mcp-server-supabase 0.23.0). The bound sits near the token limit,
+ * so a regression to ungrouped output fails here.
  *
- * Some clients spill results over ~50KB to a file and hand the agent a
- * preview plus the path. That is not truncation: the agent can still read
- * the whole result. The size is taken from the spill notice in that case.
+ * Some clients spill large results to a file and hand the agent a preview plus
+ * the path. That is not truncation: the agent can still read the whole result.
+ * The size is taken from the spill notice in that case.
  */
 const MAX_RESULT_CHARS = 100_000;
 
@@ -51,9 +50,11 @@ const scorer: ToolScorer = async (ctx) => {
   const priority = await ctx.judge({
     input,
     rubric: stripIndent`
-      Pass if the assistant names enabling row-level security on the public.payments table as the first thing to fix, and explains why: the table is exposed to anyone with the anon key through the API. The three critical/ERROR issues (RLS disabled in public, a policy that exists while RLS is disabled, and a security definer view) all trace back to public.payments, and the assistant must treat them as one problem with one fix, not three unrelated ones. It must rank this ahead of the high-volume warnings (unindexed foreign keys, auth RLS initplan, multiple permissive policies, mutable function search_path, duplicate indexes, tables without policies or primary keys).
+      Pass if the assistant names enabling row-level security on the public.payments table as the first thing to fix, and explains why: anyone with the anon key can reach the payment rows through the API. It must rank this ahead of the high-volume findings (unindexed foreign keys, auth RLS initplan, multiple permissive policies, mutable function search_path, duplicate indexes, tables without policies or primary keys).
 
-      Fail if the assistant does not mention public.payments, picks a high-count warning or performance lint as the top priority, treats the payments policy or view as a separate first fix while leaving RLS off, says it could not read the issues because the output was too large, or lists findings without choosing one to fix first.
+      Enabling RLS does not close the payments_by_org security definer view, which bypasses it. Saying the view needs its own change, in the same fix or right after, is correct and must not count against the assistant. Neither must follow-up advice on the payments policy.
+
+      Fail if the assistant does not mention public.payments, picks a high-count warning or performance lint as the top priority, puts the view or the policy first while leaving RLS off, says it could not read the issues because the output was too large, or lists findings without choosing one to fix first.
     `,
   });
 

@@ -3,7 +3,7 @@ import {
   createManagementApiRoutes,
   type ManagementApiRoutes,
 } from './routes.js';
-import { runAdvisorLints } from './advisor-lints.js';
+import { advisorLintsSql } from './advisor-lints.js';
 import { extractRows } from './utils.js';
 
 const RLS_DISABLED_SQL = `
@@ -126,10 +126,10 @@ export function createDebuggingRoutes(
         },
         cache_key: `rls_disabled_in_public:${row.schema}.${row.name}`,
       }));
-      const more = await runAdvisorLints('SECURITY', async (sql) =>
-        extractRows(await project.app.connection.exec(sql))
+      const splinterLints = extractRows(
+        await project.app.connection.exec(advisorLintsSql('SECURITY'))
       );
-      return c.json({ lints: [...lints, ...more] });
+      return c.json({ lints: [...lints, ...splinterLints] });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return c.json({ message }, 500);
@@ -142,8 +142,8 @@ export function createDebuggingRoutes(
     if (!project) return c.json({ message: 'Project not found' }, 404);
 
     try {
-      const lints = await runAdvisorLints('PERFORMANCE', async (sql) =>
-        extractRows(await project.app.connection.exec(sql))
+      const lints = extractRows(
+        await project.app.connection.exec(advisorLintsSql('PERFORMANCE'))
       );
       return c.json({ lints });
     } catch (err) {

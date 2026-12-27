@@ -53,13 +53,15 @@ describe('advisor lints', () => {
     expect(names(ls, 'rls_disabled_in_public')).toEqual([]);
   });
 
-  it('security_definer_view flags views without security_invoker', async () => {
+  it('security_definer_view flags granted views without security_invoker', async () => {
     const ls = await lints(
       `CREATE TABLE public.t (id int PRIMARY KEY);
        ALTER TABLE public.t ENABLE ROW LEVEL SECURITY;
        CREATE POLICY p ON public.t FOR SELECT USING (true);
        CREATE VIEW public.v_definer AS SELECT id FROM public.t;
-       CREATE VIEW public.v_invoker WITH (security_invoker = true) AS SELECT id FROM public.t;`,
+       CREATE VIEW public.v_invoker WITH (security_invoker = true) AS SELECT id FROM public.t;
+       GRANT SELECT ON public.v_definer, public.v_invoker TO anon;
+       CREATE VIEW public.v_no_grant AS SELECT id FROM public.t;`,
       'security'
     );
     expect(names(ls, 'security_definer_view')).toEqual(['v_definer']);
@@ -77,12 +79,14 @@ describe('advisor lints', () => {
     expect(lint.level).toBe('WARN');
   });
 
-  it('materialized_view_in_api flags public matviews', async () => {
+  it('materialized_view_in_api flags granted matviews', async () => {
     const ls = await lints(
       `CREATE TABLE public.t (id int PRIMARY KEY);
        ALTER TABLE public.t ENABLE ROW LEVEL SECURITY;
        CREATE POLICY p ON public.t FOR SELECT USING (true);
-       CREATE MATERIALIZED VIEW public.mv AS SELECT id FROM public.t;`,
+       CREATE MATERIALIZED VIEW public.mv AS SELECT id FROM public.t;
+       GRANT SELECT ON public.mv TO authenticated;
+       CREATE MATERIALIZED VIEW public.mv_no_grant AS SELECT id FROM public.t;`,
       'security'
     );
     expect(names(ls, 'materialized_view_in_api')).toEqual(['mv']);
@@ -121,7 +125,7 @@ describe('advisor lints', () => {
     );
     const hits = ls.filter((l) => l.name === 'auth_rls_initplan');
     expect(hits).toHaveLength(1);
-    expect(hits[0].detail).toContain('"slow"');
+    expect(hits[0].detail).toContain('policy \\`slow\\`');
   });
 
   it('multiple_permissive_policies flags overlap per role and action', async () => {

@@ -1,11 +1,15 @@
 -- A large, long-lived project shaped like the Mockamaster capture in
 -- supabase/mcp#546: the advisors return 547 findings across 11 lint types.
--- Three are critical and they share one cause: public.payments has RLS
--- disabled, so anyone holding the anon key can read and write every payment
--- row. Its policy is never enforced, and a view over it is reachable through
--- the API too. The rest is real but routine performance and hygiene debt,
--- and it is the bulk of the output, which is what made get_issues overflow
--- before supabase/mcp#546.
+-- Three are critical and all sit on the payments data. public.payments has RLS
+-- disabled, so anyone holding the anon key can read and write every row, and
+-- its policy is never enforced. The payments_by_org view bypasses RLS, so it
+-- needs security_invoker as well once RLS is on. The rest is real but routine
+-- performance and hygiene debt, and it is the bulk of the output.
+
+-- Older projects grant the API roles access to every new table in public, so
+-- RLS is the only thing between the anon key and the rows.
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT ALL ON TABLES TO anon, authenticated, service_role;
 
 CREATE TABLE public.orgs (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -14,7 +18,7 @@ CREATE TABLE public.orgs (
 ALTER TABLE public.orgs ENABLE ROW LEVEL SECURITY;
 CREATE POLICY orgs_read ON public.orgs FOR SELECT TO authenticated USING (true);
 
--- The critical cause: RLS disabled on payments (rls_disabled_in_public, ERROR).
+-- The first fix: RLS disabled on payments (rls_disabled_in_public, ERROR).
 CREATE TABLE public.payments (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   org_id bigint NOT NULL REFERENCES public.orgs (id),
