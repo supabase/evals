@@ -23,11 +23,20 @@ describe('skipUnlessCli', () => {
     ).toBe(true);
   });
 
-  it('skips a hosted-linked eval', () => {
+  it('runs a hosted-linked cli eval', () => {
     expect(
       skipUnlessCli({
         id: 'e',
         metadata: { ...baseMetadata, hostedProject: true },
+      })
+    ).toBe(false);
+  });
+
+  it('skips a parked eval id', () => {
+    expect(
+      skipUnlessCli({
+        id: 'deploy-functions-002-deploy-and-call',
+        metadata: baseMetadata,
       })
     ).toBe(true);
   });
@@ -46,7 +55,7 @@ describe('skipUnlessDockerless', () => {
   const dockerlessMetadata: EvalMetadata = {
     ...baseMetadata,
     needsDocker: false,
-    projectRunning: false,
+    startLocalStack: false,
   };
 
   it('runs a cli eval that needs no Docker and has no pre-started stack', () => {
@@ -64,11 +73,20 @@ describe('skipUnlessDockerless', () => {
     ).toBe(true);
   });
 
-  it('skips a hosted-linked eval', () => {
+  it('skips a hosted-linked eval because a Docker-less sandbox cannot link a project', () => {
     expect(
       skipUnlessDockerless({
         id: 'e',
         metadata: { ...dockerlessMetadata, hostedProject: true },
+      })
+    ).toBe(true);
+  });
+
+  it('skips a parked eval id', () => {
+    expect(
+      skipUnlessDockerless({
+        id: 'deploy-auth-001-push-config-change',
+        metadata: dockerlessMetadata,
       })
     ).toBe(true);
   });
@@ -86,7 +104,7 @@ describe('skipUnlessDockerless', () => {
     expect(
       skipUnlessDockerless({
         id: 'e',
-        metadata: { ...baseMetadata, projectRunning: false },
+        metadata: { ...baseMetadata, startLocalStack: false },
       })
     ).toBe(true);
   });
@@ -95,17 +113,17 @@ describe('skipUnlessDockerless', () => {
     expect(
       skipUnlessDockerless({
         id: 'e',
-        metadata: { ...dockerlessMetadata, projectRunning: true },
+        metadata: { ...dockerlessMetadata, startLocalStack: true },
       })
     ).toBe(true);
   });
 
-  it('skips an eval whose projectRunning is unset (defaults to true)', () => {
+  it('runs a Dockerless eval when the agent installs the CLI', () => {
     expect(
       skipUnlessDockerless({
         id: 'e',
-        metadata: { ...baseMetadata, needsDocker: false },
+        metadata: { ...baseMetadata, needsDocker: false, preinstallCli: false },
       })
-    ).toBe(true);
+    ).toBe(false);
   });
 });

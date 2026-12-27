@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as core from '@supabase-evals/core';
+import * as agentEnvironment from '../src/agent-environment.js';
+import * as cliBuild from '../src/cli-build.js';
 import {
   buildDockerDaemonShimScript,
   buildLocalStackMarker,
@@ -10,6 +12,55 @@ import {
 } from '../src/local-stack-runtime.js';
 import type { DockerSandbox } from '../src/docker-sandbox.js';
 import type { SupabaseService } from '../src/types.js';
+
+describe('CLI source builds', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it('uses the source build for a CLI without an eval pin', async () => {
+    vi.stubEnv('SUPABASE_CLI_REPO_PATH', '../cli');
+    const resolve = vi.spyOn(cliBuild, 'resolveCliBuild').mockReturnValue({
+      path: '/built-cli',
+    });
+    const create = vi
+      .spyOn(agentEnvironment, 'createAgentEnvironment')
+      .mockRejectedValue(new Error('stop before starting Docker'));
+    const runtime = localStackRuntime({ cliVersion: 'beta', mcpServers: {} });
+
+    await expect(runtime.startSession({ agent: 'codex' })).rejects.toThrow(
+      'stop before starting Docker'
+    );
+    expect(resolve).toHaveBeenCalledWith('../cli', undefined);
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        localStack: expect.objectContaining({ cliBuildPath: '/built-cli' }),
+      })
+    );
+  });
+
+  it('warns and keeps the eval pin', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const resolve = vi.spyOn(cliBuild, 'resolveCliBuild');
+    const create = vi
+      .spyOn(agentEnvironment, 'createAgentEnvironment')
+      .mockRejectedValue(new Error('stop before starting Docker'));
+    const runtime = localStackRuntime({
+      cliRevision: 'a'.repeat(40),
+      mcpServers: {},
+    });
+
+    await expect(
+      runtime.startSession({ agent: 'codex', cliVersion: '2.109.1' })
+    ).rejects.toThrow('stop before starting Docker');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('2.109.1'));
+    expect(resolve).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ cliVersion: '2.109.1' })
+    );
+  });
+});
 
 describe('localStackRuntime id', () => {
   it('ids as `local-stack` with no options', () => {
@@ -182,31 +233,49 @@ describe('resolveMcpServers', () => {
     ).resolves.toEqual({ mcpServers: {} });
   });
 
-  it('falls back to a single docs-only supabase server', async () => {
-    const servers = await resolveMcpServers({}, undefined);
-    expect(Object.keys(servers.mcpServers)).toEqual(['supabase']);
-  });
-
-  it('passes the revision and retains its mount and resolved SHA', async () => {
-    const config = { command: 'node', args: ['/mcp/dist/cli.js'] };
-    const mounts = [{ hostPath: '/mcp', readonly: true }];
+  function mockServer() {
+    const config = {
+      type: 'http' as const,
+      url: 'http://127.0.0.1:4321/mcp',
+      headers: { Authorization: 'Bearer t' },
+    };
+    const cleanup = vi.fn(async () => {});
     const repoSources = {
       'supabase/mcp': { revision: 'feature/docs', commitSha: 'a'.repeat(40) },
     };
-    const server = vi.spyOn(core, 'supabaseMcpServer').mockReturnValue({
-      name: 'supabase',
-      createConfig: async () => ({ config, mounts, repoSources }),
-    });
+    const createConfig = vi.fn(async () => ({ config, cleanup, repoSources }));
+    const server = vi
+      .spyOn(core, 'supabaseMcpServer')
+      .mockReturnValue({ name: 'supabase', createConfig });
+    return { config, cleanup, repoSources, createConfig, server };
+  }
+
+  it('starts a docs-only server that sandboxed agents can reach', async () => {
+    const { config, cleanup, repoSources, createConfig, server } = mockServer();
     await expect(
       resolveMcpServers({ mcpRevision: 'feature/docs' })
     ).resolves.toEqual({
       mcpServers: { supabase: config },
-      mounts,
       repoSources,
+      cleanup,
     });
     expect(server).toHaveBeenCalledWith({
       features: ['docs'],
       revision: 'feature/docs',
+    });
+    expect(createConfig).toHaveBeenCalledWith({ hostname: '0.0.0.0' });
+  });
+
+  it('points platform features at the hosted project', async () => {
+    const { createConfig } = mockServer();
+    await resolveMcpServers({ mcpFeatures: ['docs', 'database'] }, {
+      port: 5000,
+      accessToken: 'sbp_t',
+    } as Parameters<typeof resolveMcpServers>[1]);
+    expect(createConfig).toHaveBeenCalledWith({
+      apiUrl: 'http://127.0.0.1:5000',
+      accessToken: 'sbp_t',
+      hostname: '0.0.0.0',
     });
   });
 });

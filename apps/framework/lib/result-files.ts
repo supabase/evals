@@ -13,6 +13,7 @@ import {
   type ExperimentConfig,
   type ExperimentDisplayMetadata,
 } from '@supabase-evals/core';
+import { validateCustomMetadata } from './custom-metadata.js';
 import { discoverExperimentFiles } from './experiment-files.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -63,6 +64,11 @@ export async function readPrompt(evalId: string) {
     );
     return {
       ...parsed.metadata,
+      customMetadata: await validateCustomMetadata(
+        join(evalsDir, suiteDir),
+        parsed.metadata.customMetadata,
+        relative(ROOT, promptPath).split(sep).join('/')
+      ),
       suite: evalSuiteSchema.parse(suiteDir),
       prompt: parsed.body,
       promptSourcePath: relative(ROOT, promptPath).split(sep).join('/'),
@@ -87,18 +93,24 @@ export interface CollectOptions {
   resultsDir?: string;
 }
 
-/** Reads results from `results/<suite>/<experiment>/<eval>/run-<n>/result.json`. */
-export async function collectResultFiles({
+interface ResultPath {
+  sourcePath: string;
+  absolutePath: string;
+  suite: EvalSuite;
+  experiment: string;
+  evalId: string;
+}
+
+/** Finds results in `results/<suite>/<experiment>/<eval>/run-<n>/result.json`. */
+export async function findResultPaths({
   includeExperiment,
   includeSuite,
   includeEval,
-  onUnparseable,
   resultsDir = RESULTS_DIR,
-}: CollectOptions = {}): Promise<ResultFile[]> {
+}: Omit<CollectOptions, 'onUnparseable'> = {}): Promise<ResultPath[]> {
   if (!existsSync(resultsDir)) {
     return [];
   }
-  const files: ResultFile[] = [];
   const paths: string[] = [];
   // Two patterns because `*` alone skips dot-prefixed eval directories.
   for await (const absolutePath of glob([
@@ -107,6 +119,7 @@ export async function collectResultFiles({
   ])) {
     paths.push(absolutePath);
   }
+  const results: ResultPath[] = [];
   for (const absolutePath of paths.sort()) {
     const sourcePath = relative(resultsDir, absolutePath).split(sep).join('/');
     const [suite, name, evalId, runEntry] = sourcePath.split('/');
@@ -126,6 +139,22 @@ export async function collectResultFiles({
     if (includeEval && !includeEval(evalId)) {
       continue;
     }
+    results.push({
+      sourcePath,
+      absolutePath,
+      suite: parsedSuite.data,
+      experiment: name,
+      evalId,
+    });
+  }
+  return results;
+}
+
+export async function* readResultFiles(
+  paths: ResultPath[],
+  onUnparseable?: CollectOptions['onUnparseable']
+): AsyncGenerator<ResultFile> {
+  for (const { sourcePath, absolutePath, suite, experiment, evalId } of paths) {
     const raw: unknown = JSON.parse(await readFile(absolutePath, 'utf8'));
     const parsed = rawEvalResultSchema.safeParse(raw);
     if (!parsed.success) {
@@ -133,14 +162,26 @@ export async function collectResultFiles({
       continue;
     }
     if (
-      parsed.data.experiment !== name ||
+      parsed.data.experiment !== experiment ||
+      parsed.data.eval !== evalId ||
       (parsed.data.suite !== undefined && parsed.data.suite !== suite)
     ) {
       throw new Error(
-        `Result does not match its suite/experiment path: ${sourcePath}. Rerun the eval.`
+        `Result does not match its suite, experiment, or eval path: ${sourcePath}. Rerun the eval.`
       );
     }
-    files.push({ sourcePath, absolutePath, result: parsed.data });
+    yield { sourcePath, absolutePath, result: parsed.data };
+  }
+}
+
+export async function collectResultFiles({
+  onUnparseable,
+  ...options
+}: CollectOptions = {}): Promise<ResultFile[]> {
+  const files: ResultFile[] = [];
+  const paths = await findResultPaths(options);
+  for await (const file of readResultFiles(paths, onUnparseable)) {
+    files.push(file);
   }
   return files;
 }

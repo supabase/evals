@@ -1,11 +1,5 @@
 import { execFile } from 'node:child_process';
-import {
-  chmodSync,
-  existsSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-} from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -13,7 +7,7 @@ import { promisify } from 'node:util';
 const exec = promisify(execFile);
 const builds = new Map<
   string,
-  Promise<{ entry: string; mountRoot: string; commitSha: string }>
+  Promise<{ entry: string; root: string; commitSha: string }>
 >();
 
 export const MCP_SERVER_ENTRY_PATH = 'packages/mcp-server-supabase/dist/cli.js';
@@ -30,11 +24,11 @@ export function buildMcpRevision(revision: string) {
 }
 
 async function buildRevision(revision: string) {
-  const mountRoot = realpathSync(mkdtempSync(join(tmpdir(), 'eval-mcp-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'eval-mcp-')));
   try {
     await exec('git', ['check-ref-format', '--allow-onelevel', revision]);
     console.log(`Building supabase/mcp at ${revision}`);
-    await exec('git', ['init', '-q', mountRoot]);
+    await exec('git', ['init', '-q', root]);
     await exec(
       'git',
       [
@@ -44,29 +38,25 @@ async function buildRevision(revision: string) {
         'https://github.com/supabase/mcp.git',
         revision,
       ],
-      { cwd: mountRoot }
+      { cwd: root }
     );
     await exec('git', ['checkout', '--detach', 'FETCH_HEAD'], {
-      cwd: mountRoot,
+      cwd: root,
     });
     const { stdout } = await exec('git', ['rev-parse', 'HEAD'], {
-      cwd: mountRoot,
+      cwd: root,
     });
     const commitSha = stdout.trim();
     console.log(`Resolved MCP revision ${revision} to ${commitSha}`);
-    await exec('pnpm', ['install', '--frozen-lockfile'], { cwd: mountRoot });
-    await exec('pnpm', ['build'], { cwd: mountRoot });
-    const entry = join(mountRoot, MCP_SERVER_ENTRY_PATH);
+    await exec('pnpm', ['install', '--frozen-lockfile'], { cwd: root });
+    await exec('pnpm', ['build'], { cwd: root });
+    const entry = join(root, MCP_SERVER_ENTRY_PATH);
     if (!existsSync(entry))
       throw new Error(`MCP build did not produce ${entry}`);
-    // Docker's node user needs access even when the host UID differs.
-    chmodSync(mountRoot, 0o755);
-    process.once('exit', () =>
-      rmSync(mountRoot, { recursive: true, force: true })
-    );
-    return { entry, mountRoot, commitSha };
+    process.once('exit', () => rmSync(root, { recursive: true, force: true }));
+    return { entry, root, commitSha };
   } catch (cause) {
-    rmSync(mountRoot, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
     const message = cause instanceof Error ? cause.message : String(cause);
     const stdout =
       cause instanceof Error &&

@@ -1,8 +1,9 @@
 ---
 stage: deploy
 interface: cli
+preinstallCli: true
+startLocalStack: false
 hostedProject: true
-projectRunning: false
 services: []
 product:
   - edge-functions

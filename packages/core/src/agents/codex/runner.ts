@@ -187,26 +187,39 @@ function terminalOutcome(
  *   command = "npx"
  *   args = ["…"]
  *   env = { KEY = "val" }
+ * or, for streamable HTTP:
+ *   url = "http://…/mcp"
+ *   http_headers = { Authorization = "Bearer …" }
  */
 function buildCodexConfig(servers: Record<string, McpServerConfig>): string {
   const blocks: string[] = [];
   for (const [name, server] of Object.entries(servers)) {
-    const lines = [
-      `[mcp_servers.${tomlKey(name)}]`,
-      `command = ${tomlString(server.command)}`,
-    ];
+    const lines = [`[mcp_servers.${tomlKey(name)}]`];
+    if (server.type === 'http') {
+      lines.push(`url = ${tomlString(server.url)}`);
+      if (server.headers && Object.keys(server.headers).length > 0) {
+        lines.push(`http_headers = ${tomlInlineTable(server.headers)}`);
+      }
+      blocks.push(lines.join('\n'));
+      continue;
+    }
+    lines.push(`command = ${tomlString(server.command)}`);
     if (server.args?.length) {
       lines.push(`args = [${server.args.map(tomlString).join(', ')}]`);
     }
     if (server.env && Object.keys(server.env).length > 0) {
-      const entries = Object.entries(server.env)
-        .map(([k, v]) => `${tomlKey(k)} = ${tomlString(v)}`)
-        .join(', ');
-      lines.push(`env = { ${entries} }`);
+      lines.push(`env = ${tomlInlineTable(server.env)}`);
     }
     blocks.push(lines.join('\n'));
   }
   return blocks.join('\n\n') + '\n';
+}
+
+function tomlInlineTable(values: Record<string, string>): string {
+  const entries = Object.entries(values)
+    .map(([k, v]) => `${tomlKey(k)} = ${tomlString(v)}`)
+    .join(', ');
+  return `{ ${entries} }`;
 }
 
 /** TOML basic string — JSON string escaping is a valid subset. */

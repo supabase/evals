@@ -9,9 +9,7 @@ import {
 } from '../../../evals/docs-nav/lib/report.js';
 
 const ARMS: Record<string, string> = {
-  'claude-code-sonnet-5.5-docs-nav': 'control',
   'claude-code-sonnet-5.5-docs-nav-option-1': 'option-1',
-  'claude-code-sonnet-5.5-docs-nav-tree': 'control tree',
   'claude-code-sonnet-5.5-docs-nav-option-1-tree': 'option-1 tree',
 };
 

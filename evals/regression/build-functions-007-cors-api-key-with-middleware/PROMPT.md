@@ -1,6 +1,8 @@
 ---
 stage: build
 interface: cli
+preinstallCli: true
+startLocalStack: false
 product:
   - edge-functions
 topic:
@@ -9,7 +11,6 @@ topic:
 services:
   - kong
   - edge-runtime
-projectRunning: false
 motivation: SDK-1420
 ---
 

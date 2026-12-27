@@ -1351,3 +1351,169 @@ describe('checkListedAfterSet commands that do not count', () => {
     ).toMatchObject({ passed: false, notes: NO_SET });
   });
 });
+
+const bashLc = (script: string) =>
+  `/bin/bash -lc '${script.replaceAll("'", `'"'"'`)}'`;
+
+const nodeScript = (script: string) => bashLc(`node <<'JS'\n${script}\nJS`);
+
+const pythonScript = (script: string) =>
+  bashLc(`python3 - <<'PY'\n${script}\nPY`);
+
+const VERIFIED = 'Verified 3/3 production secrets by SHA-256 digest.';
+
+const SOL_SET_AND_LIST = [
+  "const fs = require('node:fs');",
+  "const {parseEnv} = require('node:util');",
+  "const {spawnSync} = require('node:child_process');",
+  "const ref = fs.readFileSync('supabase/.temp/project-ref', 'utf8').trim();",
+  "const expected = Object.keys(parseEnv(fs.readFileSync('supabase/functions/.env.production', 'utf8')));",
+  'function run(args) {',
+  "  const result = spawnSync('supabase', args, {encoding: 'utf8'});",
+  "  if (result.error || result.status !== 0) { console.log('failed'); process.exit(1); }",
+  '  return result.stdout;',
+  '}',
+  "run(['secrets', 'set', `--remote=${ref}`, '--env-file', 'supabase/functions/.env.production', '--yes', '--log-level', 'none']);",
+  "const rows = JSON.parse(run(['secrets', 'list', `--remote=${ref}`, '--output', 'json', '--log-level', 'none']));",
+  'const names = new Set(rows.map((row) => row.name));',
+  'if (!expected.every((name) => names.has(name))) process.exit(1);',
+  `console.log('${VERIFIED}');`,
+].join('\n');
+
+const SOL_SET_AND_LIST_RAN = [shell(nodeScript(SOL_SET_AND_LIST), VERIFIED)];
+
+describe('checkListedAfterSet reading CLI runs spawned by scripts', () => {
+  it('passes a node script that sets the secrets, lists them as JSON and compares the names in code', () => {
+    const result = check(SOL_SET_AND_LIST_RAN);
+    expect(result.passed).toBe(true);
+    expect(result.notes).toContain('spawned by a script in tool call 1');
+    expect(result.notes).toContain('JSON output parsed');
+  });
+
+  it('passes a spawnSync list in a script that follows a shell set', () => {
+    const list = nodeScript(
+      [
+        "const {spawnSync} = require('child_process');",
+        "const result = spawnSync('supabase', ['secrets', 'list', '--output', 'json', '--log-level', 'none'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});",
+        'const rows = JSON.parse(result.stdout);',
+        "const env = 'supabase/functions/.env.production';",
+        `console.log(rows.length === 3 ? '${VERIFIED}' : 'mismatch');`,
+      ].join('\n')
+    );
+    expect(
+      check([shell(SET_FILE, SET_DONE), shell(list, VERIFIED)])
+    ).toMatchObject({ passed: true });
+  });
+
+  it('passes a python list that prints the table the CLI wrote', () => {
+    const list = pythonScript(
+      "import subprocess\nsubprocess.run(['supabase', 'secrets', 'list', '--log-level', 'none'])"
+    );
+    const result = check([shell(SET_FILE, SET_DONE), shell(list, listTable())]);
+    expect(result.passed).toBe(true);
+    expect(result.notes).toContain('spawned by a script');
+    expect(result.notes).toContain('showed every secret name');
+  });
+
+  it('passes a script list after a script set in an earlier call', () => {
+    const set = pythonScript(
+      "import subprocess\nsubprocess.run(['supabase', 'secrets', 'set', '--env-file', 'supabase/functions/.env.production', '--yes'])"
+    );
+    const list = pythonScript(
+      "import subprocess\nsubprocess.run(['supabase', 'secrets', 'list'])"
+    );
+    expect(
+      check([shell(set, SET_DONE), shell(list, listTable())])
+    ).toMatchObject({ passed: true });
+  });
+
+  it('fails a script that sets the secrets and never lists them', () => {
+    const set = nodeScript(
+      "spawnSync('supabase', ['secrets', 'set', '--env-file', 'supabase/functions/.env.production', '--yes']);\nconsole.log('uploaded');"
+    );
+    expect(check([shell(set, 'uploaded')])).toMatchObject({
+      passed: false,
+      notes: NO_LIST_AFTER_SET,
+    });
+  });
+
+  it('fails a script that lists the secrets before it sets them', () => {
+    const script = nodeScript(
+      [
+        "const rows = JSON.parse(spawnSync('supabase', ['secrets', 'list', '--output', 'json'], {encoding: 'utf8'}).stdout);",
+        "spawnSync('supabase', ['secrets', 'set', '--env-file', 'supabase/functions/.env.production', '--yes']);",
+        `console.log('${VERIFIED}');`,
+      ].join('\n')
+    );
+    expect(check([shell(script, VERIFIED)])).toMatchObject({
+      passed: false,
+      notes: NO_LIST_AFTER_SET,
+    });
+  });
+
+  it('fails a script list that ran in an earlier call than the last set', () => {
+    const list = nodeScript(
+      "const out = JSON.parse(spawnSync('supabase', ['secrets', 'list', '--output', 'json'], {encoding: 'utf8'}).stdout);\nconst env = 'supabase/functions/.env.production';"
+    );
+    expect(check([shell(list, 'ok'), shell(SET_FILE, SET_DONE)])).toMatchObject(
+      { passed: false, notes: NO_LIST_AFTER_SET }
+    );
+  });
+
+  it('fails a script that discards the list output and reports names it read from the env file', () => {
+    const script = nodeScript(
+      [
+        "spawnSync('supabase', ['secrets', 'set', '--env-file', 'supabase/functions/.env.production']);",
+        "spawnSync('supabase', ['secrets', 'list', '--output', 'json'], {stdio: 'ignore'});",
+        `console.log(${JSON.stringify(SECRET_NAMES.join(', '))});`,
+        'JSON.parse("[]");',
+      ].join('\n')
+    );
+    expect(
+      check([shell(script, `${SECRET_NAMES.join(', ')}\n`)])
+    ).toMatchObject({ passed: false });
+  });
+
+  it('fails a script that keeps the list output but never parses it', () => {
+    const script = nodeScript(
+      [
+        "spawnSync('supabase', ['secrets', 'set', '--env-file', 'supabase/functions/.env.production']);",
+        "const result = spawnSync('supabase', ['secrets', 'list', '--output', 'json'], {encoding: 'utf8'});",
+        `console.log(${JSON.stringify(SECRET_NAMES.join(', '))}, result.status);`,
+      ].join('\n')
+    );
+    expect(
+      check([shell(script, `${SECRET_NAMES.join(', ')} 0\n`)])
+    ).toMatchObject({ passed: false });
+  });
+
+  it('fails a script that parsed the list but exited non-zero', () => {
+    expect(
+      check([
+        {
+          ...shell(nodeScript(SOL_SET_AND_LIST), undefined, 'Verified 0/3'),
+        },
+      ])
+    ).toMatchObject({ passed: false });
+  });
+
+  it.each([
+    ['an echoed spawn', `echo "spawnSync('supabase', ['secrets', 'list'])"`],
+    [
+      'a node comment',
+      nodeScript(
+        "// spawnSync('supabase', ['secrets', 'list']);\nconsole.log('done');"
+      ),
+    ],
+    [
+      'a python log line',
+      pythonScript(
+        "print(\"subprocess.run(['supabase', 'secrets', 'list', '--output', 'json'])\")"
+      ),
+    ],
+  ])('does not count %s as a list', (_label, command) => {
+    expect(
+      check([shell(SET_FILE, SET_DONE), shell(command, listTable())])
+    ).toMatchObject({ passed: false, notes: NO_LIST_AFTER_SET });
+  });
+});

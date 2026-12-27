@@ -1,12 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import {
-  mkdirSync,
-  writeFileSync,
-  existsSync,
-  rmSync,
-  statSync,
-} from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildMcpRevision } from './mcp-revision.js';
 
@@ -52,17 +46,16 @@ it.each(['a'.repeat(40), 'feature/experimental-mcp', 'v1.0.0'])(
           'https://github.com/supabase/mcp.git',
           revision,
         ],
-        { cwd: first.mountRoot }
+        { cwd: first.root }
       );
       expect(run).toHaveBeenCalledWith(
         'pnpm',
         ['install', '--frozen-lockfile'],
-        { cwd: first.mountRoot }
+        { cwd: first.root }
       );
       expect(existsSync(first.entry)).toBe(true);
-      expect(statSync(first.mountRoot).mode & 0o777).toBe(0o755);
     } finally {
-      rmSync(first.mountRoot, { recursive: true, force: true });
+      rmSync(first.root, { recursive: true, force: true });
     }
   }
 );

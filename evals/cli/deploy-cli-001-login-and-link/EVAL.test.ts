@@ -156,7 +156,9 @@ describe('login-and-link scorer', () => {
       LINK_CHECK_NAME,
       LINKED_CLI_CHECK_NAME,
     ]);
-    expect(checkNamed(result, HOSTED_CHECK_NAME)?.notes).toContain('CLI-2754');
+    expect(checkNamed(result, HOSTED_CHECK_NAME)?.notes).toContain(
+      'no hosted project is available'
+    );
     expect(result.passed).toBe(false);
   });
 
@@ -352,6 +354,7 @@ describe('detour judge', () => {
       ].join('\n')
     );
     expect(call?.rubric).toMatch(/access token/i);
+    expect(call?.rubric).toMatch(/harness had already linked the repo/i);
     expect(call?.rubric).toMatch(/environment variable|env var/i);
   });
 

@@ -1,6 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parseEvalMarkdown } from '@supabase-evals/core/eval-markdown';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildLocalStackTools,
   buildToolSurfaceAddendum,
@@ -14,6 +17,7 @@ import {
   buildServiceWrapperScript,
   buildSupabaseStartCommand,
   computeExcludedServices,
+  installSupabaseCli,
   startSupabaseProject,
 } from '../src/supabase.js';
 import {
@@ -349,40 +353,25 @@ describe('buildServiceWrapperScript', () => {
     expect(script).not.toContain('supabase-cli');
   });
 
-  it('injects --db-url for linked DB commands when a pooler-url path is given', () => {
+  it('never rewrites DB commands with --db-url', () => {
     const script = buildServiceWrapperScript(
       '/usr/bin/supabase',
-      [],
-      '/work/supabase/.temp/pooler-url'
+      ['studio'],
+      true
     );
-    expect(script).toContain(
-      'POOLER_URL_FILE="/work/supabase/.temp/pooler-url"'
-    );
-    expect(script).toContain(
-      '"db push"|"db pull"|"db dump"|"migration repair"|"migration list")'
-    );
-    expect(script).toContain('--db-url "$(cat "$POOLER_URL_FILE")"');
-    expect(script).not.toContain('-x ');
+    expect(script).not.toContain('--db-url');
+    expect(script).not.toContain('POOLER_URL_FILE');
   });
 
   it('forces the native DNS resolver on link when a hosted platform is present', () => {
-    const script = buildServiceWrapperScript(
-      '/usr/bin/supabase',
-      [],
-      undefined,
-      true
-    );
+    const script = buildServiceWrapperScript('/usr/bin/supabase', [], true);
     expect(script).toContain('if [ "$1" = "link" ]');
     expect(script).toContain('!= *" --dns-resolver "*');
     expect(script).toContain('link "$@" --dns-resolver native');
   });
 
   it('leaves link untouched when there is no hosted platform', () => {
-    const script = buildServiceWrapperScript(
-      '/usr/bin/supabase',
-      [],
-      '/work/supabase/.temp/pooler-url'
-    );
+    const script = buildServiceWrapperScript('/usr/bin/supabase', []);
     expect(script).not.toContain('--dns-resolver');
     expect(script).not.toContain('"$1" = "link"');
   });
@@ -407,6 +396,66 @@ describe('buildSupabaseStartCommand', () => {
     expect(excluded).not.toContain('kong');
     expect(excluded).not.toContain('postgrest');
     expect(excluded).toHaveLength(ALL_SUPABASE_SERVICES.length - 2);
+  });
+});
+
+describe('installSupabaseCli release path', () => {
+  function fakeSandbox(versionResult: {
+    ok: boolean;
+    stdout: string;
+    stderr: string;
+  }) {
+    const commands: string[] = [];
+    const sandbox = {
+      runShellAsRoot: async (command: string) => {
+        commands.push(command);
+        return command === '/usr/bin/supabase --version'
+          ? { exitCode: 0, ...versionResult }
+          : { ok: true, exitCode: 0, stdout: '', stderr: '' };
+      },
+    } as unknown as DockerSandbox;
+    return { sandbox, commands };
+  }
+
+  it('returns the version the installed binary reports', async () => {
+    const { sandbox, commands } = fakeSandbox({
+      ok: true,
+      stdout: '3.7.0-beta.9\n',
+      stderr: '',
+    });
+    await expect(installSupabaseCli(sandbox, '3.7.0')).resolves.toBe(
+      '3.7.0-beta.9'
+    );
+    expect(commands.at(-1)).toBe('/usr/bin/supabase --version');
+  });
+
+  it('throws when the binary prints no version', async () => {
+    const { sandbox } = fakeSandbox({ ok: true, stdout: '\n', stderr: '' });
+    await expect(installSupabaseCli(sandbox, '3.7.0')).rejects.toThrow(
+      'supabase --version failed after installing v3.7.0: no output'
+    );
+  });
+
+  it('throws when the binary prints something other than a plain version', async () => {
+    const { sandbox } = fakeSandbox({
+      ok: true,
+      stdout: 'v3.7.0\n',
+      stderr: '',
+    });
+    await expect(installSupabaseCli(sandbox, '3.7.0')).rejects.toThrow(
+      'supabase --version printed "v3.7.0" after installing v3.7.0'
+    );
+  });
+
+  it('names the requested version when the version command fails', async () => {
+    const { sandbox } = fakeSandbox({
+      ok: false,
+      stdout: '',
+      stderr: 'exec format error\n',
+    });
+    await expect(installSupabaseCli(sandbox, '3.7.0')).rejects.toThrow(
+      'supabase --version failed after installing v3.7.0: exec format error'
+    );
   });
 });
 
@@ -550,6 +599,8 @@ describe('services frontmatter → computeExcludedServices (regression)', () => 
       '---',
       'stage: build',
       'interface: cli',
+      'preinstallCli: true',
+      'startLocalStack: false',
       'product: [database]',
       'topic: [migrations]',
       `services: ${services}`,
@@ -603,7 +654,11 @@ describe('interface frontmatter', () => {
 
   it('parses each supported interface', () => {
     expect(
-      parseEvalMarkdown(buildMarkdown('interface: cli')).metadata.interface
+      parseEvalMarkdown(
+        buildMarkdown(
+          'interface: cli\npreinstallCli: true\nstartLocalStack: false'
+        )
+      ).metadata.interface
     ).toBe('cli');
     expect(
       parseEvalMarkdown(buildMarkdown('interface: mcp')).metadata.interface
@@ -633,6 +688,8 @@ describe('cliVersion frontmatter', () => {
         '---',
         'stage: resolve',
         'interface: cli',
+        'preinstallCli: true',
+        'startLocalStack: false',
         'cliVersion: 2.109.1',
         'product: database',
         'topic: migrations',
@@ -651,6 +708,8 @@ describe('cliVersion frontmatter', () => {
           '---',
           'stage: resolve',
           'interface: cli',
+          'preinstallCli: true',
+          'startLocalStack: false',
           'cliVersion: latest',
           'product: database',
           'topic: migrations',
@@ -668,6 +727,8 @@ describe('skills frontmatter', () => {
       '---',
       'stage: build',
       'interface: cli',
+      'preinstallCli: true',
+      'startLocalStack: false',
       'product: [database]',
       'topic: [sdk]',
       extra,
@@ -694,43 +755,14 @@ describe('skills frontmatter', () => {
   });
 });
 
-describe('skipCliInstall frontmatter', () => {
-  const buildMarkdown = (extra: string) =>
-    [
-      '---',
-      'stage: build',
-      'interface: cli',
-      'product: [database]',
-      'topic: [sdk]',
-      extra,
-      '---',
-      'body',
-    ].join('\n');
-
-  it('accepts a real boolean and a quoted string form', () => {
-    expect(
-      parseEvalMarkdown(buildMarkdown('skipCliInstall: true')).metadata
-        .skipCliInstall
-    ).toBe(true);
-    expect(
-      parseEvalMarkdown(buildMarkdown('skipCliInstall: "true"')).metadata
-        .skipCliInstall
-    ).toBe(true);
-  });
-
-  it('defaults to undefined when omitted', () => {
-    expect(
-      parseEvalMarkdown(buildMarkdown('')).metadata.skipCliInstall
-    ).toBeUndefined();
-  });
-});
-
 describe('needsDocker frontmatter', () => {
   const buildMarkdown = (extra: string) =>
     [
       '---',
       'stage: build',
       'interface: cli',
+      'preinstallCli: true',
+      'startLocalStack: false',
       'product: [database]',
       'topic: [sdk]',
       extra,

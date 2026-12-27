@@ -68,6 +68,9 @@ for the run that resolves it the other way.
 
 - `stage: build` and `interface: cli`. The suite is the folder the eval sits in, so a page under test
   goes in `evals/docs/`, which the docs team owns.
+- Set `preinstallCli: false` if installing the CLI is part of the task. Otherwise set
+  `preinstallCli: true` and choose `startLocalStack: true` or `startLocalStack: false`.
+  A prestarted stack requires `local/supabase/config.toml`.
 - `product:` and `topic:` from the closed enums in `packages/core/src/eval-metadata.ts`. `topic` has no
   `database` value; `sdk` is usually the fit.
 - `services:` narrowed to what the scorer touches. This also decides what the agent can reach, which

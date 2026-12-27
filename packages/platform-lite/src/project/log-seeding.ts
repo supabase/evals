@@ -135,11 +135,7 @@ CREATE TABLE IF NOT EXISTS storage_logs (
 --     emulation in this package.
 --   * The 'source' names are the unified-stream sources referenced by mcp's
 --     preset SQL and the query_logs sql description - not exported as data.
---     (mcp's /platform entrypoint DOES export logsServiceSchema, but that
---     enumerates service PRESETS, a different namespace; and the resolved
---     package's devDependency range can drift ahead of the MCP_SERVER_VERSION
---     pin the harness actually runs, so importing it would track the wrong
---     artifact.)
+--     MCP's logsServiceSchema lists service presets, not source names.
 --     Resync this view when the pinned MCP_SERVER_VERSION moves.
 --   * UNMODELED preset sources: workflow_run_logs (branch-action) and
 --     realtime_logs (realtime) have no backing table in platform-lite.

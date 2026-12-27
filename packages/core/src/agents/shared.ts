@@ -87,22 +87,26 @@ export function npmGlobalBin(binName: string): string {
 export function rewriteLoopback(
   servers: Record<string, McpServerConfig>
 ): Record<string, McpServerConfig> {
+  // The lookahead skips hosts that only start with a loopback name, like localhost.example.com.
   const swap = (value: string) =>
     value.replace(
-      /(:\/\/)(127\.0\.0\.1|0\.0\.0\.0|localhost)/g,
+      /(:\/\/)(127\.0\.0\.1|0\.0\.0\.0|localhost)(?![\w.-])/g,
       '$1host.docker.internal'
     );
   const out: Record<string, McpServerConfig> = {};
   for (const [name, server] of Object.entries(servers)) {
-    out[name] = {
-      command: server.command,
-      args: server.args?.map(swap),
-      env: server.env
-        ? Object.fromEntries(
-            Object.entries(server.env).map(([k, v]) => [k, swap(v)])
-          )
-        : undefined,
-    };
+    out[name] =
+      server.type === 'http'
+        ? { ...server, url: swap(server.url) }
+        : {
+            command: server.command,
+            args: server.args?.map(swap),
+            env: server.env
+              ? Object.fromEntries(
+                  Object.entries(server.env).map(([k, v]) => [k, swap(v)])
+                )
+              : undefined,
+          };
   }
   return out;
 }

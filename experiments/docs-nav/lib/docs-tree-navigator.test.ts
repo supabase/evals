@@ -4,7 +4,7 @@ import { createTreeSession, treeUrl } from './docs-tree-navigator.mjs';
 const URL = 'https://supabase.com/docs/nav-tree.json';
 
 const TREE = {
-  name: 'option-1',
+  name: 'docs',
   root: {
     label: 'Supabase Docs',
     children: [
@@ -32,16 +32,13 @@ const TREE = {
 };
 
 describe('treeUrl', () => {
-  it('points at the docs tree for the variant', () => {
+  it('points at the docs tree', () => {
     expect(treeUrl({})).toBe(URL);
     expect(
       treeUrl({
         DOCS_ORIGIN: 'https://docs-git-ia-nav-supabase.vercel.app/',
-        DOCS_IA_VARIANT: 'option-1',
       })
-    ).toBe(
-      'https://docs-git-ia-nav-supabase.vercel.app/docs/nav-tree.json?docs-ia-mvp-v1=option-1'
-    );
+    ).toBe('https://docs-git-ia-nav-supabase.vercel.app/docs/nav-tree.json');
   });
 });
 

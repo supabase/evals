@@ -1,13 +1,12 @@
 ---
 stage: build
 interface: cli
+preinstallCli: false
 product:
   - database
   - data-api
 topic:
   - sdk
-projectRunning: false
-skipCliInstall: true
 motivation: the "Help me get set up with Supabase" prompt shown on the supabase.com/docs homepage
 ---
 

@@ -4,6 +4,7 @@
   "type": "module",
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {
+    "build:cli": "./packages/sandbox/build-cli.sh",
     "test": "pnpm --filter @supabase-evals/framework test && pnpm --filter @supabase-evals/core test && pnpm --filter @supabase-evals/sandbox test && pnpm --filter @supabase-evals/web test",
     "eval": "pnpm --filter @supabase-evals/framework eval",
     "eval:dry": "pnpm --filter @supabase-evals/framework eval:dry",
@@ -34,6 +35,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",
+    "@electric-sql/pglite": "catalog:",
     "@supabase-evals/core": "workspace:*",
     "@supabase-evals/sandbox": "workspace:*",
     "@types/common-tags": "^1.8.4",

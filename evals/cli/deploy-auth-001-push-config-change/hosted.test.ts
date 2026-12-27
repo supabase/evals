@@ -55,9 +55,9 @@ describe('readHostedFacts', () => {
     });
   });
 
-  it('states the missing hosted project and points at CLI-2754', () => {
+  it('says the eval needs a hosted project', () => {
+    expect(NO_HOSTED_PROJECT).toContain('hostedProject: true');
     expect(NO_HOSTED_PROJECT).toContain('no hosted project');
-    expect(NO_HOSTED_PROJECT).toContain('CLI-2754');
   });
 });
 
@@ -79,11 +79,11 @@ describe('checkHostedProject', () => {
     });
   });
 
-  it('fails and names CLI-2754 when the run has no hosted project', () => {
+  it('fails and says so when the run has no hosted project', () => {
     const check = checkHostedProject(readHostedFacts({}));
 
     expect(check.passed).toBe(false);
-    expect(notesOf(check)).toContain('CLI-2754');
+    expect(notesOf(check)).toContain('no hosted project');
   });
 });
 

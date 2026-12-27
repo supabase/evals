@@ -24,6 +24,8 @@ If your scenario contains anything not self-explanatory, consider adding a `READ
 
 Every new scenario needs a `motivation:` defined in `PROMPT.md` frontmatter that cites concrete evidence for the scenario being part of the Supabase user journey, ideally a pain point. Examples include Supabase troubleshooting guides, user or support reports, GitHub or Linear issues, Slack threads, or social posts.
 
+Suite-specific fields go under an optional `customMetadata:` object in `PROMPT.md` frontmatter rather than as new top-level keys. A suite can validate them by exporting a zod `customMetadataSchema` from `evals/<suite>/custom-metadata.ts` (see `evals/cli/custom-metadata.ts`); an invalid or missing value then fails before any run. Suites without that file pass `customMetadata` through unvalidated, and it is carried into results.
+
 For new **benchmark** scenarios, we need to see at least one agent, ideally more, failing the new scenario to ensure we're getting signal from results. If agents are already acing your scenario, consider hardening it with a more ambiguous or misleading prompt, unusual seed data, or subtle footgun. Run locally and review agent failures to ensure they're legitimate reasoning mistakes, not eval framework limitations. We also want to keep benchmarks representative of the user journey. Review the [Evals coverage table](https://app.hex.tech/supabase/app/Evals-033abDlwqlTbW5ktgwFffU/latest) and make sure you're not over-indexing on a niche use case.
 
 ## Writing prompts
@@ -40,6 +42,8 @@ Reserve LLM-as-a-judge checks via `ctx.judge()` for semantic or free-form outcom
 
 Prefer building checks declaratively and returning the list in one place instead of accumulating checks within branching logic, so the list remains stable if one path fails.
 
+Make sure your scorer works as expected by writing tests in `EVAL.test.ts` alongside `EVAL.ts`. Wire them into the root `pnpm test` script if needed.
+
 ## Adding an experiment
 
 Add a `*.experiment.ts` file under `experiments/<suite>/` for the agent, model, and runtime setup you want to compare. Experiment discovery only scans this suite directory depth, so supporting files can live beside experiments or in nested directories. Reuse the base configs exported from `experiments/presets.ts` where they fit.
@@ -47,6 +51,8 @@ Add a `*.experiment.ts` file under `experiments/<suite>/` for the agent, model, 
 The suite folder decides which evals the experiment runs: `experiments/<suite>/` runs the evals in `evals/<suite>/`. If this experiment should be part of our published benchmark, put it in `experiments/benchmark/` and include a corresponding `*-no-skills` variant (`skills: []`) to compare results with and without skills. To run one experiment in several suites, export a shared preset from `experiments/presets.ts` and spread it in a file under each suite folder.
 
 ## Testing MCP changes
+
+Evals run the MCP server on the host over HTTP (`--http`). Agents connect with a per-run token. By default, both MCP and CLI evals use `npx` to run the exact version of `@supabase/mcp-server-supabase` pinned in [platform-lite](packages/platform-lite/package.json).
 
 ### Run local changes
 
@@ -74,10 +80,42 @@ supabaseMcpServer({ revision: '<full MCP commit SHA>' })
 localStackRuntime({ mcpRevision: '<full MCP commit SHA>' })
 ```
 
-To configure this broadly across experiments and interfaces, set `mcpRevision` in [`experiments/presets.ts`](experiments/presets.ts).
+To test another npm release, use `supabaseMcpServer({ version: '<npm version>' })`. The release must support `--http-token` (0.22.0 or later). Set either `version` or `revision`, never both.
 
 > [!NOTE]
-> `SUPABASE_MCP_REPO_PATH` overrides `revision` on the machine running the eval.
+> `SUPABASE_MCP_REPO_PATH` overrides both the npm version and the Git revision on the machine running the eval.
+
+## Testing CLI changes
+
+### Run local changes
+
+Clone [the CLI repo](https://github.com/supabase/cli) and add its root to this repo's `.env`.
+
+```dotenv
+SUPABASE_CLI_REPO_PATH=../cli
+```
+
+After editing the CLI, run this from the evals checkout to build Linux binaries for the sandbox.
+
+```bash
+pnpm build:cli
+```
+
+The build command defaults to `../cli` when the variable is unset. Set the variable to use the local build in your evals.
+
+After the build succeeds, [run a CLI eval](README.md#running-evals).
+
+### Run a revision in CI
+
+Push the CLI changes to `supabase/cli`. In your experiment, set `cliRevision` to a full commit SHA (recommended), branch, or tag.
+
+```ts
+localStackRuntime({ cliRevision: '<full CLI commit SHA>' })
+```
+
+Dispatch [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml) on your evals branch with the experiment and a CLI eval. Braintrust's `repo_sources` records the requested revision and the commit SHA it resolved to.
+
+`SUPABASE_CLI_REPO_PATH` overrides `cliRevision`. An eval's `cliVersion` pin overrides either source and logs a warning.
 
 ## Submitting evals for review
 
@@ -141,14 +179,14 @@ The CLI team owns `evals/cli/` and its results. CLI evals run on `codex-gpt-6-lu
 Which evals each arm picks up:
 
 - **pinned, stable, beta, next** run every `interface: cli` eval that isn't `hostedProject: true`. The `<model>-cli-{stable,next}` matrix arms pick up the same evals as `stable` and `next`.
-- **nodaemon, absent** additionally only run evals that also set `needsDocker: false` and `projectRunning: false` — the harness cannot pre-start a stack, or link a hosted project, without Docker.
+- **nodaemon, absent** require `needsDocker: false` and a stopped stack. Set `startLocalStack: false` if the harness installs the CLI. These experiments cannot link a hosted project.
 
 Common workflows:
 
 - **Add or change a CLI eval.** Add the scenario under `evals/cli/<id>/` (see [Adding an eval](#adding-an-eval)); set `needsDocker: false` in its `PROMPT.md` frontmatter if it can run without Docker, open a PR, and add the `run-evals-changed` label. Find the results in the workflow run summary.
 - **Refresh every CLI eval.** Dispatch the [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml) workflow on `main` with `suite: cli`. Find the results in the workflow run summary. Leave `cli_stable_version`/`cli_beta_version`/`cli_next_version` blank to resolve npm's latest dist-tags, or pin them to reproduce a specific run.
 - **Analyze results over time.** See [Consuming results](#consuming-results).
-- **Scheduled runs.** The CLI team's schedule calls [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml). Results go to Braintrust.
+- **Scheduled runs.** The CLI team's schedule calls [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml). Results go to Braintrust. Each experiment carries `ci_run_created_at` (when GitHub created the workflow run) when the GitHub API lookup succeeds, and `schedule_name` (`daily` or `weekly`) only when the run was triggered by cron, not dispatched by hand. Each row carries the `cli_version` the installed binary reports.
   - Daily, 04:20 UTC: the six `codex-gpt-6-luna-cli-*` arms.
   - Weekly, other models on stable and next. See `.github/workflows/cli-eval-schedule.yml` for the schedule and experiment list.
   - Edit the cadence and experiment lists in `.github/workflows/cli-eval-schedule.yml`.

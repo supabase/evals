@@ -7,9 +7,4 @@ export const TARGETS = [
   'guides/deployment/branching/github-integration',
 ];
 
-export const CONTROL_TARGETS = ['guides/deployment/branching/integrations'];
-
-export default docsNavScorer(TARGETS, import.meta.url, {
-  group: GROUP,
-  controlTargets: CONTROL_TARGETS,
-});
+export default docsNavScorer(TARGETS, import.meta.url, { group: GROUP });

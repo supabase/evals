@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseEvalMarkdown } from '@supabase-evals/core/eval-markdown';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   DEVELOPMENT_VALUES,
@@ -412,14 +413,16 @@ describe('PROMPT.md', () => {
     expect(frontmatter).toMatch(/^interface: cli$/m);
     expect(frontmatter).toMatch(/^product:\s*\n\s*- edge-functions\s*$/m);
     expect(frontmatter).toMatch(/^topic:\s*\n\s*- security\s*$/m);
-    expect(frontmatter).toMatch(/^projectRunning: false$/m);
+    expect(frontmatter).not.toMatch(/^startLocalStack: true$/m);
+    expect(frontmatter).toMatch(/^preinstallCli: true$/m);
     expect(frontmatter).toMatch(/^needsDocker: false$/m);
-    expect(frontmatter).toMatch(/^area: config-and-secrets$/m);
-    expect(frontmatter).toMatch(/^journeyPhase: deploy$/m);
+    expect(
+      parseEvalMarkdown(prompt, 'PROMPT.md').metadata.customMetadata
+    ).toEqual({ area: 'config-and-secrets', journeyPhase: 'deploy' });
   });
 
-  it('leaves hostedProject and services unset so every CLI experiment runs it', () => {
-    expect(frontmatter).not.toMatch(/^hostedProject:/m);
+  it('links a hosted project and leaves services unset', () => {
+    expect(frontmatter).toMatch(/^hostedProject: true$/m);
     expect(frontmatter).not.toMatch(/^services:/m);
   });
 

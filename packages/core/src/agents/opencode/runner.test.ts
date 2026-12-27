@@ -76,6 +76,24 @@ describe('opencode runner', () => {
     });
   });
 
+  it('maps HTTP MCP servers to remote entries', () => {
+    const config = JSON.parse(
+      buildOpencodeConfig({
+        supabase: {
+          type: 'http',
+          url: 'http://host.docker.internal:4000/mcp',
+          headers: { Authorization: 'Bearer t' },
+        },
+      })
+    );
+    expect(config.mcp.supabase).toEqual({
+      type: 'remote',
+      url: 'http://host.docker.internal:4000/mcp',
+      enabled: true,
+      headers: { Authorization: 'Bearer t' },
+    });
+  });
+
   it('disables the title agent', () => {
     // Title agent could otherwise call a different vendor
     const config = JSON.parse(buildOpencodeConfig({}));

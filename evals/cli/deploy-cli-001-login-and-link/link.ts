@@ -3,7 +3,7 @@ import { describeFailure, errorMessage } from '../lib/shell.js';
 import type { HostedFacts } from './hosted.js';
 
 export const PROJECT_REF_PATH = 'supabase/.temp/project-ref';
-export const LINK_CHECK_NAME = 'the repo is linked to our project';
+export const LINK_CHECK_NAME = 'the repo is still linked to our project';
 export const LINKED_CLI_CHECK_NAME =
   'linked CLI commands work from the repo without prompting';
 

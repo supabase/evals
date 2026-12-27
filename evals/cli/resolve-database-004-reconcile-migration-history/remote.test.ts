@@ -109,10 +109,8 @@ const okProbe = (overrides: Partial<RemoteState> = {}): RemoteProbe => ({
 });
 
 describe('NO_HOSTED_PROJECT', () => {
-  it('names the missing hosted project and what the eval needs', () => {
-    expect(NO_HOSTED_PROJECT).toBe(
-      'no hosted project on the scoring context: this eval needs `hostedProject: true` and a CLI experiment that links one'
-    );
+  it('names the missing hosted project', () => {
+    expect(NO_HOSTED_PROJECT).toBe('the run has no hosted project');
   });
 });
 

@@ -10,6 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { randomInt } from 'node:crypto';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { jsonSchema, tool, type ToolSet } from 'ai';
@@ -26,9 +27,11 @@ import {
   readRepeatedFlag,
   readSuiteFilters,
 } from '../lib/cli-args.js';
+import { validateCustomMetadata } from '../lib/custom-metadata.js';
 import { discoverExperimentFiles } from '../lib/experiment-files.js';
 import { bootPlatformBackend } from './platform-backend.js';
 import { viteBuild, vitestRun } from './project-runner.js';
+import { type McpTrace, createMcpTrace } from './mcp-trace.js';
 import { buildSystemPrompt } from './system-prompt.js';
 import {
   buildDocsResult,
@@ -42,7 +45,6 @@ import {
 import type {
   AgentUsage,
   ExperimentConfig,
-  EvalInterface,
   EvalManifest,
   JudgeCall,
   EvalMode,
@@ -59,10 +61,14 @@ import type {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..', '..', '..');
 
-// Fixed identifiers for the mocked hosted project a local-stack eval links to.
-// Both must satisfy the CLI's format checks: ref is `^[a-z]{20}$`, token is
+// Identifiers for the mocked hosted project a local-stack eval links to. Both
+// must satisfy the CLI's format checks: ref is `^[a-z]{20}$`, token is
 // `^sbp_[a-f0-9]{40}$`. platform-lite accepts whatever token it's booted with.
-const HOSTED_PROJECT_REF = 'evalshostedprojectxy';
+// The ref is unique per run because concurrent runs share one Postgres router.
+const generateHostedProjectRef = (): string =>
+  Array.from({ length: 20 }, () =>
+    String.fromCharCode(97 + randomInt(26))
+  ).join('');
 const HOSTED_ACCESS_TOKEN = 'sbp_' + '0'.repeat(40);
 
 const rawArgs = process.argv.slice(2);
@@ -111,36 +117,7 @@ async function loadExperiments() {
   return out;
 }
 
-/**
- * Resolve the run mode. The sandbox (local-stack) is needed when the agent
- * uses the Supabase CLI (`interface: cli`) — including bootstrap scenarios that
- * start from an empty workspace — or when the eval ships a `local/` workspace
- * of starting files. Everything else runs against the in-memory tools runtime.
- *
- * `interface` is otherwise a benchmark dimension (KPI), not a runtime switch.
- */
-function resolveEvalMode(
-  interfaceKind: EvalInterface,
-  hasLocal: boolean
-): EvalMode {
-  if (interfaceKind === 'cli' || hasLocal) return 'local-stack';
-  return 'tools';
-}
-
-/** Throws if a scenario ships a `local/` workspace but isn't declared `interface: cli`. */
-export function assertLocalMatchesInterface(
-  promptPath: string,
-  interfaceKind: EvalInterface,
-  hasLocal: boolean
-): void {
-  if (hasLocal && interfaceKind !== 'cli') {
-    throw new Error(
-      `${promptPath}: ships a local/ workspace but declares interface: ${interfaceKind}, expected cli`
-    );
-  }
-}
-
-function discoverEvals(): EvalManifest[] {
+async function discoverEvals(): Promise<EvalManifest[]> {
   const root = join(ROOT, 'evals');
   if (!existsSync(root)) return [];
   const out: EvalManifest[] = [];
@@ -161,9 +138,22 @@ function discoverEvals(): EvalManifest[] {
         readFileSync(promptPath, 'utf8'),
         relPath
       ).metadata;
+      metadata.customMetadata = await validateCustomMetadata(
+        dir,
+        metadata.customMetadata,
+        relPath
+      );
       const hasLocal = existsSync(localDir) && statSync(localDir).isDirectory();
-      assertLocalMatchesInterface(relPath, metadata.interface, hasLocal);
-      const mode = resolveEvalMode(metadata.interface, hasLocal);
+      const mode: EvalMode =
+        metadata.interface === 'cli' ? 'local-stack' : 'tools';
+      if (
+        metadata.startLocalStack &&
+        !existsSync(join(localDir, 'supabase/config.toml'))
+      ) {
+        throw new Error(
+          `${relPath}: startLocalStack requires local/supabase/config.toml`
+        );
+      }
       out.push({
         id,
         mode,
@@ -362,6 +352,7 @@ async function runOne(
     docs: DocsResult;
     toolCalls: ToolCallRecord[];
     transcript: TranscriptPart[];
+    mcpTrace: McpTrace;
     agentReport: string;
     stoppedReason: string;
     /**
@@ -399,6 +390,7 @@ async function runOne(
     ev.mode === 'tools' && !agentRunsInSandbox
       ? loadToolsSkills(ev.metadata.skills ?? exp.skills)
       : [];
+  await using tracing = createMcpTrace(agentRunsInSandbox);
   const scorer = (await import(pathToFileURL(ev.evalPath).href)).default as
     | ToolScorer
     | LocalStackScorer;
@@ -406,7 +398,7 @@ async function runOne(
     // One fresh local-stack session per scored run.
     if (!exp.localStack) {
       throw new Error(
-        `eval ${ev.id} has interface: cli but experiment "${expName}" does not configure a local stack runtime. ` +
+        `eval ${ev.id} requires the CLI runtime but experiment "${expName}" does not configure a local stack runtime. ` +
           `Add \`localStack: localStackRuntime()\` (from "@supabase-evals/sandbox") to experiments/<team>/${expName}.experiment.ts.`
       );
     }
@@ -416,7 +408,7 @@ async function runOne(
       ? disposable(
           await bootPlatformBackend({
             ...readSessionSeedArgs(ev),
-            ref: HOSTED_PROJECT_REF,
+            ref: generateHostedProjectRef(),
             accessToken: HOSTED_ACCESS_TOKEN,
             hostname: '0.0.0.0',
             // So linked DB workflows (`db push`, `migration repair`) reach the project too.
@@ -426,15 +418,17 @@ async function runOne(
       : undefined;
     await using session = disposable(
       await exp.localStack.startSession({
+        mcpHostname: '127.0.0.1',
         agent: exp.agent.id,
         cliVersion: ev.metadata.cliVersion,
         localDir: ev.localDir,
         includeServices: ev.metadata.services,
-        projectRunning: ev.metadata.projectRunning,
+        projectRunning: ev.metadata.startLocalStack ?? false,
         hosted: hostedBackend
           ? {
               port: Number(new URL(hostedBackend.url).port),
               pgPort: hostedBackend.pgPort,
+              pgPassword: hostedBackend.pgPassword,
               ref: hostedBackend.ref,
               accessToken: hostedBackend.accessToken,
               mgmt: hostedBackend.mgmt,
@@ -443,7 +437,7 @@ async function runOne(
             }
           : undefined,
         skills: skillSources,
-        skipCliInstall: ev.metadata.skipCliInstall,
+        skipCliInstall: !ev.metadata.preinstallCli,
       })
     );
 
@@ -456,7 +450,7 @@ async function runOne(
       userPrompt: prompt,
       tools: session.tools,
       sandbox: session.sandbox,
-      mcpServers: session.mcpServers,
+      mcpServers: await tracing.wrap(session.mcpServers),
       timeoutSec: TIMEOUT_SEC,
       sessionArchivePath: sessionArchivePath(expName, ev.id, runIndex),
     });
@@ -494,7 +488,7 @@ async function runOne(
     await rehydrateTruncatedDocsResults(session.sandbox, run.toolCalls);
 
     // The marker names the CLI binary the sandbox actually staged; falls back to
-    // the frontmatter pin only when there's no marker to read (e.g. skipCliInstall).
+    // the frontmatter pin only when there's no marker to read (e.g. when the agent installs the CLI).
     const marker = await session.scoringContext.environmentMarker();
 
     return {
@@ -506,6 +500,7 @@ async function runOne(
       toolCalls: run.toolCalls,
       transcript: run.transcript,
       agentReport: run.agentReport,
+      mcpTrace: tracing.trace,
       stoppedReason: run.stoppedReason,
       systemPrompt,
       usage: run.usage,
@@ -523,6 +518,7 @@ async function runOne(
 
   await using session = disposable(
     await exp.runtime.startSession({
+      mcpHostname: '127.0.0.1',
       ...readSessionSeedArgs(ev),
       hostname: agentRunsInSandbox ? '0.0.0.0' : undefined,
     })
@@ -531,6 +527,7 @@ async function runOne(
     ? disposable(
         await createBareSandbox({
           env: session.env,
+          localDir: ev.localDir,
           mountDockerSocket: session.mountDockerSocket,
           skills: skillSources,
           mounts: session.mounts,
@@ -552,15 +549,38 @@ async function runOne(
     systemPrompt,
     userPrompt: prompt,
     tools: agentRunsInSandbox ? undefined : buildLoadSkillTool(toolsSkills),
-    mcpServers: session.mcpServers,
+    mcpServers: await tracing.wrap(session.mcpServers),
     sandbox: cliSandbox?.sandbox,
     timeoutSec: TIMEOUT_SEC,
     sessionArchivePath: sessionArchivePath(expName, ev.id, runIndex),
   });
   const agentRunEndedAt = Date.now();
+  const hostWorkspace = cliSandbox
+    ? workspacePath(expName, ev.id, runIndex)
+    : undefined;
+  if (cliSandbox && hostWorkspace) {
+    rmSync(hostWorkspace, { recursive: true, force: true });
+    await cliSandbox.sandbox.copyToHost(
+      cliSandbox.sandbox.workspace,
+      hostWorkspace
+    );
+  }
+  let copiedWithheldTests = false;
   const judges = createJudgeRecorder();
   const last = await (scorer as ToolScorer)({
     ...session.scoringContext,
+    exec: cliSandbox?.sandbox.exec,
+    hostWorkspace,
+    runViteBuild: hostWorkspace ? () => viteBuild(hostWorkspace) : undefined,
+    runVitest: hostWorkspace
+      ? () => {
+          if (!copiedWithheldTests) {
+            copyWithheldTests(ev, hostWorkspace);
+            copiedWithheldTests = true;
+          }
+          return vitestRun(hostWorkspace);
+        }
+      : undefined,
     toolCalls: run.toolCalls,
     transcript: run.transcript,
     agentReport: run.agentReport,
@@ -581,6 +601,7 @@ async function runOne(
     toolCalls: run.toolCalls,
     transcript: run.transcript,
     agentReport: run.agentReport,
+    mcpTrace: tracing.trace,
     stoppedReason: run.stoppedReason,
     systemPrompt,
     usage: run.usage,
@@ -631,6 +652,16 @@ async function runConcurrent<T>(
   await Promise.all(workers);
 }
 
+function skipEvalReason(ev: EvalManifest, config: ExperimentConfig) {
+  if (ev.mode === 'tools' && ev.localDir && !config.agent.runsInSandbox) {
+    return 'starter files require a sandboxed agent';
+  }
+  if (ev.mode === 'local-stack' && !config.localStack) {
+    return 'no local stack runtime. Add localStack: localStackRuntime() from @supabase-evals/sandbox';
+  }
+  if (config.skipEval?.(ev)) return 'skipEval';
+}
+
 async function main() {
   if (rawArgs.filter((a) => a !== '--')[0] === 'list') {
     const experiments = await loadExperiments();
@@ -639,15 +670,15 @@ async function main() {
         ? experiments.filter((e) => SUITE_FILTERS.includes(e.suite))
         : experiments;
     if (EVAL_FILTERS.length > 0) {
-      // Drop experiments that would skipEval every requested eval, so callers
+      // Drop experiments that would skip every requested eval, so callers
       // building an experiment x eval matrix (e.g. the eval-refresh workflow)
       // don't plan a pair that will produce no results — and no artifact —
       // to upload.
-      const evals = discoverEvals().filter((ev) =>
+      const evals = (await discoverEvals()).filter((ev) =>
         EVAL_FILTERS.includes(ev.id)
       );
       filtered = filtered.filter(({ config, suite }) =>
-        evals.some((ev) => ev.suite === suite && !config.skipEval?.(ev))
+        evals.some((ev) => ev.suite === suite && !skipEvalReason(ev, config))
       );
     }
     console.log(JSON.stringify(filtered.map((e) => `${e.suite}/${e.name}`)));
@@ -655,7 +686,7 @@ async function main() {
   }
 
   const allExperiments = await loadExperiments();
-  const evals = discoverEvals();
+  const evals = await discoverEvals();
   if (EVAL_FILTERS.length > 0) {
     const evalIds = new Set(evals.map((e) => e.id));
     const missing = EVAL_FILTERS.filter((evalId) => !evalIds.has(evalId));
@@ -733,14 +764,9 @@ async function main() {
     const smokeStages = new Set<string>();
     for (const ev of suiteFiltered) {
       if (ev.suite !== suite) continue;
-      if (ev.mode === 'local-stack' && !config.localStack) {
-        console.log(
-          `SKIP ${experimentPath} x ${ev.id} (no local stack runtime — add \`localStack: localStackRuntime()\` from "@supabase-evals/sandbox" to experiments/<team>/${experimentPath}.experiment.ts)`
-        );
-        continue;
-      }
-      if (config.skipEval?.(ev)) {
-        console.log(`SKIP ${experimentPath} x ${ev.id} (skipEval)`);
+      const reason = skipEvalReason(ev, config);
+      if (reason) {
+        console.log(`SKIP ${experimentPath} x ${ev.id} (${reason})`);
         continue;
       }
       const smokeKey = `${ev.suite}/${ev.stage}`;

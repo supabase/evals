@@ -26,21 +26,37 @@ import {
 } from 'node:fs';
 import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
-import {
-  platformLiteRuntime,
-  supabaseMcpServer,
-  supabaseMcpServerMounts,
-} from './index.js';
+import { platformLiteRuntime, supabaseMcpServer } from './index.js';
+import * as mcpHttpServer from './mcp-http-server.js';
 import * as mcpRevision from './mcp-revision.js';
 
 function clearEnv() {
   vi.stubEnv('SUPABASE_MCP_REPO_PATH', undefined);
 }
 
+function mockStart() {
+  return vi.spyOn(mcpHttpServer, 'startMcpHttpServer').mockResolvedValue({
+    url: 'http://127.0.0.1:4321/mcp',
+    close: async () => {},
+  });
+}
+
+/** Resolves the config and returns the command the server was started with. */
+async function launch(
+  options?: Parameters<typeof supabaseMcpServer>[0],
+  context?: Parameters<ReturnType<typeof supabaseMcpServer>['createConfig']>[0]
+) {
+  const start = mockStart();
+  const resolved = await supabaseMcpServer(options).createConfig(context);
+  const launched = start.mock.calls.at(-1)?.[0];
+  assert(launched);
+  return { ...resolved, launched };
+}
+
 let fixtureDir: string;
 let fixtureEntry: string;
 beforeAll(() => {
-  // Use canonical paths to match Docker's bind-mount view on macOS.
+  // Canonical paths, as resolveLocalMcpRepo realpaths the override.
   fixtureDir = realpathSync(mkdtempSync(join(tmpdir(), 'mcp-override-')));
   const dist = join(fixtureDir, 'packages', 'mcp-server-supabase', 'dist');
   fixtureEntry = join(dist, 'cli.js');
@@ -68,10 +84,10 @@ describe('supabaseMcpServer().createConfig', () => {
   it('uses the local override when a revision is also set', async () => {
     vi.stubEnv('SUPABASE_MCP_REPO_PATH', fixtureDir);
     const buildRevision = vi.spyOn(mcpRevision, 'buildMcpRevision');
-    const { config, repoSources } = await supabaseMcpServer({
+    const { launched, repoSources } = await launch({
       revision: 'feature/experiment',
-    }).createConfig();
-    expect(config.args?.[0]).toBe(fixtureEntry);
+    });
+    expect(launched.args[0]).toBe(fixtureEntry);
     expect(buildRevision).not.toHaveBeenCalled();
     expect(repoSources).toBeUndefined();
     expect(console.log).toHaveBeenCalledWith(
@@ -83,17 +99,21 @@ describe('supabaseMcpServer().createConfig', () => {
     clearEnv();
     const build = vi.spyOn(mcpRevision, 'buildMcpRevision').mockResolvedValue({
       entry: fixtureEntry,
-      mountRoot: fixtureDir,
+      root: fixtureDir,
       commitSha: 'b'.repeat(40),
     });
+    const start = mockStart();
     const runtime = platformLiteRuntime({
       mcpServers: [supabaseMcpServer({ revision: 'a'.repeat(40) })],
     });
-    const session = await runtime.startSession({});
+    const session = await runtime.startSession({
+      hostname: '0.0.0.0',
+      mcpHostname: '127.0.0.1',
+    });
     try {
       expect(build).toHaveBeenCalledWith('a'.repeat(40));
       expect(console.log).toHaveBeenCalledWith(
-        `Using MCP revision ${'a'.repeat(40)} (${'b'.repeat(40)}) from supabaseMcpServer({ revision })`
+        `Using MCP revision ${'a'.repeat(40)} (${'b'.repeat(40)})`
       );
       expect(session.repoSources).toEqual({
         'supabase/mcp': {
@@ -101,37 +121,52 @@ describe('supabaseMcpServer().createConfig', () => {
           commitSha: 'b'.repeat(40),
         },
       });
-      expect(session.mcpServers['supabase-mcp']?.args?.[0]).toBe(fixtureEntry);
-      expect(session.mounts).toEqual([
-        { hostPath: fixtureDir, readonly: true },
-      ]);
+      const args = start.mock.calls[0][0].args;
+      expect(args[0]).toBe(fixtureEntry);
+      expect(args[args.indexOf('--bind-address') + 1]).toBe('127.0.0.1');
+      expect(session.mcpServers['supabase-mcp']).toMatchObject({
+        type: 'http',
+        url: 'http://127.0.0.1:4321/mcp',
+      });
     } finally {
       await session.close();
     }
   });
 
-  it('defaults to the published package via npx', async () => {
+  it.each([
+    ['platform-lite pin', undefined, MCP_SERVER_VERSION],
+    ['explicit version', '0.22.x', '0.22.x'],
+  ] as const)('launches the %s via npx', async (_, version, expected) => {
     clearEnv();
-    const { config } = await supabaseMcpServer().createConfig({
-      apiUrl: 'http://api.test',
-    });
-    expect(config.command).toBe('npx');
-    expect(config.args?.[0]).toBe(
-      `@supabase/mcp-server-supabase@${MCP_SERVER_VERSION}`
+    const { launched, repoSources } = await launch(
+      { version },
+      { apiUrl: 'http://api.test' }
     );
-    expect(config.args).toContain('--api-url');
-    expect(console.log).not.toHaveBeenCalled();
+    expect(repoSources).toBeUndefined();
+    expect(launched.command).toBe('npx');
+    expect(launched.args.slice(0, 2)).toEqual([
+      '-y',
+      `@supabase/mcp-server-supabase@${expected}`,
+    ]);
+    expect(launched.args).toContain('--api-url');
+  });
+
+  it('prefers the local checkout over an explicit version', async () => {
+    vi.stubEnv('SUPABASE_MCP_REPO_PATH', fixtureDir);
+    const { launched } = await launch({ version: '0.22.0' });
+    expect(launched.command).toBe(process.execPath);
+    expect(launched.args[0]).toBe(fixtureEntry);
   });
 
   it('launches the built server from the configured repo root', async () => {
     clearEnv();
     vi.stubEnv('SUPABASE_MCP_REPO_PATH', fixtureDir);
-    const { config } = await supabaseMcpServer().createConfig({});
+    const { launched } = await launch({}, {});
     expect(console.log).toHaveBeenCalledWith(
       `Using local MCP checkout ${fixtureDir} from SUPABASE_MCP_REPO_PATH`
     );
-    expect(config.command).toBe('node');
-    expect(config.args?.[0]).toBe(fixtureEntry);
+    expect(launched.command).toBe(process.execPath);
+    expect(launched.args[0]).toBe(fixtureEntry);
   });
 
   it('uses a local build created after an initial missing-build error', async () => {
@@ -147,8 +182,8 @@ describe('supabaseMcpServer().createConfig', () => {
       mkdirSync(join(packageDir, 'dist'));
       const entry = join(packageDir, 'dist', 'cli.js');
       writeFileSync(entry, '');
-      const { config } = await supabaseMcpServer().createConfig();
-      expect(config.args?.[0]).toBe(entry);
+      const { launched } = await launch();
+      expect(launched.args[0]).toBe(entry);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -170,13 +205,10 @@ describe('supabaseMcpServer().createConfig', () => {
   it('preserves --api-url on the local override path', async () => {
     clearEnv();
     vi.stubEnv('SUPABASE_MCP_REPO_PATH', fixtureDir);
-    const { config } = await supabaseMcpServer().createConfig({
-      apiUrl: 'http://api.test',
-    });
-    assert(config.args);
-    const i = config.args.indexOf('--api-url');
+    const { launched } = await launch({}, { apiUrl: 'http://api.test' });
+    const i = launched.args.indexOf('--api-url');
     expect(i).toBeGreaterThan(-1);
-    expect(config.args[i + 1]).toBe('http://api.test');
+    expect(launched.args[i + 1]).toBe('http://api.test');
   });
 
   it('fails fast with an actionable error when the override path does not exist', async () => {
@@ -193,22 +225,19 @@ describe('supabaseMcpServer().createConfig', () => {
       encoding: 'utf8',
     }).trim();
     vi.stubEnv('SUPABASE_MCP_REPO_PATH', relative(repoRoot, fixtureDir));
-    const { config } = await supabaseMcpServer().createConfig({});
-    expect(config.args?.[0]).toBe(fixtureEntry);
+    const { launched } = await launch({}, {});
+    expect(launched.args[0]).toBe(fixtureEntry);
   });
 
-  it('realpaths a symlinked override so the command matches the container mount', async () => {
+  it('realpaths a symlinked override', async () => {
     clearEnv();
     const linkDir = mkdtempSync(join(tmpdir(), 'mcp-link-'));
     const link = join(linkDir, 'pkg');
     symlinkSync(fixtureDir, link);
     try {
       vi.stubEnv('SUPABASE_MCP_REPO_PATH', link);
-      const { config } = await supabaseMcpServer().createConfig({});
-      expect(config.args?.[0]).toBe(fixtureEntry);
-      expect(supabaseMcpServerMounts()).toEqual([
-        { hostPath: realpathSync(fixtureDir), readonly: true },
-      ]);
+      const { launched } = await launch({}, {});
+      expect(launched.args[0]).toBe(fixtureEntry);
     } finally {
       rmSync(linkDir, { recursive: true, force: true });
     }
@@ -216,15 +245,19 @@ describe('supabaseMcpServer().createConfig', () => {
 });
 
 describe('supabaseMcpServer feedback redirect', () => {
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
 
   it("sends staging feedback calls to platform-lite's feedback project", async () => {
     clearEnv();
     await using platform = await createPlatform({ accessToken: 't' });
     await using server = await platform.listen();
-    const { config } = await supabaseMcpServer().createConfig({
-      apiUrl: server.url,
-    });
+    const { launched } = await launch(
+      { version: '0.22.0' },
+      { apiUrl: server.url }
+    );
 
     // Same calls the MCP server makes, against the real staging origin.
     const script = `
@@ -244,32 +277,20 @@ describe('supabaseMcpServer feedback redirect', () => {
     const { stdout } = await promisify(execFile)(
       process.execPath,
       ['--input-type=module', '-e', script],
-      { env: { ...process.env, ...config.env } }
+      { env: { ...process.env, ...launched.env } }
     );
 
     expect(stdout.trim()).toBe('*/1');
   });
 
-  it('keeps the redirect target rewritable for sandboxes', async () => {
-    clearEnv();
-    const { config } = await supabaseMcpServer().createConfig({
-      apiUrl: 'http://127.0.0.1:5000',
-    });
-
-    const { env } = rewriteLoopback({ mcp: config }).mcp;
-
-    expect(decodeURIComponent(env?.NODE_OPTIONS ?? '')).toContain(
-      '"http://host.docker.internal:5000/feedback"'
-    );
-  });
-
   it('leaves the environment alone when feedback is disabled', async () => {
     clearEnv();
-    const { config } = await supabaseMcpServer({
-      features: ['database'],
-    }).createConfig({ apiUrl: 'http://127.0.0.1:5000' });
+    const { launched } = await launch(
+      { version: '0.22.0', features: ['database'] },
+      { apiUrl: 'http://127.0.0.1:5000' }
+    );
 
-    expect(config.env).toBeUndefined();
+    expect(launched.env?.NODE_OPTIONS).toBeUndefined();
   });
 
   it.each([
@@ -277,14 +298,14 @@ describe('supabaseMcpServer feedback redirect', () => {
     ['the production apiUrl', 'https://api.supabase.com'],
   ])('drops feedback with %s', async (_, apiUrl) => {
     clearEnv();
-    const { config } = await supabaseMcpServer({
-      features: ['docs', 'feedback'],
-    }).createConfig({ apiUrl });
+    const { launched } = await launch(
+      { version: '0.22.0', features: ['docs', 'feedback'] },
+      { apiUrl }
+    );
 
-    assert(config.args);
-    const i = config.args.indexOf('--features');
-    expect(config.args[i + 1]).toBe('docs');
-    expect(config.env).toBeUndefined();
+    const i = launched.args.indexOf('--features');
+    expect(launched.args[i + 1]).toBe('docs');
+    expect(launched.env?.NODE_OPTIONS).toBeUndefined();
   });
 
   it('refuses feedback-only production config instead of enabling defaults', async () => {
@@ -295,18 +316,44 @@ describe('supabaseMcpServer feedback redirect', () => {
   });
 });
 
-describe('supabaseMcpServerMounts', () => {
-  afterEach(() => vi.unstubAllEnvs());
-
-  it('is empty when no override is set', () => {
-    clearEnv();
-    expect(supabaseMcpServerMounts()).toEqual([]);
+describe('supabaseMcpServer credentials', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
-  it('mounts the configured repo root read-only', () => {
+
+  const context = { apiUrl: 'http://api.test', accessToken: 'sbp_secret' };
+
+  it('keeps the access token out of argv and the agent config', async () => {
     clearEnv();
-    vi.stubEnv('SUPABASE_MCP_REPO_PATH', fixtureDir);
-    expect(supabaseMcpServerMounts()).toEqual([
-      { hostPath: fixtureDir, readonly: true },
-    ]);
+    const { config, launched } = await launch({ version: '0.22.0' }, context);
+    expect(launched.args.join(' ')).not.toContain('sbp_secret');
+    expect(launched.env?.SUPABASE_ACCESS_TOKEN).toBe('sbp_secret');
+    expect(launched.secrets).toContain('sbp_secret');
+    expect(JSON.stringify(config)).not.toContain('sbp_secret');
+  });
+
+  it('fixes an empty skip list at startup', async () => {
+    clearEnv();
+    const { launched } = await launch(
+      { version: '0.22.0', skipElicitations: [] },
+      context
+    );
+    expect(launched.args).toContain('--skip-elicitations=');
+  });
+});
+
+describe('rewriteLoopback', () => {
+  it('rewrites loopback hosts only', () => {
+    const rewritten = rewriteLoopback({
+      local: { type: 'http', url: 'http://127.0.0.1:4321/mcp' },
+      remote: { type: 'http', url: 'http://localhost.example.com/mcp' },
+    });
+    expect(rewritten.local).toMatchObject({
+      url: 'http://host.docker.internal:4321/mcp',
+    });
+    expect(rewritten.remote).toMatchObject({
+      url: 'http://localhost.example.com/mcp',
+    });
   });
 });

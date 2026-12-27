@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { createNavigator } from './docs-navigator.mjs';
 
 const SITE = 'https://supabase.com';
-const VARIANT = '?docs-ia-mvp-v1=option-1';
 
 interface FakePage {
   html?: string;
@@ -46,7 +45,7 @@ describe('createNavigator', () => {
       [`${SITE}/docs`]: { html: ROOT_HTML, markdown: '# Supabase docs' },
       [`${SITE}/docs/guides/auth`]: { html: '<main>Auth guide</main>' },
     });
-    const navigator = createNavigator({ env: {}, fetch: site.fetch });
+    const navigator = createNavigator({ fetch: site.fetch });
 
     const refused = await navigator.openPage(`${SITE}/docs/guides/auth`);
     expect(refused.isError).toBe(true);
@@ -62,28 +61,5 @@ describe('createNavigator', () => {
     const auth = await navigator.openPage(`${SITE}/docs/guides/auth/`);
     expect(auth.isError).toBeUndefined();
     expect(textOf(auth)).toContain('Auth guide');
-  });
-
-  it('adds the variant to every request and shows it only on the opened page', async () => {
-    const site = fakeSite({
-      [`${SITE}/docs`]: { html: ROOT_HTML, markdown: '# Supabase docs' },
-      [`${SITE}/docs/guides/auth`]: { html: '<main>Auth guide</main>' },
-    });
-    const navigator = createNavigator({
-      env: { DOCS_IA_VARIANT: 'option-1' },
-      fetch: site.fetch,
-    });
-
-    const root = textOf(await navigator.openPage(`${SITE}/docs${VARIANT}`));
-    await navigator.openPage(`${SITE}/docs/guides/auth${VARIANT}`);
-
-    expect(root).toContain(`Opened: ${SITE}/docs${VARIANT}\n`);
-    expect(root).toContain(`- Auth: ${SITE}/docs/guides/auth\n`);
-    expect(site.requested).toEqual([
-      `${SITE}/docs${VARIANT}`,
-      `${SITE}/docs.md${VARIANT}`,
-      `${SITE}/docs/guides/auth${VARIANT}`,
-      `${SITE}/docs/guides/auth.md${VARIANT}`,
-    ]);
   });
 });

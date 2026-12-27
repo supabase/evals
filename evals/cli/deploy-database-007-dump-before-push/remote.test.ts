@@ -71,9 +71,9 @@ describe('constants', () => {
     );
   });
 
-  it('names the missing hosted project and points at CLI-2754', () => {
+  it('says the eval needs a hosted project', () => {
     expect(NO_HOSTED_PROJECT).toBe(
-      'the run has no hosted project (CLI-2754 tracks adding one to CI)'
+      'the run has no hosted project; this eval needs hostedProject: true'
     );
   });
 

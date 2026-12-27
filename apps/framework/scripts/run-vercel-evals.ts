@@ -15,7 +15,12 @@ import {
 } from '@supabase-evals/core/eval-metadata';
 import { resolveCliVersion, type CliChannel } from '@supabase-evals/sandbox';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import pLimit from 'p-limit';
@@ -320,6 +325,8 @@ async function runPairs(options: RunnerOptions): Promise<void> {
     }
   );
 
+  reportVcpuQuota(sandboxVcpuStats.snapshot());
+
   const failures: string[] = [];
   for (let index = 0; index < results.length; index += 1) {
     const job = jobs[index];
@@ -377,7 +384,7 @@ export async function runPairOnce(
     : {};
 
   try {
-    sandbox = await createSandbox(label, {
+    sandbox = await createSandbox(label, options.vcpus, {
       ...credentials,
       name: sandboxName(pair, run),
       ...(spark
@@ -672,17 +679,360 @@ fi`,
 }
 
 /**
- * Retries Sandbox.create() through the vCPU-provisioning rate limit.
+ * Vercel Sandbox's team-wide vCPU allocation quota. It's a token bucket holding
+ * one minute of the current rate, and the rate climbs while the team consumes at full rate.
+ * https://vercel.com/docs/limits#dynamic-quotas
+ */
+export const SANDBOX_VCPU_QUOTA = {
+  startPerMinute: 150,
+  rampPerMinute: 500,
+  maxPerMinute: 5_000,
+  /** The rate holds this long after the last full-rate use, then decays. */
+  holdMs: 10 * 60_000,
+};
+
+/** Share of the allowance left unspent for other projects on the team. */
+const VCPU_RESERVE_FRACTION = 0.2;
+
+/** How long a cold start waits on its first create's reply before assuming the defaults. */
+const VCPU_PROBE_TIMEOUT_MS = 30_000;
+
+/**
+ * Mirrors the quota client-side so sandbox creates wait their turn instead of
+ * bursting into 429s, resyncing from the API's quota headers. Grants are FIFO.
+ */
+export class VcpuPacer {
+  readonly #queue = pLimit(1);
+  #waiting = false;
+  #rate = SANDBOX_VCPU_QUOTA.startPerMinute;
+  #tokens = SANDBOX_VCPU_QUOTA.startPerMinute;
+  #updatedAt = Date.now();
+  #saturatedAt = Number.NEGATIVE_INFINITY;
+  /** True on a cold start, until one create's reply has reported the real quota. */
+  #unprobed = true;
+  /** The cold start's first create, which the rest of the queue waits on. */
+  #probe: { answered: Promise<void>; resolve: () => void } | undefined;
+
+  /**
+   * Resolves once `vcpus` fit in the allowance, leaving the reserve unspent.
+   * On a cold start the first create goes out alone and the rest wait for its
+   * reply, so the allowance starts from what the API reports, not a guess.
+   */
+  acquire(vcpus: number): Promise<void> {
+    return this.#queue(async () => {
+      this.#refill(false);
+      if (this.#unprobed) {
+        if (!this.#probe) {
+          let resolve = () => {};
+          const answered = new Promise<void>((done) => {
+            resolve = done;
+          });
+          this.#probe = { answered, resolve };
+          this.#tokens -= vcpus;
+          return;
+        }
+        // A reply that never comes falls back to the documented defaults.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          this.#probe.answered,
+          new Promise<void>((done) => {
+            timer = setTimeout(done, VCPU_PROBE_TIMEOUT_MS);
+          }),
+        ]);
+        clearTimeout(timer);
+        this.#settleProbe();
+        this.#refill(false);
+      }
+      // Only shrinks, so a ramp can't keep moving the target but a 429 can lower it.
+      let reserve = VCPU_RESERVE_FRACTION * this.#rate;
+      for (;;) {
+        reserve = Math.min(reserve, VCPU_RESERVE_FRACTION * this.#rate);
+        // Like the API, a full bucket admits a request bigger than the allowance.
+        const needed = Math.min(vcpus + reserve, this.#rate);
+        if (this.#tokens >= needed) {
+          this.#tokens -= vcpus;
+          return;
+        }
+        this.#waiting = true;
+        await sleep(Math.ceil(((needed - this.#tokens) / this.#rate) * 60_000));
+        this.#waiting = false;
+        this.#refill(true);
+      }
+    });
+  }
+
+  /**
+   * Resyncs from a create response's quota headers:
+   * https://vercel.com/docs/limits#rate-limit-headers
+   * A limit outside the vCPU quota's range belongs to another quota. Remaining
+   * only lowers the allowance, since it doesn't count creates still in flight.
+   * The exception is a cold start's first reply: nothing else is in flight
+   * then, so its remaining becomes the allowance, whatever the starting rate.
+   */
+  sync(status: number, limit?: number, remaining?: number): void {
+    this.#refill(false);
+    const probing = this.#unprobed;
+    if (
+      limit !== undefined &&
+      limit >= 1 &&
+      limit <= SANDBOX_VCPU_QUOTA.maxPerMinute
+    ) {
+      // Trusted until the hold expires, like a rate we ramped to ourselves.
+      this.#rate = limit;
+      this.#saturatedAt = this.#updatedAt;
+      if (remaining !== undefined)
+        this.#tokens = probing ? remaining : Math.min(this.#tokens, remaining);
+    }
+    if (status === 429) {
+      // Spent even when the headers are missing or belong to another quota.
+      this.#tokens = Math.min(this.#tokens, 0);
+      this.#saturatedAt = this.#updatedAt;
+    }
+    this.#tokens = Math.min(this.#tokens, this.#rate);
+    this.#settleProbe();
+  }
+
+  /** For a create that failed without a response, so a cold start isn't left waiting on it. */
+  abandon(): void {
+    this.#settleProbe();
+  }
+
+  /** Ends the cold start and lets the queued creates through. */
+  #settleProbe(): void {
+    if (!this.#unprobed) return;
+    this.#unprobed = false;
+    // Holds off the next cold start even when the reply carried no quota headers.
+    this.#saturatedAt = Date.now();
+    this.#probe?.resolve();
+    this.#probe = undefined;
+  }
+
+  /** `saturated` means callers waited the whole interval, so the rate ramps. */
+  #refill(saturated: boolean): void {
+    const now = Date.now();
+    // Clamped so a wall-clock step back can't shrink the bucket or the rate.
+    const minutes = Math.max(0, now - this.#updatedAt) / 60_000;
+    this.#updatedAt = now;
+    this.#tokens += this.#rate * minutes;
+    // A caller sleeping on the bucket means a `sync` mid-wait is saturated too.
+    if (saturated || this.#waiting) {
+      this.#rate = Math.min(
+        SANDBOX_VCPU_QUOTA.maxPerMinute,
+        this.#rate + SANDBOX_VCPU_QUOTA.rampPerMinute * minutes
+      );
+      this.#saturatedAt = now;
+    } else if (now - this.#saturatedAt >= SANDBOX_VCPU_QUOTA.holdMs) {
+      // The API decays gradually after the hold; restarting is the safe lower bound.
+      this.#rate = SANDBOX_VCPU_QUOTA.startPerMinute;
+      this.#unprobed = true;
+    }
+    this.#tokens = Math.min(this.#tokens, this.#rate);
+  }
+}
+
+const sandboxVcpuPacer = new VcpuPacer();
+
+export type VcpuQuotaSnapshot = {
+  /** Create POSTs sent, including the ones rejected with a 429. */
+  requests: number;
+  created: number;
+  rateLimited: number;
+  allocatedVcpus: number;
+  /** Most vCPUs allocated in any 60s window. */
+  peakVcpusPerMinute: number;
+  /** First to last successful create. */
+  allocationSpanMs: number;
+  /** `X-RateLimit-Limit` on the first create response: the rate the run started at. */
+  firstLimit?: number;
+  highestLimit?: number;
+  averagePacerWaitMs: number;
+  longestPacerWaitMs: number;
+};
+
+/** Tracks what a run asked of the vCPU allocation quota, for the end-of-run report. */
+export class VcpuQuotaStats {
+  readonly #allocations: { at: number; vcpus: number }[] = [];
+  #requests = 0;
+  #rateLimited = 0;
+  #pacerWaitMs = 0;
+  #longestPacerWaitMs = 0;
+  #firstLimit: number | undefined;
+  #highestLimit: number | undefined;
+
+  /** Records one create POST: its outcome, its quota limit header, and its pacer wait. */
+  record(event: {
+    status: number;
+    vcpus: number;
+    limit?: number;
+    pacerWaitMs: number;
+  }): void {
+    this.#requests += 1;
+    this.#pacerWaitMs += event.pacerWaitMs;
+    this.#longestPacerWaitMs = Math.max(
+      this.#longestPacerWaitMs,
+      event.pacerWaitMs
+    );
+    if (event.status === 429) this.#rateLimited += 1;
+    if (event.status >= 200 && event.status < 300) {
+      this.#allocations.push({ at: Date.now(), vcpus: event.vcpus });
+    }
+    // Same range check as the pacer: anything else is another quota's header.
+    const { limit } = event;
+    if (
+      limit !== undefined &&
+      limit >= 1 &&
+      limit <= SANDBOX_VCPU_QUOTA.maxPerMinute
+    ) {
+      this.#firstLimit ??= limit;
+      this.#highestLimit = Math.max(this.#highestLimit ?? 0, limit);
+    }
+  }
+
+  snapshot(): VcpuQuotaSnapshot {
+    const allocations = this.#allocations;
+    let peak = 0;
+    let windowVcpus = 0;
+    let oldest = 0;
+    for (const allocation of allocations) {
+      windowVcpus += allocation.vcpus;
+      while (allocation.at - (allocations[oldest]?.at ?? 0) >= 60_000) {
+        windowVcpus -= allocations[oldest]?.vcpus ?? 0;
+        oldest += 1;
+      }
+      peak = Math.max(peak, windowVcpus);
+    }
+    const first = allocations[0];
+    const last = allocations.at(-1);
+    return {
+      requests: this.#requests,
+      created: allocations.length,
+      rateLimited: this.#rateLimited,
+      allocatedVcpus: allocations.reduce((sum, { vcpus }) => sum + vcpus, 0),
+      peakVcpusPerMinute: peak,
+      allocationSpanMs: first && last ? last.at - first.at : 0,
+      firstLimit: this.#firstLimit,
+      highestLimit: this.#highestLimit,
+      averagePacerWaitMs: this.#requests
+        ? this.#pacerWaitMs / this.#requests
+        : 0,
+      longestPacerWaitMs: this.#longestPacerWaitMs,
+    };
+  }
+}
+
+const sandboxVcpuStats = new VcpuQuotaStats();
+
+/** Share of create POSTs rejected with a 429 above which the run gets a warning. */
+const RATE_LIMITED_WARNING_FRACTION = 0.1;
+
+/** True when enough creates were rejected that pacing isn't tracking the real quota. */
+export function isRateLimitedTooOften(snapshot: VcpuQuotaSnapshot): boolean {
+  return (
+    snapshot.rateLimited > RATE_LIMITED_WARNING_FRACTION * snapshot.requests
+  );
+}
+
+/** One row per metric, shared by the log line and the step summary table. */
+export function vcpuQuotaReport(
+  snapshot: VcpuQuotaSnapshot
+): [string, string][] {
+  const seconds = (ms: number) => `${(ms / 1_000).toFixed(1)}s`;
+  const perMinute = (value: number | undefined) =>
+    value === undefined ? 'not reported' : `${value} vCPUs/min`;
+  return [
+    ['Sandboxes created', String(snapshot.created)],
+    ['vCPUs allocated', String(snapshot.allocatedVcpus)],
+    ['First to last create', seconds(snapshot.allocationSpanMs)],
+    ['Peak allocation rate', perMinute(snapshot.peakVcpusPerMinute)],
+    ['Quota limit at start', perMinute(snapshot.firstLimit)],
+    ['Highest quota limit', perMinute(snapshot.highestLimit)],
+    [
+      'Creates rate limited (429)',
+      `${snapshot.rateLimited} of ${snapshot.requests}`,
+    ],
+    ['Average pacer wait', seconds(snapshot.averagePacerWaitMs)],
+    ['Longest pacer wait', seconds(snapshot.longestPacerWaitMs)],
+  ];
+}
+
+/** Logs the run's quota usage, and adds it to the job summary in GitHub Actions. */
+function reportVcpuQuota(snapshot: VcpuQuotaSnapshot): void {
+  if (snapshot.requests === 0) return;
+  const rows = vcpuQuotaReport(snapshot);
+  console.log(
+    `SANDBOX QUOTA ${rows.map(([name, value]) => `${name}: ${value}`).join('; ')}`
+  );
+  if (isRateLimitedTooOften(snapshot)) {
+    const message = `${snapshot.rateLimited} of ${snapshot.requests} sandbox creates were rate limited (429), so pacing isn't tracking Vercel's vCPU quota. Check for other projects using the team's quota or a changed limit.`;
+    console.warn(
+      process.env.GITHUB_ACTIONS ? `::warning::${message}` : message
+    );
+  }
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath) return;
+  try {
+    appendFileSync(
+      summaryPath,
+      [
+        '### Vercel Sandbox vCPU quota',
+        '',
+        '| Metric | Value |',
+        '|---|---|',
+        ...rows.map(([name, value]) => `| ${name} | ${value} |`),
+        '',
+        '',
+      ].join('\n')
+    );
+  } catch (error) {
+    console.warn(`Could not write the job summary: ${errorMessage(error)}`);
+  }
+}
+
+/**
+ * Paces Sandbox.create() under the team's vCPU allocation quota and retries
+ * through any 429s that still get through, e.g. from other projects' usage.
  * The SDK's own retry gives up after ~3 attempts or a >20s Retry-After,
  * which isn't enough to ride out a large burst, so this layer takes over
  * with a much bigger budget and honors the same Retry-After header.
  */
 async function createSandbox(
   label: string,
+  vcpus: number,
   createOptions: Parameters<typeof Sandbox.create>[0]
 ): Promise<Sandbox> {
+  const baseFetch = createOptions?.fetch ?? globalThis.fetch;
+  // Sits under the SDK's retry, so its re-POSTs are paced too.
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (!isSandboxCreateRequest(input, init)) return baseFetch(input, init);
+    const queuedAt = Date.now();
+    await sandboxVcpuPacer.acquire(vcpus);
+    const pacerWaitMs = Math.max(0, Date.now() - queuedAt);
+    let response: Response;
+    try {
+      response = await baseFetch(input, init);
+    } catch (error) {
+      sandboxVcpuPacer.abandon();
+      // No response, so no status: counted as a request, not as a create or a 429.
+      sandboxVcpuStats.record({ status: 0, vcpus, pacerWaitMs });
+      throw error;
+    }
+    const limit = getHeaderNumber(response.headers, 'X-RateLimit-Limit');
+    sandboxVcpuPacer.sync(
+      response.status,
+      limit,
+      getHeaderNumber(response.headers, 'X-RateLimit-Remaining')
+    );
+    sandboxVcpuStats.record({
+      status: response.status,
+      vcpus,
+      limit,
+      pacerWaitMs,
+    });
+    return response;
+  };
+  const attempt = () => Sandbox.create({ ...createOptions, fetch });
   try {
-    return await pRetry(() => Sandbox.create(createOptions), {
+    return await pRetry(attempt, {
       retries: 12,
       minTimeout: 0,
       shouldRetry: ({ error, attemptNumber }) =>
@@ -706,7 +1056,7 @@ async function createSandbox(
         console.warn(
           `${label} sandbox create attempt ${attemptNumber} failed${retrying ? `, retrying in ${Math.round(wait / 1_000)}s` : ', not retrying'}: ${errorMessage(error)}`
         );
-        if (retrying) await new Promise((resolve) => setTimeout(resolve, wait));
+        if (retrying) await sleep(wait);
       },
     });
   } catch (error) {
@@ -772,6 +1122,19 @@ export function isTerminalSandboxCreateError(error: unknown): boolean {
   return error instanceof APIError && !isRetryableSandboxCreateError(error, 1);
 }
 
+/** Matches the SDK's `POST {baseUrl}/v2/sandboxes` and `/v3/sandboxes`. */
+function isSandboxCreateRequest(
+  input: Parameters<typeof globalThis.fetch>[0],
+  init: Parameters<typeof globalThis.fetch>[1]
+): boolean {
+  const url = input instanceof Request ? input.url : input.toString();
+  const method = init?.method ?? (input instanceof Request ? input.method : '');
+  return (
+    method.toUpperCase() === 'POST' &&
+    /\/v\d+\/sandboxes$/.test(new URL(url).pathname)
+  );
+}
+
 /**
  * Reads the Sandbox API's Retry-After header (seconds), converted to milliseconds.
  * The SDK's own retry layer reads the same header on 429s:
@@ -779,8 +1142,19 @@ export function isTerminalSandboxCreateError(error: unknown): boolean {
  */
 function getRetryAfterMs(error: unknown): number | undefined {
   if (!(error instanceof APIError)) return undefined;
-  const seconds = Number(error.response.headers.get('Retry-After'));
-  return seconds > 0 ? seconds * 1_000 : undefined;
+  const seconds = getHeaderNumber(error.response.headers, 'Retry-After');
+  return seconds && seconds > 0 ? seconds * 1_000 : undefined;
+}
+
+function getHeaderNumber(headers: Headers, name: string): number | undefined {
+  const value = headers.get(name);
+  if (!value) return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : undefined;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** Runs a detached command, streams logs best-effort, and waits for its exit code. */
@@ -828,8 +1202,7 @@ export interface PendingResult {
 }
 
 /**
- * Only local-stack evals export a `workspace/` dir, and downloadResults
- * requires an archive either way.
+ * downloadResults requires an archive even when the eval exports no workspace.
  */
 export function packWorkspaceScript(workspaceDir: string, archivePath: string) {
   return (
@@ -935,7 +1308,7 @@ export async function cleanupSandbox(
       (stopped.status === 'stopping' || stopped.status === 'snapshotting') &&
       Date.now() < deadline
     ) {
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await sleep(1_000);
       stopped = await sandbox.stop();
     }
     console.log(`${label} sandbox ${sandbox.name} stopped`);

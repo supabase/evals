@@ -1,11 +1,8 @@
 /**
  * Supabase CLI sandbox setup, adapted from supabase/agent-eval.
  *
- * Static setup (system packages, the pinned CLI) is described declaratively in
- * a Dockerfile and baked into a cached image — one build per CLI version,
- * instant sandbox creation afterwards. Only steps that depend on runtime
- * state run inside the container: the docker socket's gid varies by host, and
- * service restriction / workspace seeding vary per eval.
+ * The cached image holds shared system packages. Each local-stack session
+ * installs its CLI and configures the Docker socket, workspace, and services.
  *
  * Networking: the sandbox runs with host networking (see local-stack-runtime)
  * and the host Docker socket mounted, so `supabase start` spawns sibling
@@ -16,7 +13,10 @@
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cliBuildBinaries } from './cli-build.js';
+import { VERSION_RE } from './cli-channel.js';
 import {
   SANDBOX_CONTAINER_LABEL,
   assertAgentResolves,
@@ -137,15 +137,41 @@ export async function ensureSupabaseSandboxImage(): Promise<string> {
 }
 
 /**
- * Install the pinned Supabase CLI into the sandbox — a local-stack component,
- * run at setup time so tools-mode sandboxes (which never call this) genuinely
- * lack the CLI. Installed from the official release `.deb` (pinned for
- * benchmark comparability; Homebrew's tap only carries the latest version).
+ * Install the CLI during local-stack setup and return the installed version.
+ * Use the official release package unless a source build was selected.
  */
 export async function installSupabaseCli(
   sandbox: DockerSandbox,
-  cliVersion: string = SUPABASE_CLI_VERSION
-): Promise<void> {
+  cliVersion: string = SUPABASE_CLI_VERSION,
+  cliBuildPath?: string
+): Promise<string> {
+  if (cliBuildPath) {
+    try {
+      const binaries = cliBuildBinaries(cliBuildPath);
+      for (const binary of binaries) {
+        await sandbox.copyFileToContainer(
+          join(cliBuildPath, binary),
+          `/tmp/${binary}`
+        );
+      }
+
+      const staged = binaries.map((binary) => `/tmp/${binary}`).join(' ');
+      const result = await sandbox.runShellAsRoot(`
+        install -m 0755 ${staged} /usr/bin/ &&
+        rm ${staged} &&
+        ${binaries.includes('supabase-go') ? '/usr/bin/supabase-go --help >/dev/null &&' : ''}
+        /usr/bin/supabase --version
+      `);
+
+      return installedVersion(result, `the CLI build at ${cliBuildPath}`);
+    } catch (cause) {
+      throw new Error(
+        `Cannot install CLI build at ${cliBuildPath}. Run pnpm build:cli from the evals repo root (see CONTRIBUTING.md).`,
+        { cause }
+      );
+    }
+  }
+
   await runOrThrow(
     sandbox,
     `ARCH="$(dpkg --print-architecture)" && ` +
@@ -154,11 +180,36 @@ export async function installSupabaseCli(
     'install the Supabase CLI',
     { asRoot: true }
   );
+
+  const version = installedVersion(
+    await sandbox.runShellAsRoot('/usr/bin/supabase --version'),
+    `v${cliVersion}`
+  );
+  if (!VERSION_RE.test(version)) {
+    throw new Error(
+      `supabase --version printed "${version}" after installing v${cliVersion}, which is not a plain release version`
+    );
+  }
+  return version;
+}
+
+function installedVersion(
+  result: { ok: boolean; stdout: string; stderr: string },
+  installed: string
+) {
+  const version = result.stdout.trim();
+  if (!result.ok || !version) {
+    throw new Error(
+      `supabase --version failed after installing ${installed}: ${result.stderr.trim() || 'no output'}`
+    );
+  }
+  return version;
 }
 
 export interface SetupSupabaseSandboxOptions {
   /** Supabase CLI version to install into the sandbox (pinned default). */
   cliVersion?: string;
+  cliBuildPath?: string;
   /**
    * Skip installing the real Supabase CLI, for scenarios whose prompt has the
    * agent install it itself. Also skips the CLI shim (there's no real binary
@@ -188,7 +239,13 @@ export interface SetupSupabaseSandboxOptions {
    * access token, and project ref are seeded so `supabase functions deploy` /
    * `secrets set` reach platform-lite.
    */
-  hosted?: { port: number; pgPort?: number; ref: string; accessToken: string };
+  hosted?: {
+    port: number;
+    pgPort?: number;
+    pgPassword?: string;
+    ref: string;
+    accessToken: string;
+  };
 }
 
 /** Workspace-relative path of the seeded CLI profile. */
@@ -229,13 +286,17 @@ const REMOTE_VERSION_FILES: Record<string, string> = {
 export async function setupSupabaseSandbox(
   sandbox: DockerSandbox,
   options: SetupSupabaseSandboxOptions = {}
-): Promise<void> {
+): Promise<string | undefined> {
   // The Supabase CLI is a local-stack component: install it here (not in the
   // base image) so tools-mode sandboxes don't have it. Everything below needs
   // the CLI, so it goes first — unless the scenario has the agent install it.
-  if (!options.skipCliInstall) {
-    await installSupabaseCli(sandbox, options.cliVersion);
-  }
+  const cliVersion = options.skipCliInstall
+    ? undefined
+    : await installSupabaseCli(
+        sandbox,
+        options.cliVersion,
+        options.cliBuildPath
+      );
 
   // Let the non-root sandbox user talk to the mounted Docker socket by
   // joining the socket's group. chmod would also work but mutates the host
@@ -271,23 +332,12 @@ export async function setupSupabaseSandbox(
     await stopSupabaseProject(sandbox);
   }
 
-  // When linked to a hosted project with a wire endpoint, the CLI wrapper routes
-  // linked DB commands (`db push`/`migration repair`/…) at it via --db-url (the
-  // CLI otherwise hardcodes the linked port to 5432). This is needed whether or
-  // not the local stack is prestarted, so the path is computed up front and the
-  // wrapper is always installed below.
-  const poolerUrlPath =
-    options.hosted?.pgPort !== undefined
-      ? `${sandbox.workdir}/${POOLER_URL_PATH}`
-      : undefined;
-
   if (options.projectRunning ?? true) {
     // Fail with a clear authoring error before `supabase start` does with a
     // confusing one: a prestarted project needs a config in the workspace.
     if (!(await sandbox.fileExists('supabase/config.toml'))) {
       throw new Error(
-        'projectRunning is enabled (the default) but the workspace has no supabase/config.toml — ' +
-          "ship one in the eval's local/ directory or set `projectRunning: false` in the eval frontmatter"
+        'Starting the stack requires supabase/config.toml in the workspace'
       );
     }
     // Start the stack with the real binary first; the wrapper (installed next)
@@ -295,20 +345,19 @@ export async function setupSupabaseSandbox(
     await startSupabaseProject(sandbox, options.includeServices);
   }
 
-  // Install the CLI shim regardless of projectRunning: it routes the agent's
-  // linked DB commands at the hosted wire endpoint, and appends `-x` to any
+  // Install the CLI shim regardless of projectRunning: it appends `-x` to any
   // `supabase start` the agent runs itself (so service exclusions hold even when
   // the stack is already up and the agent restarts it). No-op when there's
-  // nothing to exclude and no hosted wire endpoint. Skipped when there's no CLI
+  // nothing to exclude and no hosted platform. Skipped when there's no CLI
   // installed yet to resolve and wrap (skipCliInstall).
   if (!options.skipCliInstall) {
     await installSupabaseCliWrapper(
       sandbox,
       options.includeServices,
-      poolerUrlPath,
-      options.hosted !== undefined
+      options.hosted?.ref
     );
   }
+  return cliVersion;
 }
 
 /**
@@ -326,7 +375,13 @@ export async function setupSupabaseSandbox(
  */
 async function linkSandboxToHostedPlatform(
   sandbox: DockerSandbox,
-  hosted: { port: number; pgPort?: number; ref: string; accessToken: string }
+  hosted: {
+    port: number;
+    pgPort?: number;
+    pgPassword?: string;
+    ref: string;
+    accessToken: string;
+  }
 ): Promise<void> {
   const apiUrl = `http://host.docker.internal:${hosted.port}`;
   // Minimal valid profile: the CLI validates name/api_url/dashboard_url
@@ -346,30 +401,21 @@ async function linkSandboxToHostedPlatform(
     [PROJECT_REF_PATH]: hosted.ref,
   };
 
-  // When platform-lite exposed a Postgres-wire port, seed the `.temp` files a
-  // real `supabase link` would: the pooler connection string the linked DB
+  // When platform-lite exposed the Postgres-wire router, seed the `.temp` files
+  // a real `supabase link` would: the pooler connection string the linked DB
   // commands dial, and the version files their compat probes read.
   //
-  // Connection-string shape, the hard way learned from the CLI:
-  //  - Plain `postgres` user + explicit port — NOT the Supavisor tenant form
-  //    (`postgres.<ref>@…`), which makes the CLI rewrite the port to 5432.
-  //  - `sslmode=disable` — the wire server answers SSL negotiation with "no", so
+  // Connection-string shape:
+  //  - Supavisor tenant form (`postgres.<ref>@…`): the CLI always dials the
+  //    pooler on 5432, where the router routes by ref and checks the password.
+  //  - `sslmode=disable` — the router answers SSL negotiation with "no", so
   //    pgx otherwise aborts with "server refused TLS connection".
-  //  - Host = the IPv4 `host.docker.internal` resolves to. The bridge gateway
-  //    does NOT reach host-bound ports, and the bare name can resolve to an
-  //    unreachable IPv6; `getent ahostsv4` pins the reachable IPv4 (the same host
-  //    the HTTP management API uses).
-  // platform-lite's wire server ignores credentials and routes a single project
-  // by fallback; SUPABASE_DB_PASSWORD is set so `db push` never prompts.
+  //  - Host = `host.docker.internal` by name: 3.x rejects a pooler host without
+  //    a public-suffix domain, so an IP fails with "failed to parse pooler TLD".
   if (hosted.pgPort !== undefined) {
-    const resolved = (
-      await sandbox.runShell(
-        "getent ahostsv4 host.docker.internal | awk 'NR==1{print $1}'"
-      )
-    ).stdout.trim();
-    const dbHost = resolved || 'host.docker.internal';
+    const dbHost = 'host.docker.internal';
     files[POOLER_URL_PATH] =
-      `postgresql://postgres:postgres@${dbHost}:${hosted.pgPort}/postgres?sslmode=disable`;
+      `postgresql://postgres.${hosted.ref}:${hosted.pgPassword}@${dbHost}:${hosted.pgPort}/postgres?sslmode=disable`;
     Object.assign(files, REMOTE_VERSION_FILES);
   }
 
@@ -379,12 +425,12 @@ async function linkSandboxToHostedPlatform(
     SUPABASE_ACCESS_TOKEN: hosted.accessToken,
     SUPABASE_PROFILE: `${sandbox.workdir}/${EVAL_PROFILE_PATH}`,
     SUPABASE_PROJECT_ID: hosted.ref,
-    // The wire endpoint speaks plaintext (the SSL-negotiation shim answers "no
+    // The router speaks plaintext (the SSL-negotiation shim answers "no
     // TLS"), and `db push`/`migration repair` otherwise default to a TLS-required
     // connection that hard-fails on the shim's refusal. `?sslmode=disable` in the
     // pooler-url is not honored on its own; PGSSLMODE is, so force it here.
     ...(hosted.pgPort !== undefined
-      ? { SUPABASE_DB_PASSWORD: 'postgres', PGSSLMODE: 'disable' }
+      ? { SUPABASE_DB_PASSWORD: hosted.pgPassword, PGSSLMODE: 'disable' }
       : {}),
   };
 }
@@ -586,17 +632,10 @@ export function computeExcludedServices(
  *    OS resolver sees; the CLI's default resolver queries public DNS, gets
  *    NXDOMAIN, and the link fails. The harness pre-links the project, so a real
  *    `link` is never required — but an agent that re-runs it (e.g. while
- *    diagnosing) would otherwise dead-end on infra rather than the task. This
- *    is the same "make the agent's own command reach platform-lite" redirect as
- *    the `--db-url` one below.
- *  - Linked DB workflows (`db push`/`db pull`/`db dump`/`migration repair`/
- *    `migration list`) get `--db-url <pooler-url>` appended, pointing at the
- *    mocked hosted project's Postgres-wire endpoint. This is required because
- *    the CLI hardcodes the *linked* database port to 5432 (internal/utils/
- *    flags/db_url.go and internal/utils/connect.go), so a linked `db push` can
- *    never reach platform-lite's ephemeral wire port — only an explicit
- *    `--db-url` uses the connection string verbatim. The agent still types a
- *    plain `supabase db push`; the redirect is invisible, like the API mock.
+ *    diagnosing) would otherwise dead-end on infra rather than the task.
+ *
+ * Linked DB commands are not rewritten: the seeded pooler URL points the CLI at
+ * the platform's Postgres router, which routes by project ref.
  *
  * It `exec`s the real binary by its absolute path (`realBin`), so it shadows by
  * PATH precedence without renaming the real binary, and never recurses.
@@ -604,7 +643,6 @@ export function computeExcludedServices(
 export function buildServiceWrapperScript(
   realBin: string,
   excluded: readonly SupabaseService[],
-  poolerUrlPath?: string,
   hosted?: boolean
 ): string {
   const lines = ['#!/bin/bash', `REAL=${JSON.stringify(realBin)}`];
@@ -616,17 +654,6 @@ export function buildServiceWrapperScript(
   if (hosted) {
     lines.push(
       `if [ "$1" = "link" ] && [[ " $* " != *" --dns-resolver "* ]]; then shift; exec "$REAL" link "$@" --dns-resolver native; fi`
-    );
-  }
-  if (poolerUrlPath) {
-    lines.push(
-      `POOLER_URL_FILE=${JSON.stringify(poolerUrlPath)}`,
-      `case "$1 $2" in`,
-      `  "db push"|"db pull"|"db dump"|"migration repair"|"migration list")`,
-      `    if [ -f "$POOLER_URL_FILE" ] && [[ " $* " != *" --db-url "* ]] && [[ " $* " != *" --local "* ]]; then`,
-      `      exec "$REAL" "$@" --db-url "$(cat "$POOLER_URL_FILE")"`,
-      `    fi ;;`,
-      `esac`
     );
   }
   lines.push(`exec "$REAL" "$@"`);
@@ -643,13 +670,12 @@ export function buildServiceWrapperScript(
 async function installSupabaseCliWrapper(
   sandbox: DockerSandbox,
   includeServices: readonly string[] | undefined,
-  poolerUrlPath?: string,
-  hosted?: boolean
+  hostedRef?: string
 ): Promise<void> {
   const excluded = computeExcludedServices(includeServices);
-  // Nothing to do: no services to exclude, no hosted wire to route at, and no
-  // hosted platform to fix `link`'s DNS resolver for.
-  if (excluded.length === 0 && !poolerUrlPath && !hosted) return;
+  // Nothing to do: no services to exclude and no hosted platform to fix
+  // `link`'s DNS resolver for.
+  if (excluded.length === 0 && hostedRef === undefined) return;
 
   // Resolve the real binary before the shim shadows it (so this can't resolve to
   // the shim); the shim then execs this absolute path and never recurses.
@@ -664,7 +690,7 @@ async function installSupabaseCliWrapper(
 
   await sandbox.writeRootFile(
     SUPABASE_SHIM_PATH,
-    buildServiceWrapperScript(real, excluded, poolerUrlPath, hosted),
+    buildServiceWrapperScript(real, excluded, hostedRef !== undefined),
     '0755'
   );
   await assertAgentResolves(sandbox, 'supabase', SUPABASE_SHIM_PATH);
