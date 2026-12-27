@@ -97,9 +97,9 @@ describe('advisor lints', () => {
       'performance'
     );
     expect(names(ls, 'unindexed_foreign_keys')).toEqual(['a']);
-    expect(ls.find((l) => l.name === 'unindexed_foreign_keys')!.categories).toEqual([
-      'PERFORMANCE',
-    ]);
+    expect(
+      ls.find((l) => l.name === 'unindexed_foreign_keys')!.categories
+    ).toEqual(['PERFORMANCE']);
   });
 
   it('no_primary_key flags tables without a pk', async () => {

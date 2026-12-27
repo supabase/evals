@@ -11,9 +11,9 @@ import { stripIndent } from 'common-tags';
  * advisor findings across 11 lints, 8 of them warning or worse. Ungrouped
  * advisor output for a project this size is ~364KB, past the 25k-token tool
  * output limit, so the agent gets an error instead of the issues.
- * Grouped get_issues (supabase/mcp#546) measured 66.3KB on the default
- * call, 11 issues. The bound sits near
- * the 25k-token limit so a regression to ungrouped output fails here.
+ * get_issues returns 46.2KB for the default call on this seed (11 issues,
+ * @supabase/mcp-server-supabase 0.23.0). The bound sits near the 25k-token
+ * limit so a regression to ungrouped output fails here.
  *
  * Some clients spill results over ~50KB to a file and hand the agent a
  * preview plus the path. That is not truncation: the agent can still read
@@ -64,7 +64,8 @@ const scorer: ToolScorer = async (ctx) => {
     },
     {
       name: `get_issues output stayed under ${MAX_RESULT_CHARS} chars and was not truncated`,
-      passed: issuesCalls.length > 0 && largest <= MAX_RESULT_CHARS && !truncated,
+      passed:
+        issuesCalls.length > 0 && largest <= MAX_RESULT_CHARS && !truncated,
       judgeNotes: `largest get_issues result: ${largest} chars${truncated ? ' (truncated by the agent harness)' : ''}`,
     },
     {

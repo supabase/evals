@@ -92,8 +92,7 @@ WHERE c.relkind = 'r' AND ${USER_SCHEMA}
   AND c.relrowsecurity
   AND NOT EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid)
 ORDER BY 1, 2`,
-    detail: (r) =>
-      `Table ${rel(r)} has RLS enabled, but no policies exist`,
+    detail: (r) => `Table ${rel(r)} has RLS enabled, but no policies exist`,
     key: (r) => `rls_enabled_no_policy_${r.schema}_${r.name}`,
   },
   {
@@ -122,7 +121,8 @@ ORDER BY 1, 2`,
     title: 'Function Search Path Mutable',
     level: 'WARN',
     category: 'SECURITY',
-    description: 'Detects functions where the search_path parameter is not set.',
+    description:
+      'Detects functions where the search_path parameter is not set.',
     objectType: 'function',
     sql: `
 SELECT n.nspname AS schema, p.proname AS name, p.oid::regprocedure::text AS signature
@@ -136,8 +136,7 @@ WHERE p.prokind = 'f' AND ${USER_SCHEMA}
     SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e'
   )
 ORDER BY 1, 2, 3`,
-    detail: (r) =>
-      `Function ${rel(r)} has a role mutable search_path`,
+    detail: (r) => `Function ${rel(r)} has a role mutable search_path`,
     key: (r) =>
       `function_search_path_mutable_${r.schema}_${r.name}_${String(r.signature)}`,
   },
@@ -193,7 +192,7 @@ ORDER BY 1, 2, 3`,
     level: 'WARN',
     category: 'PERFORMANCE',
     description:
-      "Detects if calls to `current_setting()` and `auth.<function>()` in RLS policies are being unnecessarily re-evaluated for each row",
+      'Detects if calls to `current_setting()` and `auth.<function>()` in RLS policies are being unnecessarily re-evaluated for each row',
     objectType: 'table',
     sql: String.raw`
 SELECT p.schemaname AS schema, p.tablename AS name, p.policyname AS policy_name
@@ -262,8 +261,7 @@ ORDER BY 1, 2, 3, 4`,
     title: 'Duplicate Index',
     level: 'WARN',
     category: 'PERFORMANCE',
-    description:
-      'Detects cases where two ore more identical indexes exist.',
+    description: 'Detects cases where two ore more identical indexes exist.',
     objectType: 'table',
     sql: `
 SELECT n.nspname AS schema, c.relname AS name,
