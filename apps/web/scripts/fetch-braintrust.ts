@@ -330,6 +330,24 @@ export function createBraintrustRequest(
     )
 }
 
+export function validateRunCounts(
+  experiments: Experiment[],
+  allowPartial = false
+) {
+  if (allowPartial) return
+  const expected = experiments[0]?.metadata.expected_runs
+  for (const { id, metadata } of experiments) {
+    if (metadata.expected_runs === undefined)
+      throw new Error(
+        `Missing expected_runs for ${metadata.experiment} (${id})`
+      )
+    if (metadata.expected_runs !== expected)
+      throw new Error(
+        `Inconsistent run count for ${metadata.experiment} (${id}): expected ${expected}, got ${metadata.expected_runs}`
+      )
+  }
+}
+
 export async function fetchExperiments(
   request: BraintrustRequest,
   projectId: string,
@@ -351,10 +369,30 @@ export async function fetchExperiments(
     experiments.push(...data.objects)
   }
   const names = new Map(pins)
+  const configurations = new Map<string, Experiment>()
   for (const experiment of experiments) {
-    if (names.get(experiment.id)?.name !== experiment.metadata.experiment)
-      throw new Error(`Unexpected experiment: ${experiment.id}`)
-    names.delete(experiment.id)
+    const { id, metadata } = experiment
+    const name = metadata.experiment
+    if (names.get(id)?.name !== name)
+      throw new Error(`Unexpected experiment: ${id}`)
+    names.delete(id)
+
+    const previous = configurations.get(name)
+    if (!previous) {
+      configurations.set(name, experiment)
+      continue
+    }
+    for (const field of [
+      "agent",
+      "model_provider",
+      "model_id",
+      "reasoning_effort",
+    ]) {
+      if (metadata[field] !== previous.metadata[field])
+        throw new Error(
+          `Inconsistent configuration for ${name}: ${field} differs between ${previous.id} and ${id}`
+        )
+    }
   }
   if (names.size)
     throw new Error(
@@ -526,6 +564,7 @@ async function main() {
     await fetchExperiments(request, projectId, pins),
     publication
   )
+  validateRunCounts(experiments, allowPartial)
   const source = from(experiments.map((e) => e.id))
   const roots = await query(
     request,

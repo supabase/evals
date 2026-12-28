@@ -8,6 +8,7 @@ import {
   loadBenchmarkPins,
   publicationPins,
   retryAfterMs,
+  validateRunCounts,
 } from "./fetch-braintrust.ts"
 
 const id = "63331944-8a8c-4396-8add-d6fbe88f80d3"
@@ -252,11 +253,30 @@ test("bounds aggregate batches and pages a large experiment", async () => {
   assert.match(calls[0], /ORDER BY _pagination_key DESC LIMIT 1000$/)
 })
 
+test.each(["example", "second"])(
+  "rejects unequal run counts when the other pin is named %s",
+  (name) => {
+    const other = {
+      ...experiment,
+      id: crypto.randomUUID(),
+      metadata: { experiment: name, expected_runs: 3 },
+    }
+    const experiments = [experiment, other]
+    assert.throws(
+      () => validateRunCounts(experiments),
+      /Inconsistent run count/
+    )
+    assert.doesNotThrow(() => validateRunCounts(experiments, true))
+  }
+)
+
 test("allows partial publications only when requested", () => {
   const partial = {
     ...experiment,
     metadata: { ...experiment.metadata, expected_runs: undefined },
   }
+  assert.throws(() => validateRunCounts([partial]), /Missing expected_runs/)
+  assert.doesNotThrow(() => validateRunCounts([partial], true))
   assert.throws(
     () => assemble([partial], [root], [score, task], [usage], pins),
     /Incomplete/
@@ -287,6 +307,34 @@ test("identifies invalid results", () => {
     /Invalid result .*\/trace/
   )
 })
+
+test.each([
+  ["agent", "opencode"],
+  ["model_provider", "vercel"],
+  ["model_id", "gpt-6-luna"],
+  ["reasoning_effort", "high"],
+  ["reasoning_effort", undefined],
+])(
+  "rejects conflicting %s across pins for one experiment",
+  async (field, value) => {
+    const fresh = crypto.randomUUID()
+    const selected = new Map(pins)
+    selected.set(fresh, { name: "example", scenarios: new Set(["other"]) })
+    const metadata = { ...experiment.metadata, reasoning_effort: "medium" }
+    const objects = [
+      { ...experiment, metadata },
+      { ...experiment, id: fresh, metadata: { ...metadata, [field]: value } },
+    ]
+    await assert.rejects(
+      fetchExperiments(
+        async () => Response.json({ objects }),
+        crypto.randomUUID(),
+        selected
+      ),
+      new RegExp(`example.*${field}.*${id}.*${fresh}`)
+    )
+  }
+)
 
 test("splits large manifests across requests without dropping experiments", async () => {
   const manifest = new Map(pins)
