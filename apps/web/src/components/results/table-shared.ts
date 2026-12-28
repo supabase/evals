@@ -7,8 +7,6 @@ import type { KeyboardEvent } from "react"
 export const clickableTableItemClassName =
   "cursor-pointer bg-card transition-colors outline-none hover:bg-muted/35 focus-visible:bg-muted/35 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
 
-export const columnHighlightClassName = "bg-muted/35"
-
 /** Shared by both tables; each supplies its own padding. */
 export const tableHeadCellClassName =
   "border-b border-border text-left font-mono text-xs font-normal tracking-wide text-muted-foreground uppercase"
@@ -64,6 +62,11 @@ const compact = new Intl.NumberFormat("en", {
   maximumFractionDigits: 1,
 })
 
+/** A token count on its own, e.g. "444.4K". */
+export function formatTokenCount(tokens: number) {
+  return compact.format(tokens)
+}
+
 /** Summed across models, e.g. "444.4K (442.7K in / 1.7K out)". */
 export function formatTokens(
   usage: AgentUsage | { inputTokens: number; outputTokens: number }
@@ -72,15 +75,6 @@ export function formatTokens(
   const input = entries.reduce((n, entry) => n + entry.inputTokens, 0)
   const output = entries.reduce((n, entry) => n + entry.outputTokens, 0)
   return `${compact.format(input + output)} (${compact.format(input)} in / ${compact.format(output)} out)`
-}
-
-/** Checks whether a horizontal scroller has content beyond its right edge. */
-export function hasMoreContentToRight({
-  scrollLeft,
-  clientWidth,
-  scrollWidth,
-}: Pick<HTMLElement, "scrollLeft" | "clientWidth" | "scrollWidth">) {
-  return scrollLeft + clientWidth < scrollWidth - 1
 }
 
 /** Rows are clickable `<tr>`s rather than buttons, so they need their own key handling. */

@@ -1,11 +1,6 @@
-import { useEffect, useRef, useState } from "react"
-import { CheckIcon, CopyIcon } from "lucide-react"
-
 import { PageContainer } from "@/components/page-container"
 import { Button } from "@/components/ui/button"
-import { CLI_COMMAND, DOCS_URL, WEBSITE_URL } from "@/lib/links"
-
-const COPY_FEEDBACK_MS = 2000
+import { DOCS_URL, REPO_URL, WEBSITE_URL } from "@/lib/links"
 
 function SupabaseLogo() {
   return (
@@ -58,46 +53,22 @@ function SupabaseLogo() {
   )
 }
 
-function CopyCommandButton() {
-  const [copied, setCopied] = useState(false)
-  const resetTimeoutRef = useRef<number | null>(null)
+const ICON_BASE_PATH = `${import.meta.env.BASE_URL}icons/`
 
-  useEffect(() => {
-    return () => {
-      if (resetTimeoutRef.current !== null) {
-        window.clearTimeout(resetTimeoutRef.current)
-      }
-    }
-  }, [])
-
-  const copyCommand = () => {
-    void navigator.clipboard.writeText(CLI_COMMAND)
-    setCopied(true)
-
-    if (resetTimeoutRef.current !== null) {
-      window.clearTimeout(resetTimeoutRef.current)
-    }
-
-    resetTimeoutRef.current = window.setTimeout(() => {
-      setCopied(false)
-      resetTimeoutRef.current = null
-    }, COPY_FEEDBACK_MS)
-  }
-
+function GitHubIcon() {
   return (
-    <Button
-      variant="secondary"
-      className="justify-between gap-4 font-mono text-xs text-muted-foreground hover:text-foreground"
-      onClick={copyCommand}
-      aria-label={copied ? "Copied" : `Copy ${CLI_COMMAND}`}
-    >
-      <span className="truncate">{CLI_COMMAND}</span>
-      {copied ? (
-        <CheckIcon className="size-3.5 shrink-0" aria-hidden />
-      ) : (
-        <CopyIcon className="size-3.5 shrink-0" aria-hidden />
-      )}
-    </Button>
+    <>
+      <img
+        src={`${ICON_BASE_PATH}github-icon-light.svg`}
+        alt=""
+        className="size-4 dark:hidden"
+      />
+      <img
+        src={`${ICON_BASE_PATH}github-icon.svg`}
+        alt=""
+        className="hidden size-4 dark:block"
+      />
+    </>
   )
 }
 
@@ -114,14 +85,22 @@ export function SiteHeader() {
             Back to Supabase
           </span>
         </a>
-        <div className="hidden items-center gap-2 sm:flex">
-          <CopyCommandButton />
-          <Button variant="secondary" asChild>
-            <a href={DOCS_URL} target="_blank" rel="noopener noreferrer">
-              AI Tools
+        <nav aria-label="External links" className="flex items-center gap-4">
+          <a
+            href={DOCS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground"
+          >
+            AI Tools
+          </a>
+          <Button variant="ghost" size="sm" asChild>
+            <a href={REPO_URL} target="_blank" rel="noopener noreferrer">
+              <GitHubIcon />
+              GitHub
             </a>
           </Button>
-        </div>
+        </nav>
       </PageContainer>
     </div>
   )
