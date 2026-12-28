@@ -39,6 +39,17 @@ describe("formatExperimentLabel", () => {
     )
   })
 
+  it("shows the Qwen model size without the gateway prefix", () => {
+    const qwen = display({
+      agent: "opencode",
+      modelProvider: "alibaba",
+      modelId: "alibaba/qwen4-35b-a3b",
+    })
+    expect(formatExperimentLabel(qwen, "fallback")).toBe(
+      "OpenCode / Qwen4-35B-A3B"
+    )
+  })
+
   describe("anthropic model ids", () => {
     it("drops the claude- prefix and dots the version", () => {
       expect(
