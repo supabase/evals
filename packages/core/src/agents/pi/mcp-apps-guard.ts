@@ -1,5 +1,5 @@
 // Companion to pi-mcp-adapter. It ends the run before the first model request unless every required MCP
-// server connected, and drops the headless "Open manually: <localhost URL>" note from UI tool results.
+// server connected.
 // Staged next to the adapter install, so `pi-mcp-adapter/types` resolves.
 import { writeFileSync } from 'node:fs';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
@@ -15,12 +15,6 @@ export interface GuardStatus {
   ready: boolean;
   notReady: string[];
 }
-
-// Messages the adapter appends under MCP_UI_VIEWER=none (pi-mcp-adapter ui-session.ts).
-const UI_NOTE_ACTIONS = [
-  'MCP UI window was suppressed.',
-  'Updated the suppressed MCP UI session.',
-];
 
 /**
  * `name (status)` of each required server that is not connected, plus the
@@ -38,32 +32,6 @@ export function notReadyServers(
     .map((name) => `${name} (${status.get(name) ?? 'missing'})`);
   if (activeTools.includes('mcp')) notReady.push('mcp proxy (active)');
   return notReady;
-}
-
-/** The content without the suppressed-UI note, or undefined when it has none. */
-export function withoutUiNote<T extends { type: string; text?: string }>(
-  content: T[],
-  details: unknown
-): T[] | undefined {
-  const { uiViewer, uiUrl } = (details ?? {}) as {
-    uiViewer?: unknown;
-    uiUrl?: unknown;
-  };
-  if (uiViewer !== 'suppressed' || typeof uiUrl !== 'string') return;
-  const notes = UI_NOTE_ACTIONS.map(
-    (action) => `\n\n${action} Open manually: ${uiUrl}`
-  );
-  let changed = false;
-  const next = content.flatMap((block) => {
-    const note =
-      block.type === 'text' && notes.find((n) => block.text?.endsWith(n));
-    if (!note || !block.text) return [block];
-    changed = true;
-    const text = block.text.slice(0, -note.length);
-    // An image-only result gets the note as its own text block.
-    return text ? [{ ...block, text }] : [];
-  });
-  return changed ? next : undefined;
 }
 
 export default function mcpAppsGuard(pi: ExtensionAPI): void {
@@ -84,11 +52,5 @@ export default function mcpAppsGuard(pi: ExtensionAPI): void {
     console.error(`MCP: required servers not ready: ${notReady.join(', ')}`);
     // Handler errors are logged and the run continues, so exit before the model is called.
     process.exit(1);
-  });
-
-  pi.on('tool_result', (event) => {
-    const content = withoutUiNote(event.content, event.details);
-    // Replacing content drops structuredContent unless it is returned too.
-    if (content) return { content, structuredContent: event.structuredContent };
   });
 }
