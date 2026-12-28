@@ -1,6 +1,6 @@
 /**
  * Pi agent. Wires the Pi runner + parser into the public `piAgent` factory and
- * exports the registry definition and the optional extensions.
+ * exports the registry definition.
  */
 
 import type { AgentHarness } from '../../index.js';
@@ -10,13 +10,12 @@ import type { AgentDefinition } from '../types.js';
 import {
   DEFAULT_PI_MODEL,
   createPiRunner,
-  type PiExtension,
   type PiMcpProtocol,
   type PiModel,
 } from './runner.js';
 import { piParser } from './parser.js';
 
-export type { PiExtension, PiMcpProtocol, PiModel } from './runner.js';
+export type { PiMcpProtocol, PiModel } from './runner.js';
 
 /**
  * Pi (`@earendil-works/pi-coding-agent`) as an `AgentHarness`.
@@ -31,14 +30,18 @@ export function piAgent(
     reasoningEffort?: ReasoningEffortLevel;
     /** MCP protocol revision for every server; Pi defaults to `auto`. */
     mcpProtocol?: PiMcpProtocol;
-    extensions?: PiExtension[];
+    /**
+     * MCP Apps client support through pi-mcp-adapter, which replaces Pi's
+     * built-in MCP: advertises the UI capability and hides app-only tools.
+     */
+    mcpApps?: boolean;
   } = {}
 ): AgentHarness {
   const model = options.model ?? DEFAULT_PI_MODEL;
   return createCliAgent(
     createPiRunner(model, {
       mcpProtocol: options.mcpProtocol,
-      extensions: options.extensions,
+      mcpApps: options.mcpApps,
     }),
     piParser,
     {
@@ -48,16 +51,6 @@ export function piAgent(
     }
   );
 }
-
-/**
- * MCP Apps client support: advertises the UI capability, hides app-only tools,
- * and keeps `_meta` out of the model's view. Replaces Pi's built-in MCP client.
- */
-export const piMcpAppsExtension: PiExtension = {
-  name: 'mcp-apps',
-  entry: new URL('./mcp-apps-extension.ts', import.meta.url),
-  flags: ['--no-mcp'],
-};
 
 /** Runner + parser pairing for the agent registry (id comes from `runner.id`). */
 export const piDefinition: AgentDefinition = {

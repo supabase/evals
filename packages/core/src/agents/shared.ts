@@ -31,7 +31,7 @@ export const USER_PROMPT_PATH = '"$HOME/.eval/user-prompt.txt"';
 /** npm prefix for the per-run global CLI install (outside the workspace). */
 export const NPM_PREFIX = '"$HOME/.npm-global"';
 
-const INSTALL_TIMEOUT_MS = 300_000;
+export const INSTALL_TIMEOUT_MS = 300_000;
 
 /** POSIX single-quote escaping for embedding a value in a shell command. */
 export function shellQuote(value: string): string {

@@ -184,19 +184,32 @@ describe('piParser', () => {
     });
   });
 
-  it('attributes MCP calls by sanitized server name when details are missing', () => {
-    const raw = jsonl(...toolPair('c1', MCP_NAME, {}, { content: TEXT }));
-    const [call] = piParser.parseTranscript(raw, {
-      mcpServerNames: ['supabase-mcp'],
-    }).events;
-    expect(call.tool?.call).toEqual({
-      kind: 'mcp',
-      server: 'supabase-mcp',
-      toolName: 'show_issues',
-    });
-  });
+  it.each([
+    ['built-in MCP', MCP_NAME, undefined],
+    // Error results carry the server but not the tool.
+    [
+      'pi-mcp-adapter',
+      'mcp__supabase-mcp_show_issues',
+      { error: 'tool_error', server: 'supabase-mcp' },
+    ],
+  ])(
+    'attributes %s calls by tool name when details lack the tool',
+    (_, name, details) => {
+      const raw = jsonl(
+        ...toolPair('c1', name, {}, { content: TEXT, details })
+      );
+      const [call] = piParser.parseTranscript(raw, {
+        mcpServerNames: ['supabase', 'supabase-mcp'],
+      }).events;
+      expect(call.tool?.call).toEqual({
+        kind: 'mcp',
+        server: 'supabase-mcp',
+        toolName: 'show_issues',
+      });
+    }
+  );
 
-  it('keeps the raw CallToolResult (with _meta) from an extension result', () => {
+  it('keeps the raw CallToolResult (with _meta) from an adapter result', () => {
     const mcpResult = {
       _meta: { 'supabase.com/view': { marker: 'UI_ONLY_MARKER' } },
       content: TEXT,

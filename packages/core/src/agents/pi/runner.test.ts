@@ -1,20 +1,20 @@
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { CommandResult } from '../../index.js';
 import type { AgentSandbox } from '../types.js';
-import { piMcpAppsExtension } from './index.js';
+import { MCP_NOT_READY } from './mcp-apps-guard.js';
 import {
+  MCP_STARTUP_FAILURE,
+  buildPiAdapterConfig,
   buildPiMcpConfig,
   createPiRunner,
   providerForModel,
-  type PiExtension,
 } from './runner.js';
 
 const ok: CommandResult = { ok: true, exitCode: 0, stdout: '', stderr: '' };
 
 /** Every command run, plus the decoded contents of each `writeSandboxFile`. */
-function fakeSandbox() {
+function fakeSandbox(respond: (cmd: string) => CommandResult = () => ok) {
   const commands: { cmd: string; env?: Record<string, string> }[] = [];
   const files = new Map<string, string>();
   const sandbox: AgentSandbox = {
@@ -23,10 +23,10 @@ function fakeSandbox() {
       const write = /^printf %s '([^']*)' \| base64 -d > (.+)$/.exec(cmd);
       if (write) {
         files.set(write[2], Buffer.from(write[1], 'base64').toString('utf8'));
-      } else {
-        commands.push({ cmd, env: options?.env });
+        return ok;
       }
-      return ok;
+      commands.push({ cmd, env: options?.env });
+      return respond(cmd);
     },
     readFile: async () => '',
     copyToHost: async () => {},
@@ -95,13 +95,42 @@ describe('buildPiMcpConfig', () => {
   });
 });
 
+describe('buildPiAdapterConfig', () => {
+  it('maps servers to eager direct tools without resource tools', () => {
+    const config = JSON.parse(
+      buildPiAdapterConfig(
+        {
+          remote: {
+            type: 'http',
+            url: 'http://h:9/mcp',
+            headers: { Authorization: 'Bearer t' },
+          },
+        },
+        '2026-07-28'
+      )
+    );
+    expect(config.mcpServers.remote).toEqual({
+      url: 'http://h:9/mcp',
+      headers: { Authorization: 'Bearer t' },
+      directTools: true,
+      lifecycle: 'eager',
+      protocolVersion: '2026-07-28',
+    });
+    expect(config.settings).toMatchObject({
+      disableProxyTool: true,
+      exposeResources: false,
+    });
+  });
+});
+
 describe('pi runner exec', () => {
-  async function run(
+  function run(
     options: Parameters<typeof createPiRunner>[1],
-    reasoningEffort?: 'high'
+    reasoningEffort?: 'high',
+    respond?: (cmd: string) => CommandResult
   ) {
-    const { sandbox, commands, files } = fakeSandbox();
-    await createPiRunner('openai/gpt-6-luna', options).exec({
+    const { sandbox, commands, files } = fakeSandbox(respond);
+    const result = createPiRunner('openai/gpt-6-luna', options).exec({
       sandbox,
       model: 'openai/gpt-6-luna',
       apiKey: 'sk',
@@ -110,18 +139,19 @@ describe('pi runner exec', () => {
       reasoningEffort,
       timeoutSec: 1,
     });
-    const piRun = commands.find((c) => c.cmd.includes(' --mode json'));
-    return { piRun, files };
+    const piRun = () => commands.find((c) => c.cmd.includes(' --mode json'));
+    return { result, piRun, commands, files };
   }
 
   it('runs pi headless with the model, effort, approval, and key', async () => {
-    const { piRun, files } = await run({}, 'high');
-    expect(piRun?.cmd).toContain(`-p "$(cat /u)"`);
-    expect(piRun?.cmd).toContain(`--model 'openai/gpt-6-luna'`);
-    expect(piRun?.cmd).toContain(`--thinking 'high'`);
-    expect(piRun?.cmd).toContain('--approve');
-    expect(piRun?.cmd).not.toContain(' -e ');
-    expect(piRun?.env).toEqual({
+    const { result, piRun, files } = await run({}, 'high');
+    await result;
+    expect(piRun()?.cmd).toContain(`-p "$(cat /u)"`);
+    expect(piRun()?.cmd).toContain(`--model 'openai/gpt-6-luna'`);
+    expect(piRun()?.cmd).toContain(`--thinking 'high'`);
+    expect(piRun()?.cmd).toContain('--approve');
+    expect(piRun()?.cmd).not.toContain(' -e ');
+    expect(piRun()?.env).toEqual({
       OPENAI_API_KEY: 'sk',
       PI_SKIP_VERSION_CHECK: '1',
     });
@@ -131,37 +161,90 @@ describe('pi runner exec', () => {
   });
 
   it('omits --thinking without a reasoning effort', async () => {
-    const { piRun } = await run({});
-    expect(piRun?.cmd).not.toContain('--thinking');
+    const { result, piRun } = await run({});
+    await result;
+    expect(piRun()?.cmd).not.toContain('--thinking');
   });
 
-  it("loads each extension with its flags, after Pi's own options", async () => {
-    const { piRun } = await run({ extensions: [piMcpAppsExtension] });
-    expect(piRun?.cmd).toContain(
-      '--no-mcp -e "$HOME/.eval"/pi-extensions/mcp-apps/index.ts'
+  it('fails before the model call when built-in MCP cannot connect', async () => {
+    const { result, piRun } = await run({}, undefined, (cmd) =>
+      cmd.endsWith(' mcp list')
+        ? {
+            ok: false,
+            exitCode: 1,
+            stdout: 'supabase-mcp: failed (fetch failed)',
+            stderr: '',
+          }
+        : ok
     );
+    await expect(result).rejects.toThrow(/supabase-mcp: failed/);
+    expect(piRun()).toBeUndefined();
+  });
+
+  it('runs MCP Apps through pi-mcp-adapter and its guard, headless', async () => {
+    const { result, piRun, commands, files } = await run({ mcpApps: true });
+    await result;
+    expect(piRun()?.cmd).toContain(
+      '--no-mcp -e "$HOME/.eval"/pi-adapter/node_modules/pi-mcp-adapter/index.ts -e "$HOME/.eval"/pi-adapter/mcp-apps-guard.ts'
+    );
+    expect(piRun()?.env).toMatchObject({ MCP_UI_VIEWER: 'none' });
+    expect(commands.some((c) => c.cmd.endsWith(' mcp list'))).toBe(false);
+    expect(files.has('"$HOME/.pi/agent"/mcp-adapter.json')).toBe(true);
+    expect(files.has('"$HOME/.pi/agent"/mcp.json')).toBe(false);
+  });
+
+  it('fails on an MCP startup error that Pi only logs', async () => {
+    const { result } = await run({ mcpApps: true }, undefined, (cmd) =>
+      cmd.includes(' --mode json')
+        ? {
+            ok: false,
+            exitCode: 1,
+            stdout: '',
+            stderr: `${MCP_NOT_READY} supabase-mcp (failed)\n`,
+          }
+        : ok
+    );
+    await expect(result).rejects.toThrow(
+      'Pi MCP startup failed: MCP: required servers not ready: supabase-mcp (failed)'
+    );
+  });
+
+  it('leaves other non-zero exits to the stop reason', async () => {
+    const failed = { ok: false, exitCode: 1, stdout: '', stderr: 'boom\n' };
+    const { result } = await run({ mcpApps: true }, undefined, (cmd) =>
+      cmd.includes(' --mode json') ? failed : ok
+    );
+    await expect(result).resolves.toMatchObject({ command: failed });
   });
 });
 
 describe('pi runner install', () => {
-  it("stages each extension next to Pi's own node_modules", async () => {
-    const extension: PiExtension = {
-      name: 'probe',
-      entry: new URL('./runner.ts', import.meta.url),
-    };
+  it('installs pi-mcp-adapter and stages the guard next to it for MCP Apps', async () => {
     const { sandbox, commands, files } = fakeSandbox();
-    await createPiRunner('openai/gpt-6-luna', {
-      extensions: [extension],
-    }).install(sandbox, '1.8.0', 'sk');
-    expect(commands.map((c) => c.cmd).join('\n')).toContain(
-      '@earendil-works/pi-coding-agent@1.8.0'
+    await createPiRunner('openai/gpt-6-luna', { mcpApps: true }).install(
+      sandbox,
+      '1.8.0',
+      'sk'
     );
-    expect(commands.map((c) => c.cmd)).toContain(
-      'mkdir -p "$HOME/.eval"/pi-extensions/probe && ln -sfn "$HOME/.npm-global"/lib/node_modules/@earendil-works/pi-coding-agent/node_modules "$HOME/.eval"/pi-extensions/probe/node_modules'
+    expect(commands.map((c) => c.cmd)).toEqual([
+      expect.stringContaining('@earendil-works/pi-coding-agent@1.8.0'),
+      'npm install --ignore-scripts --prefix "$HOME/.eval"/pi-adapter pi-mcp-adapter@7.0.1',
+    ]);
+    expect(files.get('"$HOME/.eval"/pi-adapter/mcp-apps-guard.ts')).toBe(
+      readFileSync(new URL('./mcp-apps-guard.ts', import.meta.url), 'utf8')
     );
-    expect(files.get('"$HOME/.eval"/pi-extensions/probe/index.ts')).toBe(
-      readFileSync(fileURLToPath(extension.entry), 'utf8')
-    );
+  });
+
+  it('installs only Pi without MCP Apps', async () => {
+    const { sandbox, commands } = fakeSandbox();
+    await createPiRunner('openai/gpt-6-luna').install(sandbox, '1.8.0', 'sk');
+    expect(commands).toHaveLength(1);
+  });
+});
+
+describe('MCP_STARTUP_FAILURE', () => {
+  it("matches the guard's not-ready line", () => {
+    expect(MCP_STARTUP_FAILURE.test(`${MCP_NOT_READY} s (failed)`)).toBe(true);
   });
 });
 

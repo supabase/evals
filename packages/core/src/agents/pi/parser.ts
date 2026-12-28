@@ -57,14 +57,19 @@ const PI_ARG_FIELDS: ArgFieldMap = {
 /** pi-mcp `createMcpToolName` replaces every char outside `[A-Za-z0-9_]`. */
 const sanitizeServer = (value: string) => value.replace(/[^A-Za-z0-9_]/g, '_');
 
-/** `mcp__<sanitized server>__<tool>` → the configured server it came from. */
+/**
+ * The configured server an MCP tool name came from: built-in MCP names tools
+ * `mcp__<sanitized server>__<tool>`, pi-mcp-adapter `mcp__<server>_<tool>`.
+ */
 function mcpToolCall(originalName: string, mcpServerNames: string[]): ToolCall {
   const rest = originalName.slice('mcp__'.length);
-  const byLongestPrefix = [...mcpServerNames].sort(
-    (a, b) => sanitizeServer(b).length - sanitizeServer(a).length
-  );
-  for (const server of byLongestPrefix) {
-    const prefix = `${sanitizeServer(server)}__`;
+  const prefixes = mcpServerNames
+    .flatMap((server) => [
+      { server, prefix: `${sanitizeServer(server)}__` },
+      { server, prefix: `${server}_` },
+    ])
+    .sort((a, b) => b.prefix.length - a.prefix.length);
+  for (const { server, prefix } of prefixes) {
     if (rest.startsWith(prefix)) {
       return { kind: 'mcp', server, toolName: rest.slice(prefix.length) };
     }

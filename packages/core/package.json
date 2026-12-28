@@ -16,8 +16,8 @@
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "catalog:",
-    "@earendil-works/pi-mcp": "catalog:",
     "@opencode-ai/sdk": "catalog:",
+    "pi-mcp-adapter": "catalog:",
     "vitest": "catalog:"
   },
   "dependencies": {
