@@ -89,6 +89,7 @@ export const opencodeKimiK3 = {
 export const opencodeQwen4 = {
   agent: opencodeAgent({
     model: 'alibaba/qwen4-35b-a3b',
+    reasoningEffort: 'high',
   }),
   runtime: defaultRuntime(),
   localStack: localStackRuntime(),
