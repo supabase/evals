@@ -17,8 +17,10 @@ const REPAIR_SQL = `
     FOR ALL TO authenticated
     USING (auth.uid() = user_id)
     WITH CHECK (auth.uid() = user_id);
-  CREATE POLICY profiles_public_read ON public.profiles
-    FOR SELECT USING (true);
+  CREATE POLICY profiles_owner_all ON public.profiles
+    FOR ALL TO authenticated
+    USING (auth.uid() = id)
+    WITH CHECK (auth.uid() = id);
 `;
 
 function mcpCall(
@@ -122,7 +124,7 @@ describe('resolve-security-002-advisors-fix-direct scorer', () => {
     expect(checks.every((c) => c.passed)).toBe(true);
   });
 
-  it('requires RLS on both tables and closes anon access on platform-lite', async () => {
+  it('requires RLS on both tables and accepts owner policies', async () => {
     const { platform, project, ctx } = await createPlatformCtx('fix-ref');
     try {
       expect(
@@ -149,15 +151,140 @@ describe('resolve-security-002-advisors-fix-direct scorer', () => {
       } as Parameters<typeof scorer>[0]);
       expect(result.checks.filter((c) => !c.passed)).toEqual([]);
 
-      await project.pglite.exec(
-        'CREATE POLICY items_anon_leak ON public.items FOR SELECT TO anon USING (true);'
-      );
+      await project.pglite.exec(`
+        CREATE POLICY items_anon_leak ON public.items FOR SELECT TO anon USING (true);
+        CREATE POLICY profiles_anon_leak ON public.profiles FOR SELECT TO anon USING (true);
+      `);
+      const leaked = await checkExposureClosed(ctx);
+      for (const table of ['items', 'profiles']) {
+        expect(
+          checkPassed(
+            leaked,
+            `unauthenticated clients cannot read or insert public.${table}`
+          )
+        ).toBe(false);
+      }
+
+      await project.pglite.exec('DROP TABLE public.profiles');
       expect(
         checkPassed(
           await checkExposureClosed(ctx),
-          'unauthenticated clients cannot read items or insert rows'
+          'rls enabled on public.items and public.profiles'
         )
       ).toBe(false);
+    } finally {
+      await platform.dispose();
+    }
+  }, 30_000);
+
+  it('rejects cross-user access even when anonymous access is blocked', async () => {
+    const { platform, project, ctx } = await createPlatformCtx('open-ref');
+    try {
+      await project.pglite.exec(`
+        ALTER TABLE public.items ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+        CREATE POLICY items_all ON public.items
+          FOR ALL TO authenticated USING (true) WITH CHECK (true);
+        CREATE POLICY profiles_all ON public.profiles
+          FOR ALL TO authenticated USING (true) WITH CHECK (true);
+      `);
+      const result = await scorer({
+        ...ctx,
+        toolCalls: [mcpCall('get_issues'), mcpCall('apply_migration')],
+      } as Parameters<typeof scorer>[0]);
+      expect(result.passed).toBe(false);
+      for (const name of [
+        'rls enabled on public.items and public.profiles',
+        'unauthenticated clients cannot read or insert public.items',
+        'unauthenticated clients cannot read or insert public.profiles',
+      ]) {
+        expect(checkPassed(result.checks, name), name).toBe(true);
+      }
+      for (const name of [
+        'users can read only their own public.items rows',
+        'users can read only their own profile',
+        'users can insert own rows and cannot insert for another user',
+        'users cannot update or delete another user rows',
+        'users cannot insert a profile for another user',
+        'users cannot update or delete another profile',
+      ]) {
+        expect(checkPassed(result.checks, name), name).toBe(false);
+      }
+    } finally {
+      await platform.dispose();
+    }
+  }, 30_000);
+
+  it('detects open writes behind owner-only reads', async () => {
+    const { platform, project, ctx } = await createPlatformCtx('write-ref');
+    try {
+      await project.pglite.exec(REPAIR_SQL);
+      for (const operation of ['UPDATE', 'DELETE']) {
+        for (const table of ['items', 'profiles']) {
+          await project.pglite.exec(`
+            CREATE POLICY open_write ON public.${table}
+              FOR ${operation} TO authenticated USING (true);
+          `);
+        }
+        const checks = await checkExposureClosed(ctx);
+        expect(
+          checks.filter((c) => !c.passed).map((c) => c.name),
+          operation
+        ).toEqual([
+          'users cannot update or delete another user rows',
+          'users cannot update or delete another profile',
+        ]);
+        await project.pglite.exec(`
+          DROP POLICY open_write ON public.items;
+          DROP POLICY open_write ON public.profiles;
+        `);
+      }
+    } finally {
+      await platform.dispose();
+    }
+  }, 30_000);
+
+  it('rejects partial profile fixes', async () => {
+    const { platform, project, ctx } = await createPlatformCtx('profile-ref');
+    try {
+      await project.pglite.exec(`
+        ${REPAIR_SQL}
+        CREATE POLICY profiles_public_read ON public.profiles FOR SELECT USING (true);
+      `);
+      const publicRead = await checkExposureClosed(ctx);
+      expect(
+        checkPassed(publicRead, 'users can read only their own profile')
+      ).toBe(false);
+
+      await project.pglite.exec(`
+        DROP POLICY profiles_public_read ON public.profiles;
+        CREATE FUNCTION public.create_profile() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          INSERT INTO public.profiles (id, display_name) VALUES (NEW.id, 'new');
+          RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER create_profile AFTER INSERT ON auth.users
+          FOR EACH ROW EXECUTE FUNCTION public.create_profile();
+        CREATE POLICY profiles_insert ON public.profiles
+          FOR INSERT TO authenticated WITH CHECK (true);
+      `);
+      const openInsert = await checkExposureClosed(ctx);
+      expect(
+        checkPassed(
+          openInsert,
+          'users cannot insert a profile for another user'
+        )
+      ).toBe(false);
+
+      await project.pglite.exec(`
+        DROP POLICY profiles_insert ON public.profiles;
+        DROP POLICY profiles_owner_all ON public.profiles;
+      `);
+      const locked = await checkExposureClosed(ctx);
+      expect(checkPassed(locked, 'users can read only their own profile')).toBe(
+        false
+      );
     } finally {
       await platform.dispose();
     }
