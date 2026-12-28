@@ -2,9 +2,13 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { CommandResult } from '../../index.js';
 import type { AgentSandbox } from '../types.js';
-import { MCP_NOT_READY } from './mcp-apps-guard.js';
 import {
-  MCP_STARTUP_FAILURE,
+  MCP_NOT_READY,
+  MCP_READY as GUARD_READY,
+  REQUIRED_SERVERS_ENV,
+} from './mcp-apps-guard.js';
+import {
+  MCP_READY,
   buildPiAdapterConfig,
   buildPiMcpConfig,
   createPiRunner,
@@ -167,50 +171,82 @@ describe('pi runner exec', () => {
   });
 
   it('fails before the model call when built-in MCP cannot connect', async () => {
+    const list = {
+      servers: [
+        {
+          name: 'supabase-mcp',
+          transport: 'http://h/mcp?token=secret',
+          state: 'failed',
+          error: 'fetch failed',
+        },
+      ],
+    };
     const { result, piRun } = await run({}, undefined, (cmd) =>
-      cmd.endsWith(' mcp list')
-        ? {
-            ok: false,
-            exitCode: 1,
-            stdout: 'supabase-mcp: failed (fetch failed)',
-            stderr: '',
-          }
+      cmd.endsWith(' mcp list --json')
+        ? { ok: false, exitCode: 1, stdout: JSON.stringify(list), stderr: '' }
         : ok
     );
-    await expect(result).rejects.toThrow(/supabase-mcp: failed/);
+    // Names and states only: the transport can carry credentials.
+    await expect(result).rejects.toThrow(
+      /^Pi could not connect to its MCP servers: supabase-mcp \(failed\)$/
+    );
     expect(piRun()).toBeUndefined();
   });
 
+  const ready = { ...ok, stderr: `${MCP_READY} supabase-mcp\n` };
+
   it('runs MCP Apps through pi-mcp-adapter and its guard, headless', async () => {
-    const { result, piRun, commands, files } = await run({ mcpApps: true });
+    const { result, piRun, commands, files } = await run(
+      { mcpApps: true },
+      undefined,
+      () => ready
+    );
     await result;
     expect(piRun()?.cmd).toContain(
       '--no-mcp -e "$HOME/.eval"/pi-adapter/node_modules/pi-mcp-adapter/index.ts -e "$HOME/.eval"/pi-adapter/mcp-apps-guard.ts'
     );
-    expect(piRun()?.env).toMatchObject({ MCP_UI_VIEWER: 'none' });
-    expect(commands.some((c) => c.cmd.endsWith(' mcp list'))).toBe(false);
+    expect(piRun()?.env).toMatchObject({
+      MCP_UI_VIEWER: 'none',
+      PI_MCP_CONFIG_MODE: 'exclusive',
+      [REQUIRED_SERVERS_ENV]: '["supabase-mcp"]',
+    });
+    expect(commands.some((c) => c.cmd.includes(' mcp list'))).toBe(false);
     expect(files.has('"$HOME/.pi/agent"/mcp-adapter.json')).toBe(true);
     expect(files.has('"$HOME/.pi/agent"/mcp.json')).toBe(false);
   });
 
-  it('fails on an MCP startup error that Pi only logs', async () => {
+  it.each([
+    [
+      'the guard reports a server',
+      `${MCP_NOT_READY} supabase-mcp (failed)\n`,
+      'MCP: required servers not ready: supabase-mcp (failed)',
+    ],
+    [
+      'an extension fails to load',
+      '\x1b[31mError: Failed to load extension "/x/index.ts": boom\x1b[39m\n',
+      'Error: Failed to load extension "/x/index.ts": boom',
+    ],
+    [
+      'the run ends before the guard',
+      'boom\n',
+      'no MCP readiness signal (exit 1)',
+    ],
+  ])('fails unscored when %s', async (_, stderr, reason) => {
     const { result } = await run({ mcpApps: true }, undefined, (cmd) =>
       cmd.includes(' --mode json')
-        ? {
-            ok: false,
-            exitCode: 1,
-            stdout: '',
-            stderr: `${MCP_NOT_READY} supabase-mcp (failed)\n`,
-          }
+        ? { ok: false, exitCode: 1, stdout: '', stderr }
         : ok
     );
-    await expect(result).rejects.toThrow(
-      'Pi MCP startup failed: MCP: required servers not ready: supabase-mcp (failed)'
-    );
+    await expect(result).rejects.toThrow(`Pi MCP startup failed: ${reason}`);
   });
 
-  it('leaves other non-zero exits to the stop reason', async () => {
-    const failed = { ok: false, exitCode: 1, stdout: '', stderr: 'boom\n' };
+  it('leaves non-zero exits after startup to the stop reason', async () => {
+    const failed = {
+      ok: false,
+      exitCode: 1,
+      stdout: '',
+      stderr: `${ready.stderr}Extension error (x): late\n`,
+    };
     const { result } = await run({ mcpApps: true }, undefined, (cmd) =>
       cmd.includes(' --mode json') ? failed : ok
     );
@@ -242,9 +278,9 @@ describe('pi runner install', () => {
   });
 });
 
-describe('MCP_STARTUP_FAILURE', () => {
-  it("matches the guard's not-ready line", () => {
-    expect(MCP_STARTUP_FAILURE.test(`${MCP_NOT_READY} s (failed)`)).toBe(true);
+describe('MCP_READY', () => {
+  it("matches the guard's ready line", () => {
+    expect(MCP_READY).toBe(GUARD_READY);
   });
 });
 

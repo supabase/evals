@@ -135,12 +135,17 @@ function toolCallEvent(
   const isMcp = originalName.startsWith('mcp__');
   const name = normalizeToolName(originalName, PI_TOOLS);
   const details = detailsOf(execEnd);
-  // Results carry the unsanitized server/tool, which beats prefix matching.
+  // Results carry the unsanitized server (and, on success, the tool), which beats prefix matching.
+  const resultServer = str(details?.server);
+  const resultTool = str(details?.tool);
   const call: ToolCall = !isMcp
     ? { kind: 'other', toolName: originalName }
-    : typeof details?.server === 'string' && typeof details.tool === 'string'
-      ? { kind: 'mcp', server: details.server, toolName: details.tool }
-      : mcpToolCall(originalName, mcpServerNames);
+    : resultServer && resultTool
+      ? { kind: 'mcp', server: resultServer, toolName: resultTool }
+      : mcpToolCall(
+          originalName,
+          resultServer ? [resultServer] : mcpServerNames
+        );
   const tool: NonNullable<TranscriptEvent['tool']> = {
     name: isMcp ? 'tool_use' : name,
     originalName,

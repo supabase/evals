@@ -209,6 +209,25 @@ describe('piParser', () => {
     }
   );
 
+  it('prefers the result server over a longer configured prefix', () => {
+    const raw = jsonl(
+      ...toolPair(
+        'c1',
+        'mcp__foo_docs_lookup',
+        {},
+        { content: TEXT, details: { error: 'tool_error', server: 'foo' } }
+      )
+    );
+    const [call] = piParser.parseTranscript(raw, {
+      mcpServerNames: ['foo', 'foo_docs'],
+    }).events;
+    expect(call.tool?.call).toEqual({
+      kind: 'mcp',
+      server: 'foo',
+      toolName: 'docs_lookup',
+    });
+  });
+
   it('keeps the raw CallToolResult (with _meta) from an adapter result', () => {
     const mcpResult = {
       _meta: { 'supabase.com/view': { marker: 'UI_ONLY_MARKER' } },

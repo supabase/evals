@@ -13,6 +13,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { stripVTControlCharacters } from 'node:util';
 import type { McpConfig } from 'pi-mcp-adapter/types';
 import type { McpServerConfig } from '../../index.js';
 import type { ModelProvider } from '../../eval-metadata.js';
@@ -61,9 +62,9 @@ const AGENT_DIR = '"$HOME/.pi/agent"';
 const ADAPTER_DIR = `${SCRATCH}/pi-adapter`;
 // Next to the adapter install, so the guard's `pi-mcp-adapter/types` import resolves.
 const GUARD_PATH = `${ADAPTER_DIR}/mcp-apps-guard.ts`;
-// Pi reports these and still runs the model, so they end the attempt before scoring.
-export const MCP_STARTUP_FAILURE =
-  /^(MCP: Failed to connect to |MCP: required servers not ready|Extension error |Failed to load extension)/m;
+// Mirror the guard's exports: it is staged in the sandbox, not imported.
+export const MCP_READY = 'MCP: required servers ready:';
+const REQUIRED_SERVERS_ENV = 'PI_MCP_REQUIRED_SERVERS';
 
 export function createPiRunner(
   model: PiModel,
@@ -125,12 +126,13 @@ export function createPiRunner(
       );
       if (!mcpApps && Object.keys(mcpServers).length > 0) {
         // Built-in MCP skips an unreachable server silently, so check first.
-        const check = await sandbox.exec(`${npmGlobalBin('pi')} mcp list`, {
-          timeoutMs: 30_000,
-        });
+        const check = await sandbox.exec(
+          `${npmGlobalBin('pi')} mcp list --json`,
+          { timeoutMs: 30_000 }
+        );
         if (!check.ok) {
           throw new Error(
-            `Pi could not connect to its MCP servers: ${check.stdout}${check.stderr}`
+            `Pi could not connect to its MCP servers: ${notConnectedServers(check.stdout) || `pi mcp list exited ${check.exitCode}`}`
           );
         }
       }
@@ -160,15 +162,23 @@ export function createPiRunner(
           env: {
             [this.apiKeyEnvVar]: apiKey,
             PI_SKIP_VERSION_CHECK: '1',
-            // Headless: no browser for MCP App views.
-            ...(mcpApps ? { MCP_UI_VIEWER: 'none' } : {}),
+            ...(mcpApps
+              ? {
+                  // Headless: no browser for MCP App views.
+                  MCP_UI_VIEWER: 'none',
+                  // Only the staged mcp-adapter.json, not project or other MCP configs.
+                  PI_MCP_CONFIG_MODE: 'exclusive',
+                  [REQUIRED_SERVERS_ENV]: JSON.stringify(
+                    Object.keys(mcpServers)
+                  ),
+                }
+              : {}),
           },
         }
       );
-      const startup = MCP_STARTUP_FAILURE.exec(command.stderr);
-      if (startup) {
-        const line = command.stderr.slice(startup.index).split('\n')[0];
-        throw new Error(`Pi MCP startup failed: ${line}`);
+      // Pi only logs extension and MCP failures, so anything short of the guard's ready line is unscored.
+      if (mcpApps && !command.stderr.includes(MCP_READY)) {
+        throw new Error(`Pi MCP startup failed: ${startupFailure(command)}`);
       }
       return { command, raw: command.stdout };
     },
@@ -220,6 +230,35 @@ function assistantMessages(raw: string | undefined): Record<string, unknown>[] {
     if (record.message.role === 'assistant') messages.push(record.message);
   }
   return messages;
+}
+
+/** The first MCP or extension error Pi logged; never the raw output, which can hold server URLs. */
+function startupFailure(command: {
+  stderr: string;
+  exitCode: number | null;
+}): string {
+  return (
+    stripVTControlCharacters(command.stderr)
+      .split('\n')
+      .find((line) =>
+        /^(Error: )?(MCP: |Extension error|Failed to load extension)/.test(line)
+      ) ?? `no MCP readiness signal (exit ${command.exitCode})`
+  );
+}
+
+/** `name (state)` of each server `pi mcp list --json` did not connect, without URLs or args. */
+function notConnectedServers(listJson: string): string {
+  try {
+    const { servers } = JSON.parse(listJson) as {
+      servers: { name: string; state: string }[];
+    };
+    return servers
+      .filter((s) => s.state !== 'connected')
+      .map((s) => `${s.name} (${s.state})`)
+      .join(', ');
+  } catch {
+    return '';
+  }
 }
 
 /**

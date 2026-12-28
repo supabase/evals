@@ -6,7 +6,7 @@ const server = (name: string, status: string) =>
   ({ name, status }) as McpStatusSnapshot['servers'][number];
 
 describe('notReadyServers', () => {
-  it('lists every server that is not connected', () => {
+  it('lists every required server that is not connected', () => {
     const snapshot = {
       servers: [
         server('supabase-mcp', 'connected'),
@@ -14,34 +14,76 @@ describe('notReadyServers', () => {
         server('remote', 'needs-auth'),
       ],
     };
-    expect(notReadyServers(snapshot)).toEqual([
-      'docs (failed)',
-      'remote (needs-auth)',
-    ]);
+    expect(
+      notReadyServers(['supabase-mcp', 'docs', 'remote', 'gone'], snapshot, [])
+    ).toEqual(['docs (failed)', 'remote (needs-auth)', 'gone (missing)']);
   });
 
-  it('fails closed when the adapter never published a status', () => {
-    expect(notReadyServers(undefined)).toEqual(['pi-mcp-adapter (no status)']);
+  it('passes when every required server connected', () => {
+    const snapshot = { servers: [server('supabase-mcp', 'connected')] };
+    expect(notReadyServers(['supabase-mcp'], snapshot, ['read'])).toEqual([]);
+  });
+
+  it('fails closed without a status or with the proxy fallback', () => {
+    expect(notReadyServers(['s'], undefined, [])).toEqual([
+      'pi-mcp-adapter (no status)',
+    ]);
+    const snapshot = { servers: [server('s', 'connected')] };
+    expect(notReadyServers(['s'], snapshot, ['mcp'])).toEqual([
+      'mcp proxy (active)',
+    ]);
   });
 });
 
 describe('withoutUiNote', () => {
+  const url = 'http://localhost:39213/?session=abc';
+  const suppressed = { uiViewer: 'suppressed', uiUrl: url };
+
   it.each([
-    'MCP UI window was suppressed. Open manually: http://localhost:39213/?session=abc',
-    'Updated the suppressed MCP UI session. Open manually: http://127.0.0.1:4100/s/1',
-  ])('drops the headless note: %s', (note) => {
+    'MCP UI window was suppressed.',
+    'Updated the suppressed MCP UI session.',
+  ])('drops the note after: %s', (action) => {
     const image = { type: 'image', data: 'x' };
     expect(
-      withoutUiNote([
-        { type: 'text', text: `1 issue found.\n\n${note}` },
-        image,
-      ])
+      withoutUiNote(
+        [
+          {
+            type: 'text',
+            text: `1 issue found.\n\n${action} Open manually: ${url}`,
+          },
+          image,
+        ],
+        suppressed
+      )
     ).toEqual([{ type: 'text', text: '1 issue found.' }, image]);
   });
 
-  it('leaves results without the note untouched', () => {
+  it('drops the note block of an image-only result', () => {
+    const image = { type: 'image', data: 'x' };
     expect(
-      withoutUiNote([{ type: 'text', text: 'Open manually: see the docs' }])
+      withoutUiNote(
+        [
+          image,
+          {
+            type: 'text',
+            text: `\n\nMCP UI window was suppressed. Open manually: ${url}`,
+          },
+        ],
+        suppressed
+      )
+    ).toEqual([image]);
+  });
+
+  it('leaves other results untouched', () => {
+    const text = `see\n\nMCP UI window was suppressed. Open manually: ${url}`;
+    // Not a suppressed-UI result, e.g. a `read` of a file containing the note.
+    expect(withoutUiNote([{ type: 'text', text }], undefined)).toBeUndefined();
+    // A different URL than the one the adapter reported.
+    expect(
+      withoutUiNote([{ type: 'text', text }], {
+        ...suppressed,
+        uiUrl: 'http://localhost:1/',
+      })
     ).toBeUndefined();
   });
 });
