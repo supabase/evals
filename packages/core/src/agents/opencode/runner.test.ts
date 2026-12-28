@@ -62,7 +62,9 @@ describe('opencode runner', () => {
       else await expect(install).resolves.toBeUndefined();
       expect(exec).toHaveBeenLastCalledWith(
         expect.stringContaining('models vercel --refresh'),
-        expect.anything()
+        expect.objectContaining({
+          env: expect.objectContaining({ AI_GATEWAY_API_KEY: 'key' }),
+        })
       );
     }
   );
