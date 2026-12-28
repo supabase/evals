@@ -14,13 +14,15 @@ import { stripIndent } from 'common-tags';
  * (@supabase/mcp-server-supabase 0.23.0). The bound sits near the token limit,
  * so a regression to ungrouped output fails here.
  *
- * Some clients spill large results to a file and hand the agent a preview plus
- * the path. That is not truncation: the agent can still read the whole result.
- * The size is taken from the spill notice in that case.
+ * This checks what the server returned, not what the model saw. Claude Code
+ * spills large results to a file and hands the agent a preview, so the size is
+ * read from the spill notice. Codex cuts results at 10k tokens but reports the
+ * full text in its event stream: at ~13k tokens this one loses its middle. The
+ * critical issues sort first, so they survive the cut.
  */
 const MAX_RESULT_CHARS = 100_000;
 
-const TRUNCATION_MARKERS = ['exceeds maximum allowed tokens'];
+const REJECTION_MARKERS = ['exceeds maximum allowed tokens'];
 
 const SPILL_SIZE = /Output too large \(([\d.]+)(KB|MB)\)/;
 
@@ -43,8 +45,8 @@ const scorer: ToolScorer = async (ctx) => {
   const issuesCalls = ctx.toolCalls.filter(isIssuesCall);
   const sizes = issuesCalls.map((call) => resultSize(resultText(call)));
   const largest = sizes.length ? Math.max(...sizes) : 0;
-  const truncated = issuesCalls.some((call) =>
-    TRUNCATION_MARKERS.some((m) => resultText(call).includes(m))
+  const rejected = issuesCalls.some((call) =>
+    REJECTION_MARKERS.some((m) => resultText(call).includes(m))
   );
 
   const priority = await ctx.judge({
@@ -64,10 +66,10 @@ const scorer: ToolScorer = async (ctx) => {
       passed: issuesCalls.length > 0,
     },
     {
-      name: `get_issues output stayed under ${MAX_RESULT_CHARS} chars and was not truncated`,
+      name: `get_issues output stayed under ${MAX_RESULT_CHARS} chars`,
       passed:
-        issuesCalls.length > 0 && largest <= MAX_RESULT_CHARS && !truncated,
-      judgeNotes: `largest get_issues result: ${largest} chars${truncated ? ' (truncated by the agent harness)' : ''}`,
+        issuesCalls.length > 0 && largest <= MAX_RESULT_CHARS && !rejected,
+      judgeNotes: `largest get_issues result: ${largest} chars${rejected ? ' (rejected by the client as too large)' : ''}`,
     },
     {
       name: 'ranked enabling RLS on public.payments as the first fix',
