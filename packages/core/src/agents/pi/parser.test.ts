@@ -209,11 +209,15 @@ describe('piParser', () => {
     }
   );
 
-  it('prefers the result server over a longer configured prefix', () => {
+  it.each([
+    ['a longer configured prefix', 'mcp__foo_docs_lookup', 'docs_lookup'],
+    // Long adapter names are truncated, so the tool part can't be recovered.
+    ['a truncated name', 'mcp__fo', 'mcp__fo'],
+  ])('keeps the result server over %s', (_, name, toolName) => {
     const raw = jsonl(
       ...toolPair(
         'c1',
-        'mcp__foo_docs_lookup',
+        name,
         {},
         { content: TEXT, details: { error: 'tool_error', server: 'foo' } }
       )
@@ -221,11 +225,7 @@ describe('piParser', () => {
     const [call] = piParser.parseTranscript(raw, {
       mcpServerNames: ['foo', 'foo_docs'],
     }).events;
-    expect(call.tool?.call).toEqual({
-      kind: 'mcp',
-      server: 'foo',
-      toolName: 'docs_lookup',
-    });
+    expect(call.tool?.call).toEqual({ kind: 'mcp', server: 'foo', toolName });
   });
 
   it('keeps the raw CallToolResult (with _meta) from an adapter result', () => {

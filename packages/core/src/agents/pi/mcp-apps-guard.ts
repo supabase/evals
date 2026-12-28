@@ -1,14 +1,20 @@
 // Companion to pi-mcp-adapter. It ends the run before the first model request unless every required MCP
 // server connected, and drops the headless "Open manually: <localhost URL>" note from UI tool results.
 // Staged next to the adapter install, so `pi-mcp-adapter/types` resolves.
+import { writeFileSync } from 'node:fs';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { MCP_STATUS_EVENT, type McpStatusSnapshot } from 'pi-mcp-adapter/types';
 
-// The runner scores an attempt only after it sees MCP_READY on stderr.
-export const MCP_READY = 'MCP: required servers ready:';
-export const MCP_NOT_READY = 'MCP: required servers not ready:';
 /** JSON array of the configured server names, set by the runner. */
 export const REQUIRED_SERVERS_ENV = 'PI_MCP_REQUIRED_SERVERS';
+/** Where the guard writes its `GuardStatus`, set by the runner. */
+export const STATUS_FILE_ENV = 'PI_MCP_STATUS_FILE';
+
+/** The runner scores an attempt only when this says `ready`. Stderr is shared with diagnostics. */
+export interface GuardStatus {
+  ready: boolean;
+  notReady: string[];
+}
 
 // Messages the adapter appends under MCP_UI_VIEWER=none (pi-mcp-adapter ui-session.ts).
 const UI_NOTE_ACTIONS = [
@@ -72,11 +78,10 @@ export default function mcpAppsGuard(pi: ExtensionAPI): void {
   // The adapter's `input` handler waits for initialization, which publishes the first snapshot.
   pi.on('before_agent_start', () => {
     const notReady = notReadyServers(required, snapshot, pi.getActiveTools());
-    if (notReady.length === 0) {
-      console.error(`${MCP_READY} ${required.join(', ')}`);
-      return;
-    }
-    console.error(`${MCP_NOT_READY} ${notReady.join(', ')}`);
+    const status: GuardStatus = { ready: notReady.length === 0, notReady };
+    writeFileSync(process.env[STATUS_FILE_ENV]!, JSON.stringify(status));
+    if (status.ready) return;
+    console.error(`MCP: required servers not ready: ${notReady.join(', ')}`);
     // Handler errors are logged and the run continues, so exit before the model is called.
     process.exit(1);
   });

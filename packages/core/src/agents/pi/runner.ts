@@ -20,6 +20,7 @@ import type { ModelProvider } from '../../eval-metadata.js';
 import { modelProviderSchema } from '../../eval-metadata.js';
 import { isRecord, parseJsonlRecords } from '../../json.js';
 import type { AgentRunner } from '../types.js';
+import type { GuardStatus } from './mcp-apps-guard.js';
 import { messageUsage } from './parser.js';
 import {
   INSTALL_TIMEOUT_MS,
@@ -62,9 +63,10 @@ const AGENT_DIR = '"$HOME/.pi/agent"';
 const ADAPTER_DIR = `${SCRATCH}/pi-adapter`;
 // Next to the adapter install, so the guard's `pi-mcp-adapter/types` import resolves.
 const GUARD_PATH = `${ADAPTER_DIR}/mcp-apps-guard.ts`;
+const STATUS_PATH = `${ADAPTER_DIR}/mcp-status.json`;
 // Mirror the guard's exports: it is staged in the sandbox, not imported.
-export const MCP_READY = 'MCP: required servers ready:';
-const REQUIRED_SERVERS_ENV = 'PI_MCP_REQUIRED_SERVERS';
+export const REQUIRED_SERVERS_ENV = 'PI_MCP_REQUIRED_SERVERS';
+export const STATUS_FILE_ENV = 'PI_MCP_STATUS_FILE';
 
 export function createPiRunner(
   model: PiModel,
@@ -116,7 +118,14 @@ export function createPiRunner(
       reasoningEffort,
       timeoutSec,
     }) {
-      await sandbox.exec(`mkdir -p ${AGENT_DIR}`);
+      const serverNames = Object.keys(mcpServers);
+      // With no servers the adapter falls back to its `mcp` proxy, which the guard rejects.
+      if (mcpApps && serverNames.length === 0) {
+        throw new Error('Pi MCP Apps needs at least one MCP server');
+      }
+      await sandbox.exec(
+        `mkdir -p ${AGENT_DIR}${mcpApps ? ` && rm -f ${STATUS_PATH}` : ''}`
+      );
       await writeSandboxFile(
         sandbox,
         `${AGENT_DIR}/${mcpApps ? 'mcp-adapter.json' : 'mcp.json'}`,
@@ -124,7 +133,7 @@ export function createPiRunner(
           ? buildPiAdapterConfig(mcpServers, options.mcpProtocol)
           : buildPiMcpConfig(mcpServers, options.mcpProtocol)
       );
-      if (!mcpApps && Object.keys(mcpServers).length > 0) {
+      if (!mcpApps && serverNames.length > 0) {
         // Built-in MCP skips an unreachable server silently, so check first.
         const check = await sandbox.exec(
           `${npmGlobalBin('pi')} mcp list --json`,
@@ -155,8 +164,10 @@ export function createPiRunner(
           : []),
       ].join(' ');
 
+      // An assignment prefix, so the shell expands $HOME in the path.
+      const statusEnv = mcpApps ? `${STATUS_FILE_ENV}=${STATUS_PATH} ` : '';
       const command = await sandbox.exec(
-        `${npmGlobalBin('pi')} ${flags} < /dev/null`,
+        `${statusEnv}${npmGlobalBin('pi')} ${flags} < /dev/null`,
         {
           timeoutMs: timeoutSec * 1000,
           env: {
@@ -168,17 +179,20 @@ export function createPiRunner(
                   MCP_UI_VIEWER: 'none',
                   // Only the staged mcp-adapter.json, not project or other MCP configs.
                   PI_MCP_CONFIG_MODE: 'exclusive',
-                  [REQUIRED_SERVERS_ENV]: JSON.stringify(
-                    Object.keys(mcpServers)
-                  ),
+                  [REQUIRED_SERVERS_ENV]: JSON.stringify(serverNames),
                 }
               : {}),
           },
         }
       );
-      // Pi only logs extension and MCP failures, so anything short of the guard's ready line is unscored.
-      if (mcpApps && !command.stderr.includes(MCP_READY)) {
-        throw new Error(`Pi MCP startup failed: ${startupFailure(command)}`);
+      // Pi only logs extension and MCP failures, so only the guard's status file makes an attempt scoreable.
+      if (mcpApps) {
+        const status = await sandbox.exec(`cat ${STATUS_PATH}`);
+        const failure = startupFailure(
+          status.ok ? guardStatus(status.stdout) : undefined,
+          command
+        );
+        if (failure) throw new Error(`Pi MCP startup failed: ${failure}`);
       }
       return { command, raw: command.stdout };
     },
@@ -232,18 +246,26 @@ function assistantMessages(raw: string | undefined): Record<string, unknown>[] {
   return messages;
 }
 
-/** The first MCP or extension error Pi logged; never the raw output, which can hold server URLs. */
-function startupFailure(command: {
-  stderr: string;
-  exitCode: number | null;
-}): string {
-  return (
-    stripVTControlCharacters(command.stderr)
-      .split('\n')
-      .find((line) =>
-        /^(Error: )?(MCP: |Extension error|Failed to load extension)/.test(line)
-      ) ?? `no MCP readiness signal (exit ${command.exitCode})`
-  );
+function guardStatus(json: string): GuardStatus | undefined {
+  try {
+    return JSON.parse(json) as GuardStatus;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Why the guard did not report ready, as its server states or a fixed category. Raw stderr can hold URLs or response bodies. */
+function startupFailure(
+  status: GuardStatus | undefined,
+  command: { stderr: string; exitCode: number | null }
+): string | undefined {
+  if (status?.ready === true) return;
+  if (status?.notReady?.length) return status.notReady.join(', ');
+  const stderr = stripVTControlCharacters(command.stderr);
+  if (/^(Error: )?Failed to load extension/m.test(stderr)) {
+    return 'an extension failed to load';
+  }
+  return `no MCP readiness signal (exit ${command.exitCode})`;
 }
 
 /** `name (state)` of each server `pi mcp list --json` did not connect, without URLs or args. */

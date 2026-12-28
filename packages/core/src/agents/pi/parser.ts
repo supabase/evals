@@ -85,6 +85,14 @@ function mcpToolCall(originalName: string, mcpServerNames: string[]): ToolCall {
   return { kind: 'other', toolName: originalName };
 }
 
+/** The tool part after `server`, or the whole name when the adapter truncated it. */
+function toolNameAfter(originalName: string, server: string): string {
+  const call = mcpToolCall(originalName, [server]);
+  return call.kind === 'mcp' && call.server === server
+    ? call.toolName
+    : originalName;
+}
+
 /**
  * An assistant `message_end`'s usage as `ModelUsage` fields. Pi's `input`
  * excludes `cacheRead`/`cacheWrite`, and `output` already includes reasoning.
@@ -137,15 +145,16 @@ function toolCallEvent(
   const details = detailsOf(execEnd);
   // Results carry the unsanitized server (and, on success, the tool), which beats prefix matching.
   const resultServer = str(details?.server);
-  const resultTool = str(details?.tool);
   const call: ToolCall = !isMcp
     ? { kind: 'other', toolName: originalName }
-    : resultServer && resultTool
-      ? { kind: 'mcp', server: resultServer, toolName: resultTool }
-      : mcpToolCall(
-          originalName,
-          resultServer ? [resultServer] : mcpServerNames
-        );
+    : resultServer
+      ? {
+          kind: 'mcp',
+          server: resultServer,
+          toolName:
+            str(details?.tool) ?? toolNameAfter(originalName, resultServer),
+        }
+      : mcpToolCall(originalName, mcpServerNames);
   const tool: NonNullable<TranscriptEvent['tool']> = {
     name: isMcp ? 'tool_use' : name,
     originalName,
