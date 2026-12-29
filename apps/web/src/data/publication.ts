@@ -102,12 +102,26 @@ const entries = [
     withoutSkills: "opencode-kimi-k3-no-skills",
     rationale: {
       summary: [
-        "Included as an ",
+        "A large ",
         {
-          text: "open-weight option",
+          text: "open-weight model",
           url: "https://opencode.ai/data/moonshotai/kimi-k3",
         },
-        " in OpenCode.",
+        ", benchmarked through Vercel AI Gateway.",
+      ],
+    },
+  },
+  {
+    withSkills: "opencode-qwen4-35b-a3b",
+    withoutSkills: "opencode-qwen4-35b-a3b-no-skills",
+    rationale: {
+      summary: [
+        "An open-weight model small enough to ",
+        {
+          text: "run locally",
+          url: "https://huggingface.co/Qwen/Qwen4-35B-A3B",
+        },
+        ", benchmarked through Vercel AI Gateway.",
       ],
     },
   },
