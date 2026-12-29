@@ -26,6 +26,7 @@ describe('opencode runner', () => {
     expect(providerForModel('openai/gpt-5.4')).toBe('openai');
     expect(providerForModel('moonshotai/kimi-k3')).toBe('moonshotai');
     expect(providerForModel('alibaba/qwen4-35b-a3b')).toBe('alibaba');
+    expect(providerForModel('meta/muse-glimmer-1.5')).toBe('meta');
   });
 
   it('skips the catalog refresh for Kimi', async () => {
@@ -43,13 +44,29 @@ describe('opencode runner', () => {
   });
 
   it.each([
-    [false, '', 'OpenCode model refresh failed'],
-    [true, 'vercel/alibaba/qwen4-max', 'OpenCode model missing after refresh'],
-    [true, 'vercel/alibaba/qwen4-35b-a3b\n', undefined],
+    ['alibaba/qwen4-35b-a3b', false, '', 'OpenCode model refresh failed'],
+    [
+      'alibaba/qwen4-35b-a3b',
+      true,
+      'vercel/alibaba/qwen4-max',
+      'OpenCode model missing after refresh',
+    ],
+    [
+      'alibaba/qwen4-35b-a3b',
+      true,
+      'vercel/alibaba/qwen4-35b-a3b\n',
+      undefined,
+    ],
+    [
+      'meta/muse-glimmer-1.5',
+      true,
+      'vercel/meta/muse-glimmer-1.5\n',
+      undefined,
+    ],
   ])(
-    'checks the refreshed Qwen catalog (ok=%s, models=%s)',
-    async (ok, stdout, error) => {
-      const runner = createOpencodeRunner('alibaba/qwen4-35b-a3b');
+    'checks the refreshed catalog for %s (ok=%s, models=%s)',
+    async (model, ok, stdout, error) => {
+      const runner = createOpencodeRunner(model);
       const exec = vi
         .fn()
         .mockResolvedValueOnce({ ok: true })

@@ -39,6 +39,18 @@ describe("formatExperimentLabel", () => {
     )
   })
 
+  it("shows Muse Glimmer without the gateway prefix", () => {
+    const glimmer = display({
+      agent: "opencode",
+      modelProvider: "meta",
+      modelId: "meta/muse-glimmer-1.5",
+      reasoningEffort: "high",
+    })
+    expect(formatExperimentLabel(glimmer, "fallback")).toBe(
+      "OpenCode / Muse Glimmer 1.5 (high)"
+    )
+  })
+
   it("shows the Qwen model size without the gateway prefix", () => {
     const qwen = display({
       agent: "opencode",

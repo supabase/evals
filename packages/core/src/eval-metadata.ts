@@ -66,6 +66,7 @@ export const modelProviderSchema = z.enum([
   'moonshotai',
   'spacexai',
   'alibaba',
+  'meta',
 ]);
 export type ModelProvider = z.infer<typeof modelProviderSchema>;
 
