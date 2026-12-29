@@ -86,6 +86,16 @@ export const opencodeKimiK3 = {
   skills,
 } satisfies ExperimentPreset;
 
+export const opencodeMuseGlimmer15 = {
+  agent: opencodeAgent({
+    model: 'meta/muse-glimmer-1.5',
+    reasoningEffort: 'high',
+  }),
+  runtime: defaultRuntime(),
+  localStack: localStackRuntime(),
+  skills,
+} satisfies ExperimentPreset;
+
 export const opencodeQwen4 = {
   agent: opencodeAgent({
     model: 'alibaba/qwen4-35b-a3b',

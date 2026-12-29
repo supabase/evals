@@ -110,8 +110,12 @@ export function createOpencodeRunner(
         this.displayName
       );
 
-      // The pinned CLI's bundled catalog lacks Qwen 4 on first launch.
-      if (model !== 'alibaba/qwen4-35b-a3b') return;
+      // The pinned CLI's bundled catalog lacks Qwen 4 and Muse Glimmer 1.5.
+      if (
+        model !== 'alibaba/qwen4-35b-a3b' &&
+        model !== 'meta/muse-glimmer-1.5'
+      )
+        return;
 
       const catalog = await sandbox.exec(
         `${npmGlobalBin('opencode')} models ${GATEWAY_PROVIDER_ID} --refresh`,

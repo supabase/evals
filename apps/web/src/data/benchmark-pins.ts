@@ -17,6 +17,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "build-cli-001-bootstrap-app": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -33,6 +36,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "build-cli-002-declarative-schema": {
     "claude-code-opus-5.5": "b0bdd6b2-08b8-4d00-9cfe-40fe8bf8830d",
@@ -49,6 +55,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "build-cli-003-pg-cron-queue-workflow": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -65,6 +74,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "build-dataapi-001-relational-report": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -81,6 +93,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "build-dataapi-002-restock-alert-report": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -97,6 +112,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "build-database-001-migrate-postgres-to-supabase": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -113,6 +131,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "build-functions-004-service-role-bypass": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -129,6 +150,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "build-functions-005-dual-auth-user-secret": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -145,6 +169,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "build-rls-003-org-roles-permissions": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -161,6 +188,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "build-storage-001-private-bucket-access": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -177,6 +207,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "build-tests-001-rls-tenant-isolation": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -193,6 +226,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "build-vectors-001-rag-with-permissions": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -209,6 +245,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "deploy-database-001-prometheus-metrics": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -225,6 +264,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "deploy-functions-001-edge-function-secrets": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -241,6 +283,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "deploy-self-hosting-001-docker-compose": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -257,6 +302,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "investigate-auth-001-deleted-user-access": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -273,6 +321,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "investigate-realtime-001-subscribed-no-events": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -289,6 +340,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "investigate-reliability-003-edge-function-5xx-correlation": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -305,6 +359,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "resolve-dataapi-001-empty-results": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -321,6 +378,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "resolve-database-001-migration-history-mismatch": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -337,6 +397,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "resolve-performance-001-slow-query-cpu-spike": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -353,6 +416,9 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
   "resolve-security-002-rls-cross-tenant-leak": {
     "claude-code-opus-5.5": "c8e0f865-ca59-4703-a19d-507a234e100a",
@@ -369,5 +435,8 @@ export const benchmarkPins = {
     "opencode-kimi-k3-no-skills": "1f6b39a3-9760-4272-b8be-04d3c8122bf2",
     "opencode-qwen4-35b-a3b": "34d17643-6cc2-4b46-9fd3-42df2a8cf0fb",
     "opencode-qwen4-35b-a3b-no-skills": "b3aedb36-4bfe-4823-a215-6e9fa9c8cd17",
+    "opencode-muse-glimmer-1.5": "cb047dbc-459f-444e-af11-f94c433ddf9b",
+    "opencode-muse-glimmer-1.5-no-skills":
+      "4dab8441-9682-4b0d-8e05-30db969f7980",
   },
 } satisfies Record<string, Record<PublishedExperiment, string>>

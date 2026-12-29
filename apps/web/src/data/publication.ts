@@ -125,6 +125,20 @@ const entries = [
       ],
     },
   },
+  {
+    withSkills: "opencode-muse-glimmer-1.5",
+    withoutSkills: "opencode-muse-glimmer-1.5-no-skills",
+    rationale: {
+      summary: [
+        "An open-weight model designed for ",
+        {
+          text: "local inference",
+          url: "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B",
+        },
+        ", benchmarked through Vercel AI Gateway.",
+      ],
+    },
+  },
 ] as const satisfies readonly Publication[]
 
 type Entry = (typeof entries)[number]
