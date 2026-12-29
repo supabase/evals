@@ -253,22 +253,31 @@ test("bounds aggregate batches and pages a large experiment", async () => {
   assert.match(calls[0], /ORDER BY _pagination_key DESC LIMIT 1000$/)
 })
 
-test.each(["example", "second"])(
-  "rejects unequal run counts when the other pin is named %s",
-  (name) => {
-    const other = {
-      ...experiment,
-      id: crypto.randomUUID(),
-      metadata: { experiment: name, expected_runs: 3 },
-    }
-    const experiments = [experiment, other]
-    assert.throws(
-      () => validateRunCounts(experiments),
-      /Inconsistent run count/
-    )
-    assert.doesNotThrow(() => validateRunCounts(experiments, true))
+test.each([
+  ["the same experiment", experiment.metadata.experiment],
+  ["different experiments", "second"],
+])("rejects unequal run counts across %s", async (_, name) => {
+  const threeRuns = {
+    ...experiment,
+    id: crypto.randomUUID(),
+    metadata: { ...experiment.metadata, experiment: name, expected_runs: 3 },
   }
-)
+  const pinned = new Map([
+    ...pins,
+    [threeRuns.id, { name, scenarios: new Set(["second-eval"]) }],
+  ])
+  const projectId = crypto.randomUUID()
+  const request = async () =>
+    Response.json({ objects: [experiment, threeRuns] })
+
+  await assert.rejects(
+    fetchExperiments(request, projectId, pinned),
+    /Inconsistent run count/
+  )
+
+  const partial = await fetchExperiments(request, projectId, pinned, true)
+  assert.equal(partial.length, 2)
+})
 
 test("allows partial publications only when requested", () => {
   const partial = {

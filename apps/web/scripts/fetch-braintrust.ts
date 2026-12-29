@@ -351,7 +351,8 @@ export function validateRunCounts(
 export async function fetchExperiments(
   request: BraintrustRequest,
   projectId: string,
-  pins: Pins
+  pins: Pins,
+  allowPartial = false
 ) {
   const ids = [...pins.keys()].map((id) => uuid.parse(id))
   if (!ids.length) throw new Error("Publication has no pins")
@@ -398,6 +399,7 @@ export async function fetchExperiments(
     throw new Error(
       `Missing pinned experiments: ${[...names.values()].map((pin) => pin.name).join(", ")}`
     )
+  validateRunCounts(experiments, allowPartial)
   return experiments
 }
 
@@ -561,10 +563,9 @@ async function main() {
   const request = createBraintrustRequest(headers, fetch)
   const pins = await loadBenchmarkPins(allowPartial)
   const experiments = attachRationales(
-    await fetchExperiments(request, projectId, pins),
+    await fetchExperiments(request, projectId, pins, allowPartial),
     publication
   )
-  validateRunCounts(experiments, allowPartial)
   const source = from(experiments.map((e) => e.id))
   const roots = await query(
     request,
