@@ -3,21 +3,19 @@ import { experimentRationaleSchema } from "@supabase-evals/core/eval-metadata"
 
 const publicationSchema = z.array(
   z.object({
-    experiment: z.string(),
-    withSkills: z.uuid().optional(),
-    withoutSkills: z.uuid().optional(),
+    withSkills: z.string(),
+    withoutSkills: z.string(),
     rationale: experimentRationaleSchema,
   })
 )
 
 type Publication = z.infer<typeof publicationSchema>[number]
 
-// Review the rationale whenever either pinned experiment ID changes.
+// Review the rationale when updating a model or its reasoning effort.
 const entries = [
   {
-    experiment: "claude-code-opus-5.5",
-    withSkills: "c8e0f865-ca59-4703-a19d-507a234e100a",
-    withoutSkills: "e0fd16ad-e117-4165-8e30-9346ebe7e835",
+    withSkills: "claude-code-opus-5.5",
+    withoutSkills: "claude-code-opus-5.5-no-skills",
     rationale: {
       summary: [
         "Claude Code's ",
@@ -35,9 +33,8 @@ const entries = [
     },
   },
   {
-    experiment: "claude-code-sonnet-5.5",
-    withSkills: "ede84738-9f79-428f-bdfe-9d8adb2a6489",
-    withoutSkills: "15a067ef-f04e-44f5-9f94-7b8c0b0e10f1",
+    withSkills: "claude-code-sonnet-5.5",
+    withoutSkills: "claude-code-sonnet-5.5-no-skills",
     rationale: {
       summary: [
         "Claude Code's ",
@@ -55,9 +52,8 @@ const entries = [
     },
   },
   {
-    experiment: "codex-gpt-6-luna",
-    withSkills: "b4a9c5ce-60fc-4604-bc99-595269b7fd7d",
-    withoutSkills: "123ecf1b-1004-458c-98cf-b17450b65c92",
+    withSkills: "codex-gpt-6-luna",
+    withoutSkills: "codex-gpt-6-luna-no-skills",
     rationale: {
       summary: [
         "A cost-effective model for everyday tasks, and the one behind the ",
@@ -70,9 +66,8 @@ const entries = [
     },
   },
   {
-    experiment: "codex-gpt-6.1-sol",
-    withSkills: "d2e33ddc-64f1-4392-892c-d4db9f3d0146",
-    withoutSkills: "f2a8dad6-2d8b-4088-8f5f-165d00a24058",
+    withSkills: "codex-gpt-6.1-sol",
+    withoutSkills: "codex-gpt-6.1-sol-no-skills",
     rationale: {
       summary: [
         {
@@ -84,9 +79,8 @@ const entries = [
     },
   },
   {
-    experiment: "grok-4.7",
-    withSkills: "e986dead-a1d3-4523-b47d-33a82ff1348b",
-    withoutSkills: "545924a6-a02c-482c-9ef7-b4dfc1a993c7",
+    withSkills: "grok-4.7",
+    withoutSkills: "grok-4.7-no-skills",
     rationale: {
       summary: [
         "Grok Build's ",
@@ -104,9 +98,8 @@ const entries = [
     },
   },
   {
-    experiment: "opencode-kimi-k3",
-    withSkills: "66f84377-4b0d-4be2-8f41-8e0756cbc40a",
-    withoutSkills: "63331944-8a8c-4396-8add-d6fbe88f80d3",
+    withSkills: "opencode-kimi-k3",
+    withoutSkills: "opencode-kimi-k3-no-skills",
     rationale: {
       summary: [
         "Included as an ",
@@ -118,6 +111,9 @@ const entries = [
       ],
     },
   },
-] satisfies Publication[]
+] as const satisfies readonly Publication[]
+
+type Entry = (typeof entries)[number]
+export type PublishedExperiment = Entry["withSkills" | "withoutSkills"]
 
 export const publication = publicationSchema.parse(entries)
