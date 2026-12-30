@@ -246,7 +246,10 @@ function partToEvents(
             originalName,
             id,
             result:
-              state.output ?? (isRecord(state.error) ? state.error : undefined),
+              state.output ??
+              (typeof state.error === 'string' || isRecord(state.error)
+                ? state.error
+                : undefined),
             success: toolSuccess(name, status, metadata),
           },
           raw: state,
