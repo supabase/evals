@@ -80,7 +80,8 @@ export async function vitestRun(workspace: string): Promise<VitestResult> {
   const parsed = existsSync(reportPath)
     ? parseVitestReport(reportPath)
     : undefined;
-  return { ...result, ...parsed, ok: parsed?.ok ?? result.ok };
+  // Unhandled rejections can fail Vitest even when the JSON report says success.
+  return { ...result, ...parsed, ok: result.ok && (parsed?.ok ?? true) };
 }
 
 function setupSource() {
