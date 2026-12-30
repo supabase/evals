@@ -110,7 +110,12 @@ function toResolved(
 ): ResolvedResult {
   if (success === false) {
     return {
-      error: typeof result === 'string' ? result : JSON.stringify(result),
+      // Some failed calls (e.g. Codex web_search) have no result body.
+      // Keep the failure distinct from an unreported outcome.
+      error:
+        typeof result === 'string'
+          ? result
+          : (JSON.stringify(result) ?? 'Tool call failed'),
     };
   }
   return { result };
