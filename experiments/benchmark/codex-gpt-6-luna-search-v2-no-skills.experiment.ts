@@ -6,7 +6,7 @@ import {
 import { localStackRuntime } from '@supabase-evals/sandbox';
 import { codexGpt6LunaNoSkills } from '../presets.js';
 
-const revision = '149ccaf39fbe913815eec051c4883af8d9a8f7c5';
+const revision = 'b4b454ab105d9260c6177158c7d39b86a98c4add';
 
 export default defineExperiment({
   ...codexGpt6LunaNoSkills,
