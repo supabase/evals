@@ -133,6 +133,59 @@ describe('claudeCodeParser', () => {
     expect(assistantMessages.map((e) => e.content)).toEqual([finalText]);
   });
 
+  it('normalizes Claude Code Agent and Task subagent tool calls as agent_task', () => {
+    const transcript = JSON.stringify({
+      type: 'assistant',
+      message: {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'toolu_agent',
+            name: 'Agent',
+            input: {
+              description: 'Inspect schema',
+              prompt: 'List tables',
+              subagent_type: 'Explore',
+            },
+          },
+          {
+            type: 'tool_use',
+            id: 'toolu_task',
+            name: 'Task',
+            input: {
+              description: 'Legacy subagent',
+              prompt: 'Check logs',
+            },
+          },
+        ],
+      },
+    });
+
+    const { events, errors } = claudeCodeParser.parseTranscript(transcript);
+    expect(errors).toEqual([]);
+
+    const toolCalls = events.filter((e) => e.type === 'tool_call');
+    expect(toolCalls.map((e) => e.tool?.name)).toEqual([
+      'agent_task',
+      'agent_task',
+    ]);
+    expect(toolCalls.map((e) => e.tool?.originalName)).toEqual([
+      'Agent',
+      'Task',
+    ]);
+    expect(toolCalls.map((e) => e.tool?.call)).toEqual([
+      { kind: 'other', toolName: 'Agent' },
+      { kind: 'other', toolName: 'Task' },
+    ]);
+
+    const adapted = adaptTranscript(events);
+    expect(adapted.toolCalls.map((t) => t.name)).toEqual([
+      'agent_task',
+      'agent_task',
+    ]);
+  });
+
   it('normalizes Claude Code Skill tool calls as loaded skills', () => {
     const transcript = JSON.stringify({
       type: 'assistant',
