@@ -75,7 +75,11 @@ export function createFunctionsRoutes(
     const slug = c.req.query('slug');
     if (!slug) return c.json({ message: 'Missing slug query parameter' }, 400);
     // Drain the eszip body so the connection closes cleanly; it is not stored.
-    await c.req.arrayBuffer().catch(() => undefined);
+    try {
+      await c.req.arrayBuffer();
+    } catch {
+      return c.json({ message: 'Failed to read function bundle' }, 400);
+    }
 
     const existing = project.functions.get(slug);
     const entry = buildFunctionEntry(slug, c.req.query(), existing);
@@ -97,7 +101,11 @@ export function createFunctionsRoutes(
     const existing = project.functions.get(slug);
     if (!existing) return c.json({ message: 'Function not found' }, 404);
     // Drain the eszip body so the connection closes cleanly; it is not stored.
-    await c.req.arrayBuffer().catch(() => undefined);
+    try {
+      await c.req.arrayBuffer();
+    } catch {
+      return c.json({ message: 'Failed to read function bundle' }, 400);
+    }
 
     const entry = buildFunctionEntry(slug, c.req.query(), existing);
     project.functions.set(slug, entry);

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { createPlatform } from '../src/app.js';
 import { createTestApp } from './helpers.js';
 
 describe('functions', () => {
@@ -119,6 +120,44 @@ describe('functions', () => {
       id: created.id,
     });
   });
+
+  it.each([
+    ['POST', '?slug=new-fn'],
+    ['PATCH', '/weather?verify_jwt=false'],
+  ])(
+    'does not commit a %s deployment when the bundle stream fails',
+    async (method, path) => {
+      await using platform = await createPlatform({
+        projects: [
+          {
+            ref: 'proj',
+            functions: [
+              { slug: 'weather', files: [{ name: 'index.ts', content: 'v1' }] },
+            ],
+          },
+        ],
+      });
+      const url = '/v1/projects/proj/functions';
+      const list = async () => (await platform.app.request(url)).json();
+      const before = await list();
+      const upload = {
+        method,
+        duplex: 'half',
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(Uint8Array.of(1));
+          },
+          pull(controller) {
+            controller.error(new Error('upload interrupted'));
+          },
+        }),
+      };
+      const res = await platform.app.request(url + path, upload);
+
+      expect.soft(res.status).toBe(400);
+      expect(await list()).toEqual(before);
+    }
+  );
 
   it('rejects a PATCH redeploy of a function that was never created', async () => {
     const app = await createTestApp([{ ref: 'missing-fn-proj' }]);
