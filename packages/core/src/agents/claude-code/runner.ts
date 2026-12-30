@@ -113,8 +113,10 @@ export const claudeCodeRunner: AgentRunner<AnthropicModel> & {
     const result = lastResultEvent(raw);
     const subtype =
       typeof result?.subtype === 'string' ? result.subtype : undefined;
+    if (subtype && subtype !== 'success') return subtype; // e.g. error_max_turns
+    // An API failure can still have subtype "success" with is_error set.
+    if (result?.is_error === true) return 'error';
     if (subtype === 'success') return 'stop';
-    if (subtype) return subtype; // e.g. error_max_turns — surface verbatim
     return processStopReason(command);
   },
 

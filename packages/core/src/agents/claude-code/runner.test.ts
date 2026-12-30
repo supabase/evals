@@ -85,6 +85,24 @@ describe('claudeCodeRunner.deriveStopReason', () => {
     expect(derive(streamJson('success'), ok)).toBe('stop');
   });
 
+  it.each([failed, ok])(
+    'honors is_error on a success result even with exit code $exitCode',
+    (command) => {
+      // Claude Code 2.1.310 emits this combination on an API 400.
+      expect(derive(streamJson('success', true), command)).toBe('error');
+    }
+  );
+
+  it('uses only the final result flag, preserving a later success', () => {
+    const raw = [streamJson('success', true), streamJson('success')].join('\n');
+    expect(derive(raw, ok)).toBe('stop');
+  });
+
+  it('honors an explicit result error even without a subtype', () => {
+    const raw = JSON.stringify({ type: 'result', is_error: true });
+    expect(derive(raw, ok)).toBe('error');
+  });
+
   it('surfaces non-success result subtypes verbatim', () => {
     expect(derive(streamJson('error_max_turns', true), ok)).toBe(
       'error_max_turns'
