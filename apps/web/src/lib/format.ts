@@ -8,6 +8,7 @@ export const AGENT_LABELS = {
   codex: "Codex",
   grok: "Grok Build",
   opencode: "OpenCode",
+  pi: "Pi",
 } satisfies Record<ExperimentDisplay["agent"], string>
 
 const PRODUCT_LABELS: Record<string, string> = {
