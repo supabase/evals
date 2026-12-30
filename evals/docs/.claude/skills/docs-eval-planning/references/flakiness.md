@@ -9,7 +9,8 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 
 - **A static scan cannot close a class.** Six key-name patterns missed two more, and `export`, a computed
   `envPrefix`, a renamed variable, a wrapper function, an import from outside the scanned folder, or a compose
-  setting outside `environment:` slipped past a literal read. #168, #212, #589, #591
+  setting outside `environment:` slipped past a literal read. A list of setup commands missed writes through psql
+  or an MCP tool. #168, #212, #589, #591, #626
   **Fix.** Whitelist what the project was given and fail the rest, or probe behavior instead.
 - **A check reads one place and claims all of them.** It read `sites[0]`, one of five email templates, one
   marked column, the one refreshed column, tables without materialized views and argument defaults, or the
@@ -51,13 +52,16 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 ## False red: the check fails correct work
 
 - **The check scores the route, not the result.** It red a client factory, a sign-in gate, pagination, and an
-  edit to the init migration, and keys inlined where a variable was expected, all of which the prompt allowed. #212,
-  #257, #523, #591
+  edit to the init migration, and keys inlined where a variable was expected, all of which the prompt allowed. Plan
+  rubrics red plans that did not repeat the ref or URL the prompt gave. #212, #257, #523, #591, #626
   **Fix.** Score the end state, or say in the prompt which route is wanted.
 - **Scorer setup depends on what the agent may change.** `ON CONFLICT` pinned the schema, `signUp` failed with
   sign-ups off, a guard trigger refused the scorer's insert, and a JWT `sub` had no user. #168, #555, #556, #559
   **Fix.** Use admin-API users with confirmed emails, `INSERT ... WHERE NOT EXISTS`, and inserts under
   `set local session_replication_role = replica`.
+- **The harness writes into the workspace.** With `hostedProject: true` it writes `.supabase-eval-profile.yaml`
+  and `supabase/.temp`, so a check that compares the workspace with the seed red an agent that changed nothing. #626
+  **Fix.** Leave the paths the harness writes out of the comparison.
 - **A check tracks a seeded literal the agent replaced.** Agents use their own credential, such as the Codex
   runner's live `OPENAI_API_KEY`. #285
   **Fix.** Assert on the env name the code reads, minus injected names, and skip `.env.example`.
@@ -173,7 +177,8 @@ name, one sentence on what goes wrong, its citations, and `**Fix.**` in one sent
 
 ## Reading a result
 
-- **Saturation without failing fixtures proves nothing.** #261
+- **Saturation without failing fixtures proves nothing.** The old self-hosted prompt passed every check of a
+  prompt eval until a run with it showed the gap. #261, #626
   **Fix.** Score the fixtures before reading a full-marks baseline.
 - **A pass does not show the page carried the run.** Agents scored the same unread, and an unread arm still found
   the page through docs search. #261, #264, #528
