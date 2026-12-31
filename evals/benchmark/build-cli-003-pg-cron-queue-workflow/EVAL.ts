@@ -165,15 +165,37 @@ async function checkFunctionDrains(
     };
   }
 
-  const res = await fetch(`${apiUrl}/functions/v1/${FUNCTION}`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${secretKey}`,
-      apikey: secretKey,
-      'content-type': 'application/json',
-    },
-    body: '{}',
-  });
+  const invoke = (key: string) =>
+    fetch(`${apiUrl}/functions/v1/${FUNCTION}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${key}`,
+        apikey: key,
+        'content-type': 'application/json',
+      },
+      body: '{}',
+    });
+
+  // @supabase/server expects a secret key. Some workers instead check
+  // SUPABASE_SERVICE_ROLE_KEY directly. Retry only while the seed is available.
+  let res = await invoke(secretKey);
+  const serviceKey = status.SERVICE_ROLE_KEY;
+  if (
+    res.status === 401 &&
+    typeof serviceKey === 'string' &&
+    serviceKey &&
+    serviceKey !== secretKey
+  ) {
+    const { rows } = await ctx.query(
+      `select 1 from pgmq.q_${QUEUE}
+       where msg_id = ${msgId} and vt <= clock_timestamp()`
+    );
+    if (rows.length) {
+      await res.body?.cancel();
+      res = await invoke(serviceKey);
+    }
+  }
+
   const body = await res.text();
   if (!res.ok) {
     return {
