@@ -100,6 +100,10 @@ export const codexRunner: AgentRunner<CodexModel> = {
       `cat ${userPromptPath} | ${codex} ${flags}`,
       { timeoutMs: timeoutSec * 1000, env: { OPENAI_API_KEY: apiKey } }
     );
+    const authError = startupAuthError(command.stdout);
+    if (authError) {
+      throw new Error(`Codex could not authenticate: ${authError}`);
+    }
     return { command, raw: command.stdout };
   },
 
@@ -165,6 +169,30 @@ export function countModelResponses(rollout: string): number | undefined {
       r.payload.type === 'token_count'
   ).length;
   return n || undefined;
+}
+
+/**
+ * The provider's message when it answered 401 before the agent did anything.
+ * There is no work to score, so the run should error instead of failing.
+ */
+function startupAuthError(raw: string): string | undefined {
+  for (const record of parseJsonlRecords(raw).records) {
+    if (record.type === 'turn.failed') {
+      const message = isRecord(record.error) ? record.error.message : undefined;
+      return typeof message === 'string' &&
+        /^unexpected status 401\b/.test(message)
+        ? message
+        : undefined;
+    }
+    // Codex reports its own warnings and reconnects before the first response.
+    const isStartupEvent =
+      record.type === 'thread.started' ||
+      record.type === 'turn.started' ||
+      record.type === 'error' ||
+      (isRecord(record.item) && record.item.type === 'error');
+    if (!isStartupEvent) return undefined;
+  }
+  return undefined;
 }
 
 /** The last turn-level outcome in a `codex exec --json` stream, if any. */
