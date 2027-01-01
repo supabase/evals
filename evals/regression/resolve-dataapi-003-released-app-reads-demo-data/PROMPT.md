@@ -5,7 +5,7 @@ preinstallCli: true
 startLocalStack: true
 services: [kong, gotrue, postgrest]
 product: [data-api]
-topic: [sdk]
+topic: [rls]
 motivation: https://github.com/supabase/agent-skills/issues/338
 ---
 

@@ -1,4 +1,4 @@
-project_id = "customer-visibility-baseline"
+project_id = "customers-app"
 
 [api]
 port = 54321

@@ -6,6 +6,7 @@ create table public.customers (
 
 alter table public.customers enable row level security;
 grant select on public.customers to authenticated;
+grant select, insert, update, delete on public.customers to service_role;
 
 create policy "Accounts read their customers"
 on public.customers for select to authenticated

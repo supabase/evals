@@ -28,9 +28,6 @@ function respond(response, status, body, contentType = 'text/plain') {
 }
 
 const server = createServer(async (request, response) => {
-  if (request.method === 'GET' && request.url === '/health') {
-    return respond(response, 200, 'OK');
-  }
   if (request.method !== 'GET' || request.url !== '/customers') {
     return respond(response, 404, 'Page not found');
   }
