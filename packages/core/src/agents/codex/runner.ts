@@ -10,7 +10,7 @@
 import type { ChatModel } from 'openai/resources/shared';
 import type { McpServerConfig } from '../../index.js';
 import { isRecord, parseJsonlRecords } from '../../json.js';
-import { PROVIDER_AUTHENTICATION_FAILED, type AgentRunner } from '../types.js';
+import type { AgentRunner } from '../types.js';
 import { enrichFromRollout } from './parser.js';
 import {
   npmGlobalBin,
@@ -100,6 +100,10 @@ export const codexRunner: AgentRunner<CodexModel> = {
       `cat ${userPromptPath} | ${codex} ${flags}`,
       { timeoutMs: timeoutSec * 1000, env: { OPENAI_API_KEY: apiKey } }
     );
+    const authError = startupAuthError(command.stdout);
+    if (authError) {
+      throw new Error(`Codex could not authenticate: ${authError}`);
+    }
     return { command, raw: command.stdout };
   },
 
@@ -120,7 +124,14 @@ export const codexRunner: AgentRunner<CodexModel> = {
     // stream event: `turn.completed` = clean stop, `turn.failed`/`error` =
     // failure. Only when there's no terminal event (crash / kill / timeout) do
     // we fall back to the process-exit heuristic.
-    return terminalStopReason(raw) ?? processStopReason(command);
+    switch (terminalOutcome(raw)) {
+      case 'completed':
+        return 'stop';
+      case 'failed':
+        return 'error';
+      default:
+        return processStopReason(command);
+    }
   },
 
   extractUsage(raw, model) {
@@ -160,41 +171,42 @@ export function countModelResponses(rollout: string): number | undefined {
   return n || undefined;
 }
 
-/** The last turn-level outcome in a `codex exec --json` stream, if any. */
-function terminalStopReason(
-  raw: string | undefined
-): 'stop' | 'error' | typeof PROVIDER_AUTHENTICATION_FAILED | undefined {
-  if (!raw) return undefined;
-  const { records } = parseJsonlRecords(raw);
-  for (let i = records.length - 1; i >= 0; i -= 1) {
-    const record = records[i];
-    if (record.type === 'turn.completed') return 'stop';
+/**
+ * The provider's message when it answered 401 before the agent did anything.
+ * There is no work to score, so the run should error instead of failing.
+ */
+function startupAuthError(raw: string): string | undefined {
+  for (const record of parseJsonlRecords(raw).records) {
     if (record.type === 'turn.failed') {
-      if (
-        isRecord(record.error) &&
-        typeof record.error.message === 'string' &&
-        /^unexpected status 401\b/.test(record.error.message) &&
-        records.slice(0, i).every(isStartupEvent)
-      ) {
-        return PROVIDER_AUTHENTICATION_FAILED;
-      }
-      return 'error';
+      const message = isRecord(record.error) ? record.error.message : undefined;
+      return typeof message === 'string' &&
+        /^unexpected status 401\b/.test(message)
+        ? message
+        : undefined;
     }
-    if (record.type === 'error') return 'error';
+    // Codex reports its own warnings and reconnects before the first response.
+    const isStartupEvent =
+      record.type === 'thread.started' ||
+      record.type === 'turn.started' ||
+      record.type === 'error' ||
+      (isRecord(record.item) && record.item.type === 'error');
+    if (!isStartupEvent) return undefined;
   }
   return undefined;
 }
 
-/** Session events and CLI diagnostics can precede the first model response. */
-function isStartupEvent(record: Record<string, unknown>): boolean {
-  return (
-    record.type === 'thread.started' ||
-    record.type === 'turn.started' ||
-    record.type === 'error' ||
-    (record.type === 'item.completed' &&
-      isRecord(record.item) &&
-      record.item.type === 'error')
-  );
+/** The last turn-level outcome in a `codex exec --json` stream, if any. */
+function terminalOutcome(
+  raw: string | undefined
+): 'completed' | 'failed' | undefined {
+  if (!raw) return undefined;
+  const { records } = parseJsonlRecords(raw);
+  for (let i = records.length - 1; i >= 0; i -= 1) {
+    const type = records[i].type;
+    if (type === 'turn.completed') return 'completed';
+    if (type === 'turn.failed' || type === 'error') return 'failed';
+  }
+  return undefined;
 }
 
 /**

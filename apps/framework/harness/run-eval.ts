@@ -40,7 +40,6 @@ import {
   evalSuiteSchema,
   rehydrateTruncatedDocsResults,
   getExperimentDisplayMetadata,
-  PROVIDER_AUTHENTICATION_FAILED,
   type RepoSource,
 } from '@supabase-evals/core';
 import type {
@@ -340,18 +339,6 @@ function disposable<T extends { close(): Promise<unknown> }>(
   });
 }
 
-class ProviderAuthenticationError extends Error {
-  constructor() {
-    super('Provider returned HTTP 401 before the agent produced output');
-  }
-}
-
-function assertScorableRun(stoppedReason: string) {
-  if (stoppedReason === PROVIDER_AUTHENTICATION_FAILED) {
-    throw new ProviderAuthenticationError();
-  }
-}
-
 async function runOne(
   expName: string,
   exp: ExperimentConfig,
@@ -468,7 +455,6 @@ async function runOne(
       sessionArchivePath: sessionArchivePath(expName, ev.id, runIndex),
     });
     const agentRunEndedAt = Date.now();
-    assertScorableRun(run.stoppedReason);
     await session.ensureReady?.();
     // Exports the workspace so scorers can run host tooling (vite/vitest) against it.
     // Withheld tests are copied in lazily, only if the scorer asks to run Vitest.
@@ -569,7 +555,6 @@ async function runOne(
     sessionArchivePath: sessionArchivePath(expName, ev.id, runIndex),
   });
   const agentRunEndedAt = Date.now();
-  assertScorableRun(run.stoppedReason);
   const hostWorkspace = cliSandbox
     ? workspacePath(expName, ev.id, runIndex)
     : undefined;
@@ -814,7 +799,6 @@ async function main() {
     run: runIndex,
   }: (typeof allWork)[number]) => {
     const out = resultPath(experimentPath, ev.id, runIndex);
-    const unscored = join(dirname(out), 'unscored.json');
     const label = `${experimentPath} x ${ev.id} run ${runIndex}`;
     const start = Date.now();
     console.log(`⏳ RUN  ${label}`);
@@ -838,7 +822,6 @@ async function main() {
             2
           )
         );
-        rmSync(unscored, { force: true });
         const elapsed = Math.round((Date.now() - start) / 1000);
         console.log(
           `${res.passed ? '✅ PASS' : '❌ FAIL'} ${label} (${formatRunSummary(res)}, ${elapsed}s)\n   → ${relative(ROOT, out)}`
@@ -846,37 +829,6 @@ async function main() {
       } catch (e) {
         errored.push(new Error(label, { cause: e }));
         const elapsed = Math.round((Date.now() - start) / 1000);
-        if (e instanceof ProviderAuthenticationError) {
-          mkdirSync(dirname(out), { recursive: true });
-          // Only result.json is collected as a scored run or skipped on retry.
-          writeFileSync(
-            unscored,
-            JSON.stringify(
-              {
-                experiment,
-                experimentDisplay: getExperimentDisplayMetadata(config),
-                eval: ev.id,
-                suite: ev.suite,
-                run: runIndex,
-                scored: false,
-                passed: null,
-                stoppedReason: PROVIDER_AUTHENTICATION_FAILED,
-                httpStatus: 401,
-              },
-              null,
-              2
-            )
-          );
-          rmSync(out, { force: true });
-          rmSync(workspacePath(experimentPath, ev.id, runIndex), {
-            recursive: true,
-            force: true,
-          });
-          stderr(
-            `◻ UNSCORED ${label}: ${e.message} (${elapsed}s)\n   → ${relative(ROOT, unscored)}`
-          );
-          return;
-        }
         stderr(
           `💥 ERR  ${label}: ${e instanceof Error ? e.message : String(e)} (${elapsed}s)`
         );

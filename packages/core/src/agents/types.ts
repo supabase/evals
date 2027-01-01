@@ -21,8 +21,6 @@ import type {
 import type { AgentTranscriptParser } from '../parsers/types.js';
 import type { TranscriptEvent } from '../transcript/types.js';
 
-export const PROVIDER_AUTHENTICATION_FAILED = 'provider-authentication-failed';
-
 export type AgentMetadata = {
   agent: AgentHarnessId;
   modelProvider: ModelProvider;
