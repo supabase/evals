@@ -133,7 +133,7 @@ function isLocalUrl(
   return LOADS_STATUS_ENV_RE.test(command);
 }
 
-/** Only `--local` or a loopback `--db-url`/`--remote=<url>`: a bare `db push` or `db dump` targets the linked project on CLI 2.x but the local stack on next. */
+/** Only `--local` or a loopback `--db-url`/`--remote=<url>`: a bare `db push` or `db dump` targets the linked project on CLI 2.x but the local stack on 3.x. */
 export function isExplicitlyLocal(
   inv: SupabaseInvocation,
   command: string,

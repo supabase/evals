@@ -11,7 +11,6 @@ export interface NavigatorFetchResponse {
 }
 
 export declare function createNavigator(options: {
-  env: Record<string, string | undefined>;
   fetch: (
     url: string,
     init?: { signal?: AbortSignal }

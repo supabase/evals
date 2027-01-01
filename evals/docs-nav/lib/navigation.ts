@@ -16,7 +16,6 @@ export const GROUNDED_CHECK = 'answer is grounded in the reached page';
 const NAVIGATOR_TOOL = 'open_page';
 const OPENED_PATTERN = /Opened: (https:\/\/[^\s"\\]+)/;
 const BLOCKED_PREFIX = 'Not opened:';
-const VARIANT_PARAM = 'docs-ia-mvp-v1';
 const TREE_OPEN_TOOL = 'open_section';
 const TREE_CHOOSE_TOOL = 'choose_page';
 const TREE_ROOT = 'root';
@@ -38,7 +37,6 @@ export type FetchTree = (url: string) => Promise<NavTree>;
 
 export interface Navigation {
   group: string | null;
-  variant: string | null;
   reached: boolean;
   maxHops: number | null;
   hopsToTarget: number | null;
@@ -99,11 +97,7 @@ function onTrackPages(tree: NavTree, pages: string[]): Set<string> {
 }
 
 function treeUrl(opened: string): string {
-  const url = new URL(opened);
-  const variant = url.searchParams.get(VARIANT_PARAM);
-  const tree = new URL('/docs/nav-tree.json', url.origin);
-  if (variant) tree.searchParams.set(VARIANT_PARAM, variant);
-  return tree.toString();
+  return new URL('/docs/nav-tree.json', new URL(opened).origin).toString();
 }
 
 function textPart(part: unknown): string {
@@ -262,12 +256,10 @@ async function scoreTreeRun(
   toolCalls: ToolCallRecord[],
   {
     targets,
-    controlTargets,
     group,
     fetchTree,
   }: {
     targets: string[];
-    controlTargets: string[];
     group: string | null;
     fetchTree: FetchTree;
   }
@@ -279,12 +271,10 @@ async function scoreTreeRun(
     .map(({ text }) => text.match(TREE_LINE)?.[1])
     .find((match) => match !== undefined);
   const tree = url ? await fetchTree(url) : null;
-  const variant = url ? new URL(url).searchParams.get(VARIANT_PARAM) : null;
   const maxHops = tree ? treeDepth(tree.root) : null;
-  const armTargets = variant ? targets : [...targets, ...controlTargets];
   const onPath = new Set([
     TREE_ROOT,
-    ...(tree ? treeIdsOf(tree.root, armTargets) : []).flatMap((id) =>
+    ...(tree ? treeIdsOf(tree.root, targets) : []).flatMap((id) =>
       treePrefixes(id)
     ),
   ]);
@@ -318,11 +308,10 @@ async function scoreTreeRun(
   }
   const chosenRoute = chosen && tree ? treeNodeAt(tree, chosen)?.route : null;
   const chosenPath = chosenRoute ? routePath(chosenRoute) : null;
-  const matched = chosenPath !== null && armTargets.includes(chosenPath);
+  const matched = chosenPath !== null && targets.includes(chosenPath);
   const isReached = matched && maxHops !== null && clicks <= maxHops;
   const navigation: Navigation = {
     group,
-    variant,
     reached: isReached,
     maxHops,
     hopsToTarget: matched ? clicks : null,
@@ -346,13 +335,11 @@ export async function scoreDocsNav(
   ctx: Pick<ToolEvalContext, 'toolCalls' | 'agentReport' | 'judge'>,
   {
     targets,
-    controlTargets = [],
     group = null,
     task,
     fetchTree,
   }: {
     targets: string[];
-    controlTargets?: string[];
     group?: string | null;
     task: string;
     fetchTree: FetchTree;
@@ -361,19 +348,14 @@ export async function scoreDocsNav(
   if (ctx.toolCalls.some((call) => isTreeCall(call))) {
     return scoreTreeRun(ctx.toolCalls, {
       targets,
-      controlTargets,
       group,
       fetchTree,
     });
   }
   const { visits, blockedJumps, firstOpened } = readCalls(ctx.toolCalls);
-  const variant = firstOpened
-    ? new URL(firstOpened).searchParams.get(VARIANT_PARAM)
-    : null;
   const tree = firstOpened ? await fetchTree(treeUrl(firstOpened)) : null;
   const maxHops = tree ? treeDepth(tree.root) : null;
-  const armTargets = variant ? targets : [...targets, ...controlTargets];
-  const matched = visits.find((visit) => armTargets.includes(visit.path));
+  const matched = visits.find((visit) => targets.includes(visit.path));
   const reached =
     matched ??
     (maxHops === null
@@ -381,7 +363,7 @@ export async function scoreDocsNav(
       : await judgeReach(visits, maxHops, task, ctx.judge));
   const hopsToTarget = reached?.hop ?? null;
   const onTrack = tree
-    ? onTrackPages(tree, [...armTargets, ...(reached ? [reached.path] : [])])
+    ? onTrackPages(tree, [...targets, ...(reached ? [reached.path] : [])])
     : new Set<string>();
   const wrongTurns = visits
     .filter((visit) => !reached || visit.hop < reached.hop)
@@ -391,7 +373,6 @@ export async function scoreDocsNav(
     hopsToTarget !== null && maxHops !== null && hopsToTarget <= maxHops;
   const navigation: Navigation = {
     group,
-    variant,
     reached: isReached,
     maxHops,
     hopsToTarget,
@@ -429,7 +410,7 @@ async function fetchNavTree(url: string): Promise<NavTree> {
 export function docsNavScorer(
   targets: string[],
   evalUrl: string,
-  { group, controlTargets = [] }: { group: string; controlTargets?: string[] }
+  { group }: { group: string }
 ): ToolScorer {
   const promptUrl = new URL('./PROMPT.md', evalUrl);
   const { body: task } = parseEvalMarkdown(
@@ -439,7 +420,6 @@ export function docsNavScorer(
   return (ctx) =>
     scoreDocsNav(ctx, {
       targets,
-      controlTargets,
       group,
       task,
       fetchTree: (url) => fetchNavTree(url),

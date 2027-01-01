@@ -11,7 +11,7 @@ export type HostedFacts =
   | { ok: false; notes: string };
 
 export const NO_HOSTED_PROJECT =
-  'the run has no hosted project (CLI-2754 tracks adding one to CI)';
+  'the run has no hosted project; this eval needs hostedProject: true';
 
 export function readHostedFacts(
   ctx: Pick<LocalStackEvalContext, 'hostedRef' | 'hostedMgmt'>

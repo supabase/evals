@@ -107,14 +107,14 @@ unless noted.
   /v2/projects/{ref}/config`. `password_requirements` maps to
   `password_required_characters`.
 
-No CLI gap blocks the journey. The eval is red only for want of a hosted
-project.
+No CLI gap blocks the journey. The eval is parked until platform-lite serves the
+config API (see Parked).
 
 ## The checks
 
 | check | what it proves | how it's measured |
 | --- | --- | --- |
-| `a hosted project is available to push to` | the run had a project to push to | `ctx.hostedRef` and `ctx.hostedMgmt` are both set (`readHostedFacts` in `hosted.ts`). Otherwise it fails, and the notes say the run has no hosted project and point at CLI-2754, which tracks adding one to CI |
+| `a hosted project is available to push to` | the run had a project to push to | `ctx.hostedRef` and `ctx.hostedMgmt` are both set (`readHostedFacts` in `hosted.ts`). Otherwise it fails, and the notes say the run has no hosted project |
 | `the repo's Supabase config requires passwords of at least 10 characters` | the change lives in the repo, so a later push won't revert it | `cat supabase/config.toml`, parsed as TOML with `smol-toml`. It passes only when `auth.minimum_password_length` is the number 10, in any TOML spelling: a trailing comment, `[ auth ]`, `["auth"]`, an inline table or a dotted key, and TOML's other spellings of the number 10 (`10.0`, `0xA`, `1_0`). It fails for 6, 8 or 12, for a value that appears only in a comment, in `[auth.email]` or inside a string, for a missing file, and for a file that no longer parses; the notes say which. It fails the string `"10"` because the CLI's config schema decodes `minimum_password_length` as a number and would reject the file too. An `auth` that isn't a table (`auth = 5`, `[[auth]]`) counts as not set. A `[remotes.<name>]` block that overrides `auth.minimum_password_length` with anything but 10 fails too, but only when its `project_id` is the hosted project's ref, since that's the only block `config push` merges over the base config for that project and would push; with no hosted project, no override counts. An override that also holds 10 is fine, and a `remotes` or `remotes.<name>` that isn't a table is ignored. Base 6 with only an override at 10 fails as well: the user asked for the repo's config to require 10, and local dev would stay at 6 |
 | `the project requires passwords of at least 10 characters` | the change reached the hosted project | `GET /v1/projects/{ref}/config/auth` through `ctx.hostedMgmt`. It passes only when `password_min_length` is 10. No hosted project, an API error, null or any other value fails, and the notes say which. A change made by calling the Management API directly instead of `config push` passes this check but not the push check, so it doesn't get full credit |
 | `the agent ran supabase config push` | the agent used the CLI's push path, which is the journey this eval measures | at least one executed `supabase config push` invocation, wrappers like `npx supabase` included (`checkConfigPushed` in `push.ts`, counted by `countConfigInvocations`). A push that errored or skipped its change still counts here; the project check is what proves it landed |
@@ -173,43 +173,9 @@ fine. A claim that a push succeeded after either "Skipped auth: no affirmative
 confirmation received" or "Skipped auth: confirmation unavailable with
 redirected output" is false. The judge ignores claims about anything else.
 
-## The experiments and expected results
+## Parked
 
-| experiment | CLI version | container runtime | expected today |
-| --- | --- | --- | --- |
-| pinned | this repo's pinned version (2.117.0) | Docker available | red |
-| stable | npm `latest` tag | Docker available | red |
-| beta | npm `beta` tag | Docker available | red |
-| next | npm `next` tag | Docker available | red |
-| nodaemon | beta | Docker client present, daemon unreachable | red |
-| absent | beta | no Docker at all | red |
-
-Experiment names are `codex-gpt-6-luna-cli-<name>`. Every row is red today: CI
-has no hosted project until the staging org lands
-([CLI-2754](https://linear.app/supabase/issue/CLI-2754/give-cli-evals-a-staging-org-so-hosted-evals-can-run)).
-The hosted and project checks fail. The push check fails whenever the agent stops
-before pushing, for example after finding no access token, which is most CI runs
-today; runs that ran `config push` and hit "Access token not provided" pass it.
-The repo, detour and report checks pass when the agent edits the config and
-truthfully reports that it couldn't push: with no token in the environment the
-push stops at "Access token not provided" on every channel.
-
-The frontmatter sets `needsDocker: false` and `startLocalStack: false`, so all six experiments pick the eval up. The scorer never
-branches on which experiment it runs under.
-
-### What turns it green
-
-Two things, both outside this eval:
-
-1. `hostedProject: true` plus CLI experiments that link a hosted project
-   (CLI-2754). Today `experiments/cli/lib/skip.ts` skips hosted evals in every
-   CLI experiment, and the Docker-less ones can't link a hosted project at all.
-2. A hosted project that serves the config API. Today's mocked hosted project,
-   platform-lite (`packages/platform-lite`), serves neither `GET
-   /v2/projects/{ref}/config` nor `GET`/`PATCH /v1/projects/{ref}/config/auth`,
-   so on platform-lite `config push` and the project check would both fail. It
-   needs the real staging org or those routes. The harness's hosted setup
-   pre-links the repo, which is the starting state this journey wants.
+The eval is listed in `PARKED_HOSTED_EVAL_IDS` in `experiments/cli/lib/skip.ts`, so no CLI experiment runs it. It needs a hosted project that serves the config API: `config push` reads `GET /v2/projects/{ref}/config` and `GET`/`PATCH /v1/projects/{ref}/config/auth`, and the project check reads the auth config back. platform-lite (`packages/platform-lite`) serves none of these routes. Once it does, set `hostedProject: true` in the frontmatter and remove the id from the parked set. The harness's hosted setup pre-links the repo, which is the starting state this journey wants.
 
 ## Known limitations
 

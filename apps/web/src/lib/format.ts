@@ -73,6 +73,8 @@ function formatModel(display: ExperimentDisplay) {
       return formatAnthropicModel(modelId)
     case "openai":
       return formatOpenAiModel(modelId)
+    case "alibaba":
+      return modelId === "qwen4-35b-a3b" ? "Qwen4-35B-A3B" : modelId
     case "moonshotai":
       return formatMoonshotaiModel(modelId)
     case "spacexai":

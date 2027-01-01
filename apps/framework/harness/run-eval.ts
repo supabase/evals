@@ -10,6 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { randomInt } from 'node:crypto';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { jsonSchema, tool, type ToolSet } from 'ai';
@@ -30,6 +31,7 @@ import { validateCustomMetadata } from '../lib/custom-metadata.js';
 import { discoverExperimentFiles } from '../lib/experiment-files.js';
 import { bootPlatformBackend } from './platform-backend.js';
 import { viteBuild, vitestRun } from './project-runner.js';
+import { type McpTrace, createMcpTrace } from './mcp-trace.js';
 import { buildSystemPrompt } from './system-prompt.js';
 import {
   buildDocsResult,
@@ -59,10 +61,14 @@ import type {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..', '..', '..');
 
-// Fixed identifiers for the mocked hosted project a local-stack eval links to.
-// Both must satisfy the CLI's format checks: ref is `^[a-z]{20}$`, token is
+// Identifiers for the mocked hosted project a local-stack eval links to. Both
+// must satisfy the CLI's format checks: ref is `^[a-z]{20}$`, token is
 // `^sbp_[a-f0-9]{40}$`. platform-lite accepts whatever token it's booted with.
-const HOSTED_PROJECT_REF = 'evalshostedprojectxy';
+// The ref is unique per run because concurrent runs share one Postgres router.
+const generateHostedProjectRef = (): string =>
+  Array.from({ length: 20 }, () =>
+    String.fromCharCode(97 + randomInt(26))
+  ).join('');
 const HOSTED_ACCESS_TOKEN = 'sbp_' + '0'.repeat(40);
 
 const rawArgs = process.argv.slice(2);
@@ -346,6 +352,7 @@ async function runOne(
     docs: DocsResult;
     toolCalls: ToolCallRecord[];
     transcript: TranscriptPart[];
+    mcpTrace: McpTrace;
     agentReport: string;
     stoppedReason: string;
     /**
@@ -383,6 +390,7 @@ async function runOne(
     ev.mode === 'tools' && !agentRunsInSandbox
       ? loadToolsSkills(ev.metadata.skills ?? exp.skills)
       : [];
+  await using tracing = createMcpTrace(agentRunsInSandbox);
   const scorer = (await import(pathToFileURL(ev.evalPath).href)).default as
     | ToolScorer
     | LocalStackScorer;
@@ -400,7 +408,7 @@ async function runOne(
       ? disposable(
           await bootPlatformBackend({
             ...readSessionSeedArgs(ev),
-            ref: HOSTED_PROJECT_REF,
+            ref: generateHostedProjectRef(),
             accessToken: HOSTED_ACCESS_TOKEN,
             hostname: '0.0.0.0',
             // So linked DB workflows (`db push`, `migration repair`) reach the project too.
@@ -410,6 +418,7 @@ async function runOne(
       : undefined;
     await using session = disposable(
       await exp.localStack.startSession({
+        mcpHostname: '127.0.0.1',
         agent: exp.agent.id,
         cliVersion: ev.metadata.cliVersion,
         localDir: ev.localDir,
@@ -419,6 +428,7 @@ async function runOne(
           ? {
               port: Number(new URL(hostedBackend.url).port),
               pgPort: hostedBackend.pgPort,
+              pgPassword: hostedBackend.pgPassword,
               ref: hostedBackend.ref,
               accessToken: hostedBackend.accessToken,
               mgmt: hostedBackend.mgmt,
@@ -440,7 +450,7 @@ async function runOne(
       userPrompt: prompt,
       tools: session.tools,
       sandbox: session.sandbox,
-      mcpServers: session.mcpServers,
+      mcpServers: await tracing.wrap(session.mcpServers),
       timeoutSec: TIMEOUT_SEC,
       sessionArchivePath: sessionArchivePath(expName, ev.id, runIndex),
     });
@@ -490,6 +500,7 @@ async function runOne(
       toolCalls: run.toolCalls,
       transcript: run.transcript,
       agentReport: run.agentReport,
+      mcpTrace: tracing.trace,
       stoppedReason: run.stoppedReason,
       systemPrompt,
       usage: run.usage,
@@ -507,6 +518,7 @@ async function runOne(
 
   await using session = disposable(
     await exp.runtime.startSession({
+      mcpHostname: '127.0.0.1',
       ...readSessionSeedArgs(ev),
       hostname: agentRunsInSandbox ? '0.0.0.0' : undefined,
     })
@@ -537,7 +549,7 @@ async function runOne(
     systemPrompt,
     userPrompt: prompt,
     tools: agentRunsInSandbox ? undefined : buildLoadSkillTool(toolsSkills),
-    mcpServers: session.mcpServers,
+    mcpServers: await tracing.wrap(session.mcpServers),
     sandbox: cliSandbox?.sandbox,
     timeoutSec: TIMEOUT_SEC,
     sessionArchivePath: sessionArchivePath(expName, ev.id, runIndex),
@@ -589,6 +601,7 @@ async function runOne(
     toolCalls: run.toolCalls,
     transcript: run.transcript,
     agentReport: run.agentReport,
+    mcpTrace: tracing.trace,
     stoppedReason: run.stoppedReason,
     systemPrompt,
     usage: run.usage,

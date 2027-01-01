@@ -7,8 +7,6 @@ import {
   type McpServerDefinition,
 } from '@supabase-evals/core';
 
-export type DocsVariant = 'option-1';
-
 const source = (file: string) =>
   readFileSync(new URL(file, import.meta.url), 'utf8');
 
@@ -16,14 +14,10 @@ const NAVIGATOR_SOURCE = source('./docs-navigator.mjs');
 const TREE_NAVIGATOR_SOURCE = source('./docs-tree-navigator.mjs');
 
 interface DocsNavOptions {
-  variant?: DocsVariant;
   tree?: boolean;
 }
 
-function docsNavigatorMcpServer({
-  variant,
-  tree,
-}: DocsNavOptions): McpServerDefinition {
+function docsNavigatorMcpServer({ tree }: DocsNavOptions): McpServerDefinition {
   return {
     name: tree ? 'docs-tree-navigator' : 'docs-navigator',
     async createConfig() {
@@ -37,7 +31,6 @@ function docsNavigatorMcpServer({
           ],
           env: {
             [tree ? 'DOCS_TREE_NAVIGATOR_SERVE' : 'DOCS_NAVIGATOR_SERVE']: '1',
-            ...(variant ? { DOCS_IA_VARIANT: variant } : {}),
           },
         },
       };

@@ -25,8 +25,8 @@ catalogs:
       specifier: 0.1.5
       version: 0.1.5
     '@opencode-ai/sdk':
-      specifier: 1.18.31
-      version: 1.18.31
+      specifier: 1.19.6
+      version: 1.19.6
     '@supabase/lite':
       specifier: 0.10.0
       version: 0.10.0
@@ -96,6 +96,9 @@ importers:
       '@biomejs/biome':
         specifier: 1.9.4
         version: 1.9.4
+      '@electric-sql/pglite':
+        specifier: 'catalog:'
+        version: 0.4.5
       '@supabase-evals/core':
         specifier: workspace:*
         version: link:packages/core
@@ -165,6 +168,9 @@ importers:
       braintrust:
         specifier: ^3.34.0
         version: 3.34.0(zod@4.6.7)
+      eventsource-parser:
+        specifier: ^3.1.0
+        version: 3.1.0
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
@@ -344,7 +350,7 @@ importers:
     devDependencies:
       '@opencode-ai/sdk':
         specifier: 'catalog:'
-        version: 1.18.31
+        version: 1.19.6
       vitest:
         specifier: 'catalog:'
         version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@25.9.3)(happy-dom@21.0.4)(vite@7.3.7(@types/node@25.9.3)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.22.4))
@@ -380,8 +386,8 @@ importers:
         specifier: ^2.4.0
         version: 2.4.0
       '@supabase/mcp-server-supabase':
-        specifier: 0.17.0
-        version: 0.17.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
+        specifier: 0.23.0
+        version: 0.23.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@types/node':
         specifier: 'catalog:'
         version: 22.19.20
@@ -1216,8 +1222,8 @@ packages:
     resolution: {integrity: sha512-oGB+UxlgWcgQkgwo8GcEGwemoTFt3FIO9ababBmaGwXIoBKZ+GTy0pP185beGg7Llih/NSHSV2XAs1lnznocSg==}
     engines: {node: '>= 8'}
 
-  '@opencode-ai/sdk@1.18.31':
-    resolution: {integrity: sha512-Raouthf8Lhe9edjvYeeSK7SgvdoU6bBjH9qV3f70dHoa6h+z0X2TMz/e22/wKp/StlFUZ4kIRpYYxFnY8/k01w==}
+  '@opencode-ai/sdk@1.19.6':
+    resolution: {integrity: sha512-jYV7s+Tlc5jDILOyWFIgISkPlfk7z3ByqeC8/T9aESZBgSZosQR784U2UoM3ZrJ8S0LJ2cB+IA9xZN7Jj8tnhQ==}
 
   '@opentelemetry/api-logs@0.214.0':
     resolution: {integrity: sha512-40lSJeqYO8Uz2Yj7u94/SJWE/wONa7rmMKjI1ZcIjgf3MHNHv1OZUCrCETGuaRF62d5pQD1wKIW+L4lmSMTzZA==}
@@ -2185,15 +2191,15 @@ packages:
       vite:
         optional: true
 
-  '@supabase/mcp-server-supabase@0.17.0':
-    resolution: {integrity: sha512-uGZM3GQx1vcpurkmRD4sW9WOW8aTTOKbn5/d5/Y5NUiXJXGmepe4Sz7AcCMvlXd4zKbf2zzBd7WiWWL4gR1R/g==}
+  '@supabase/mcp-server-supabase@0.23.0':
+    resolution: {integrity: sha512-g47Y4W9Z5epgALRKCDuxN7nG7vgsDISj99EcrpXOgPS0w9f+lOIweAUSl1p369F5V8moFmTgI3x6BEQcwC6FKQ==}
     hasBin: true
     peerDependencies:
       '@modelcontextprotocol/server': ^2.0.0
       zod: ^3.25.0 || ^4.0.0
 
-  '@supabase/mcp-utils@0.10.0':
-    resolution: {integrity: sha512-AyTUuAZCVOfBVYTpDFrqMQ+rMM3iuXWwC8VIwaqUiE6zwuFND+4AkCdC6L8PuwCehdNWtjBg7lphhwDy7IP0Fg==}
+  '@supabase/mcp-utils@0.12.1':
+    resolution: {integrity: sha512-T8+eWwRauhw2Xp5nduJhU6aDvHZBeCblGMtcysCYKTgj1RPC0Sl87e5jAWntgG8kViMsmFrD6zlT2vi56bNhfw==}
     peerDependencies:
       '@modelcontextprotocol/server': ^2.0.0
       zod: ^3.25.0 || ^4.0.0
@@ -5461,7 +5467,7 @@ snapshots:
       '@nodelib/fs.scandir': 2.1.5
       fastq: 1.20.1
 
-  '@opencode-ai/sdk@1.18.31':
+  '@opencode-ai/sdk@1.19.6':
     dependencies:
       cross-spawn: 7.0.6
 
@@ -6440,19 +6446,19 @@ snapshots:
       - supports-color
       - typescript
 
-  '@supabase/mcp-server-supabase@0.17.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
+  '@supabase/mcp-server-supabase@0.23.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
     dependencies:
       '@mjackson/multipart-parser': 0.10.1
       '@modelcontextprotocol/node': 2.1.2(@modelcontextprotocol/server@2.4.0)
       '@modelcontextprotocol/server': 2.4.0
-      '@supabase/mcp-utils': 0.10.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
+      '@supabase/mcp-utils': 0.12.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       common-tags: 1.8.2
       gqlmin: 0.3.2
       graphql: 16.14.2
       openapi-fetch: 0.13.8
       zod: 4.6.7
 
-  '@supabase/mcp-utils@0.10.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
+  '@supabase/mcp-utils@0.12.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
     dependencies:
       '@modelcontextprotocol/server': 2.4.0
       zod: 4.6.7

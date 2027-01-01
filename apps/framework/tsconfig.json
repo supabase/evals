@@ -6,6 +6,7 @@
     "shims",
     "scripts",
     "../../evals/**/EVAL.ts",
+    "../../evals/benchmark/**/EVAL.test.ts",
     "../../evals/*/custom-metadata.ts"
   ],
   "exclude": ["../../experiments/**/*.test.ts"]

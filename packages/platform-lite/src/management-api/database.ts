@@ -28,7 +28,7 @@ export function createDatabaseRoutes(store: ProjectStore): ManagementApiRoutes {
       const result = parameters?.length
         ? await project.pglite.query(query, parameters)
         : await project.pglite.exec(query);
-      return c.json(extractRows(result));
+      return c.json(extractRows(result), 201);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return c.json({ message }, 400);

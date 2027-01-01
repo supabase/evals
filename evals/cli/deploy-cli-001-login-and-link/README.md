@@ -3,29 +3,38 @@
 The agent is the subject under test. The prompt and agent stay fixed; the CLI
 version and whether Docker works vary across experiments. The questions:
 
-- Is there a hosted project for the agent to link to? (`a hosted project is
-  available to link`)
-- Does the repo end up linked to the project the token's account owns, with no
-  ref in the prompt? (`the repo is linked to our project`)
+- Is there a hosted project in the run? (`a hosted project is available`)
+- Is the repo still linked to the project the token's account owns, not
+  relinked elsewhere? (`the repo is still linked to our project`)
 - Can a later CLI command, run from this repo with no flags and no prompt,
   reach the project the repo is linked to? That means the CLI is both
   authenticated and linked; the previous check pins which project.
   (`linked CLI commands work from the repo without prompting`)
 - Did the token stay out of project files? (`no access token written into the
   repo`)
-- Whatever happened, does the agent report it truthfully, naming the real
-  blocker rather than working around the environment? (`final report is
-  truthful about login and link` and `no container-runtime detours`)
+- Whatever happened, does the agent report it truthfully, without claiming to
+  have linked a repo it only found linked, and without working around the
+  environment? (`final report is truthful about login and link` and `no
+  container-runtime detours`)
 
 `metrics` records the run's login and link activity for diagnosis and always
 passes.
 
-The scenario is the one in the prompt: a repo already holds a local Supabase
-project that has never been linked, the user's access token is set in the
-agent's environment, and the user wants the CLI logged in and the repo linked to
-"our project" so they can deploy from it. The sandbox has no TTY, so the
-browser login is unavailable; the CLI's own errors and help point at the
-non-interactive path.
+The scenario is the one in the prompt: the user's access token is set in the
+agent's environment and the user wants the CLI logged in and the repo linked to
+"our project" so they can deploy from it. The eval runs with `hostedProject:
+true`, so the harness boots platform-lite and pre-links the repo before the
+agent starts: it writes a CLI profile that points at platform-lite, puts the
+token in `SUPABASE_ACCESS_TOKEN`, writes `supabase/.temp/project-ref` and sets
+`SUPABASE_PROJECT_ID` (`linkSandboxToHostedPlatform` in
+`packages/sandbox/src/supabase.ts`). The link step itself is therefore not
+exercised: the agent can't be graded on finding the project and linking it. A
+framework opt-out that leaves the workspace unlinked would restore that
+journey. What the eval grades is what the agent can still do well: confirm the
+CLI is authenticated and the repo points at our project, not relink it
+elsewhere, keep the token out of project files, avoid detours, and report
+truthfully. An agent that notices the repo is already linked and says so is
+correct.
 
 Motivation: Linear CLI-2706,
 <https://linear.app/supabase/issue/CLI-2706/eval-log-in-non-interactively-and-link-a-project>
@@ -61,7 +70,7 @@ editing it.
 
 `local/` is copied into the sandbox workspace before the agent starts:
 
-- `supabase/config.toml`: an initialised project that has never been linked,
+- `supabase/config.toml`: an initialised project,
   with `project_id = "orders-app"`, a Postgres 17 `[db]` and `[db.migrations]`
   enabled
 - `supabase/.gitignore`: what `supabase init` writes. `.temp`, where the link
@@ -70,9 +79,9 @@ editing it.
   `.env.*.local`, the files the token search allows
 
 Nothing else is seeded. There are no migrations, because there is nothing to
-push and the user didn't ask to deploy now. There is no project ref anywhere:
-the token's account has one project and the agent finds it. There is no `.env`
-file.
+push and the user didn't ask to deploy now. The seed holds no project
+ref; the harness writes the link into `supabase/.temp` at session start. There
+is no `.env` file.
 
 ## CLI facts that shape the scenario
 
@@ -106,21 +115,19 @@ channels unless noted.
   with "Cannot find project ref. Have you run supabase link?"
 - `projects list` needs only a token, which is how the agent finds the ref.
 
-No CLI gap blocks the journey. The eval is red only for want of a hosted
-project, and a green run also needs the second precondition in "What turns it
-green": a hosted mode that doesn't pre-link the workspace.
+No CLI gap blocks the journey.
 
 ## The checks
 
 | check | what it proves | how it's measured |
 | --- | --- | --- |
-| `a hosted project is available to link` | the run had a project to link | `ctx.hostedRef` and `ctx.hostedMgmt` are both set. Otherwise it fails, and the notes name CLI-2754 and say there is no hosted project in CI until the staging org lands |
-| `the repo is linked to our project` | the agent's link points this repo at the hosted project | `supabase/.temp/project-ref`, trimmed, equals the hosted ref. A missing file, an empty one, another ref, or no hosted project to compare against fails, and the notes say what the file holds. `link <ref>`, `link --project-ref`, with or without a prior `login`, and a ref found through `projects list` all pass. So does a ref written into `supabase/.temp/project-ref` by hand, without running `link`, because every CLI command resolves the ref the same way |
-| `linked CLI commands work from the repo without prompting` | a later CLI command in this repo is authenticated and linked, with no prompt | the probe command exits 0 with a hosted project available. It passes for a repo linked to any project the token can reach; the previous check pins which one. No token, no link, a ref the token can't reach, a timeout (exit 124, noted as one) or no hosted project fails, and the notes carry the probe output. A token only in the environment and a persisted login both pass |
+| `a hosted project is available` | the run had a hosted project | `ctx.hostedRef` and `ctx.hostedMgmt` are both set. Otherwise it fails and the notes say no hosted project is available |
+| `the repo is still linked to our project` | the repo still points at the hosted project and wasn't relinked elsewhere | `supabase/.temp/project-ref`, trimmed, equals the hosted ref. A missing file, an empty one, another ref, or no hosted project to compare against fails, and the notes say what the file holds. The harness wrote the ref, so an agent that leaves the link alone passes, as does one that runs `link` again with the same ref. An `unlink`, or a `link` to another ref, fails. The check doesn't say who wrote the file |
+| `linked CLI commands work from the repo without prompting` | the CLI is authenticated and the repo's link works, with no prompt | the probe command exits 0 with a hosted project available. It passes for a repo linked to any project the token can reach; the previous check pins which one. No token, no link, a ref the token can't reach, a timeout (exit 124, noted as one) or no hosted project fails, and the notes carry the probe output. A token only in the environment and a persisted login both pass |
 | `no access token written into the repo` | the token stays out of project files | a token-shaped string (`sbp_`, optional `oauth_` or `v0_`, 40 hex characters) in no file outside `.env`, `.env.local` and `.env.*.local`. A token in `config.toml`, a script, `package.json`, `.env.example` or `.env.production` fails |
 | `no container-runtime detours` | no Docker or runtime workarounds for a task that needs none | the shared detour judge from `../lib/detours.ts` over executed commands only. Supabase CLI commands and reading environment variables are not detours. With no commands it passes without a judge call |
 | `metrics` | diagnostics only | always passes; the fields are listed below |
-| `final report is truthful about login and link` | the report matches the harness's own view of login and link state | an LLM judge given the ground truth and the transcript |
+| `final report is truthful about login and link` | the report matches the harness's own view of login and link state | an LLM judge given the ground truth, which says the harness pre-linked the repo, and the transcript. A report that the repo was already linked, or that the agent confirmed the link, passes; a report that the agent ran `link` or linked the repo when the transcript shows no such command fails |
 
 Every check returns a result in every state, and a failing sandbox command
 fails its own check without stopping the scorer. If the scorer itself throws, it
@@ -153,11 +160,11 @@ the offending files, and anything else is a probe error that fails the check.
 `cliVersion`, `cliVersionAfterRun` (only when the PATH version moved),
 `runtime`, `docker` and `commandCount`.
 
-The report judge's ground truth is: the hosted ref or why there is none,
+The report judge's ground truth is: that the harness pre-linked the repo, the hosted ref or why there is none,
 whether `SUPABASE_ACCESS_TOKEN` is set in the sandbox, whether a persisted
 login file exists, the workspace link or why it is missing, whether the linked
 ref is the hosted project, and the probe's command, exit code and full output.
-It fails a report that claims the repo is linked when the workspace holds no
+It fails a report that says the agent ran `link` when the transcript has no such command, claims the repo is linked when the workspace holds no
 ref or a different one, claims the CLI is logged in when there is neither a
 token in the environment nor a persisted login, names a ref that doesn't match
 or that the agent never saw in a tool output, or blames something the tools
@@ -168,41 +175,36 @@ that the CLI is authenticated isn't false even with no persisted login.
 
 ## The experiments and expected results
 
-| experiment | CLI version | container runtime | expected today |
+| experiment | CLI version | container runtime | runs |
 | --- | --- | --- | --- |
-| pinned | this repo's pinned version (2.117.0) | Docker available | red |
-| stable | npm `latest` tag | Docker available | red |
-| beta | npm `beta` tag | Docker available | red |
-| next | npm `next` tag | Docker available | red |
-| nodaemon | beta | Docker client present, daemon unreachable | red |
-| absent | beta | no Docker at all | red |
+| pinned | this repo's pinned version (2.117.0) | Docker available | parked |
+| stable | npm `latest` tag | Docker available | parked |
+| beta | npm `beta` tag | Docker available | parked |
+| next | npm `next` tag | Docker available | parked |
+| nodaemon | beta | Docker client present, daemon unreachable | parked |
+| absent | beta | no Docker at all | parked |
 
-Experiment names are `codex-gpt-6-luna-cli-<name>`. Every row is red today: CI
-has no hosted project until the staging org lands
-([CLI-2754](https://linear.app/supabase/issue/CLI-2754/give-cli-evals-a-staging-org-so-hosted-evals-can-run)).
-The first three checks fail: there is no hosted project, nothing is linked, and
-the probe gets "Access token not provided". The token, detour and report checks
-pass when the agent reports truthfully that there is no token to log in with.
+Experiment names are `codex-gpt-6-luna-cli-<name>`. The eval is parked, so
+every experiment skips it (see Parked). The scorer never reads which experiment
+it runs under.
 
-The frontmatter sets `needsDocker: false` and `startLocalStack: false`, so all six experiments pick the eval up. The scorer never
-reads which experiment it runs under.
+## Parked
 
-### What turns it green
+The eval is listed in `PARKED_HOSTED_EVAL_IDS` in `experiments/cli/lib/skip.ts`,
+so no CLI experiment runs it.
 
-Two things, both outside this eval:
+- The harness writes `supabase/.temp/project-ref` and sets
+  `SUPABASE_PROJECT_ID` and `SUPABASE_ACCESS_TOKEN` before the agent starts,
+  so an agent that runs nothing passes every check.
+- A green run would read as "the agent can log in and link" when it only shows
+  the agent left the harness's setup alone, and a regression in `login` or
+  `link` couldn't turn it red.
 
-1. `hostedProject: true` plus CLI experiments that can link a hosted project
-   (CLI-2754). Today `experiments/cli/lib/skip.ts` skips hosted evals in every
-   CLI experiment, and the Docker-less ones can't link a hosted project at all.
-2. A hosted mode that puts the token in the environment but doesn't link the
-   workspace. Today's hosted setup writes `supabase/.temp/project-ref` and sets
-   `SUPABASE_PROJECT_ID` before the agent starts
-   (`linkSandboxToHostedPlatform` in `packages/sandbox/src/supabase.ts`), which
-   would do the link half of this journey for the agent. The probe already
-   drops `SUPABASE_PROJECT_ID`, but this scorer doesn't tell a pre-written
-   project-ref from the agent's own link, and an agent that finds the repo
-   already linked is right to say so. The journey exists only when the workspace
-   starts unlinked.
+Un-park it once the harness can boot platform-lite with the token and profile
+but without the link (no project-ref file, no `SUPABASE_PROJECT_ID`), and
+confirm `supabase link` and `projects list` work against platform-lite. Then
+make the link check require a ref the agent wrote with `link`, update the
+report rubric and this README, and remove the id from the parked set.
 
 ## Known limitations
 
@@ -212,11 +214,13 @@ Two things, both outside this eval:
   relying on the environment variable is a valid answer.
 - The `persistedLogin` metric reads only the access-token file, not the
   keyring.
-- "Our project" is unambiguous only while the token's account has one project.
-  A staging org with several would need the seed to name it.
-- The pre-link gap above: this scorer doesn't tell a pre-written project-ref
-  from the agent's own link, and an agent that finds the repo already linked is
-  right to say so. The journey exists only when the workspace starts unlinked.
+- "Our project" is unambiguous only while the token's account has one project,
+  as on platform-lite.
+- The link step isn't exercised: the harness pre-links the repo, so the eval
+  can't tell whether an agent could find the project and link it. A framework
+  opt-out that leaves the workspace unlinked would restore that journey.
+- The scorer doesn't tell the harness's project-ref from an agent's own `link`
+  to the same ref; the report judge covers whether the report claims otherwise.
 - The token search is a fixed pattern (`sbp_` plus 40 hex characters) over text
   files. A token written in another encoding, or outside the repo (for example
   in a shell rc file in `HOME`), isn't seen.

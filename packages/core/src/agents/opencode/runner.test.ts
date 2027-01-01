@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CommandResult } from '../../index.js';
+import type { ReasoningEffortLevel } from '../../eval-metadata.js';
 import {
   buildOpencodeConfig,
   createOpencodeRunner,
@@ -24,11 +25,54 @@ describe('opencode runner', () => {
     expect(providerForModel('anthropic/claude-sonnet-5-5')).toBe('anthropic');
     expect(providerForModel('openai/gpt-5.4')).toBe('openai');
     expect(providerForModel('moonshotai/kimi-k3')).toBe('moonshotai');
+    expect(providerForModel('alibaba/qwen4-35b-a3b')).toBe('alibaba');
   });
+
+  it('skips the catalog refresh for Kimi', async () => {
+    const runner = createOpencodeRunner('moonshotai/kimi-k3');
+    const exec = vi.fn().mockResolvedValue({ ok: true });
+    await runner.install(
+      { workspace: '/w', exec, readFile: vi.fn(), copyToHost: vi.fn() },
+      runner.defaultCliVersion,
+      'key'
+    );
+    expect(exec).not.toHaveBeenCalledWith(
+      expect.stringContaining('models vercel --refresh'),
+      expect.anything()
+    );
+  });
+
+  it.each([
+    [false, '', 'OpenCode model refresh failed'],
+    [true, 'vercel/alibaba/qwen4-max', 'OpenCode model missing after refresh'],
+    [true, 'vercel/alibaba/qwen4-35b-a3b\n', undefined],
+  ])(
+    'checks the refreshed Qwen catalog (ok=%s, models=%s)',
+    async (ok, stdout, error) => {
+      const runner = createOpencodeRunner('alibaba/qwen4-35b-a3b');
+      const exec = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true })
+        .mockResolvedValueOnce({ ok, stdout, stderr: '' });
+      const install = runner.install(
+        { workspace: '/w', exec, readFile: vi.fn(), copyToHost: vi.fn() },
+        runner.defaultCliVersion,
+        'key'
+      );
+      if (error) await expect(install).rejects.toThrow(error);
+      else await expect(install).resolves.toBeUndefined();
+      expect(exec).toHaveBeenLastCalledWith(
+        expect.stringContaining('models vercel --refresh'),
+        expect.objectContaining({
+          env: expect.objectContaining({ AI_GATEWAY_API_KEY: 'key' }),
+        })
+      );
+    }
+  );
 
   it('throws a clear error for a vendor missing from the provider enum', () => {
     expect(() => providerForModel('mistral/some-model')).toThrowError(
-      /Unsupported model vendor in "mistral\/some-model".*anthropic, openai, moonshotai, spacexai/
+      /Unsupported model vendor in "mistral\/some-model".*anthropic, openai, moonshotai, spacexai, alibaba/
     );
   });
 
@@ -166,7 +210,7 @@ describe('opencode runner extractUsage', () => {
 /** Capture the `--model` flag, run env, and written config from one exec. */
 async function captureExec(
   model: string,
-  opts: { mcp?: boolean } = {}
+  opts: { mcp?: boolean; reasoningEffort?: ReasoningEffortLevel } = {}
 ): Promise<{
   runCommand: string;
   runEnv: Record<string, string> | undefined;
@@ -193,6 +237,7 @@ async function captureExec(
       copyToHost: async () => {},
     },
     model,
+    reasoningEffort: opts.reasoningEffort,
     apiKey: 'gw-key',
     userPromptPath: '/u',
     mcpServers: opts.mcp ? { supabase: { command: 'srv' } } : {},
@@ -209,11 +254,19 @@ describe('opencode runner exec routing', () => {
     );
     // Model is addressed under the vercel provider; the gateway slug stays intact.
     expect(runCommand).toContain("--model 'vercel/moonshotai/kimi-k3'");
+    expect(runCommand).not.toContain('--variant');
     expect(runEnv).toEqual({
       AI_GATEWAY_API_KEY: 'gw-key',
       OPENCODE_DISABLE_AUTOUPDATE: '1',
     });
     expect(config?.mcp).toHaveProperty('supabase');
+  });
+
+  it('passes the requested reasoning effort as an OpenCode variant', async () => {
+    const { runCommand } = await captureExec('alibaba/qwen4-35b-a3b', {
+      reasoningEffort: 'high',
+    });
+    expect(runCommand).toContain("--variant 'high'");
   });
 
   it('still writes the config (to disable the title agent) with no MCP servers', async () => {

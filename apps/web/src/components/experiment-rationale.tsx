@@ -1,7 +1,6 @@
 import { ExperimentLabel } from "@/components/results/experiment-label"
 import {
   getExperimentRationale,
-  getExperimentResults,
   getSuiteResults,
   getVisibleExperiments,
 } from "@/lib/eval-results"
@@ -52,30 +51,6 @@ export function ExperimentRationale() {
           )
         })}
       </ul>
-      <div className="mt-6 text-xs text-muted-foreground">
-        <h3 className="text-sm font-medium text-foreground">
-          Experiment upload dates
-        </h3>
-        <table className="mt-3 text-left">
-          <caption className="sr-only">Experiment upload dates</caption>
-          <tbody>
-            {experiments.map((experiment) => {
-              const createdAt =
-                getExperimentResults(experiment)[0]?.experimentCreatedAt
-              return (
-                <tr key={experiment}>
-                  <th scope="row" className="py-1 pr-6 font-normal">
-                    <ExperimentLabel experiment={experiment} />
-                  </th>
-                  <td className="py-1 align-top whitespace-nowrap tabular-nums">
-                    <time dateTime={createdAt}>{createdAt?.slice(0, 10)}</time>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
     </section>
   )
 }

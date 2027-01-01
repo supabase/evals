@@ -329,8 +329,8 @@ describe('PROMPT.md', () => {
     ).toEqual({ area: 'edge-functions', journeyPhase: 'deploy' });
   });
 
-  it('leaves hostedProject and services unset so every CLI experiment runs it', () => {
-    expect(frontmatter).not.toMatch(/^hostedProject:/m);
+  it('links a hosted project and leaves services unset', () => {
+    expect(frontmatter).toMatch(/^hostedProject: true$/m);
     expect(frontmatter).not.toMatch(/^services:/m);
   });
 

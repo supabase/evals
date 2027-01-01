@@ -1,3 +1,3 @@
 import { docsNavExperiment } from './lib/docs-nav-experiment.js';
 
-export default docsNavExperiment({ variant: 'option-1', tree: true });
+export default docsNavExperiment({ tree: true });

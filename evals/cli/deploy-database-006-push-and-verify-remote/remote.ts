@@ -11,8 +11,7 @@ import {
 type HostedContext = Pick<LocalStackEvalContext, 'hostedQuery' | 'hostedRef'>;
 type Query = (sql: string) => Promise<Record<string, unknown>[]>;
 
-export const NO_HOSTED_PROJECT =
-  'the run has no hosted project (CLI-2754 tracks adding one to CI)';
+export const NO_HOSTED_PROJECT = 'the run has no hosted project';
 
 export type Probe<T> = { ok: true; value: T } | { ok: false; notes: string };
 

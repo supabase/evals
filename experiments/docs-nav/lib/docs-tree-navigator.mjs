@@ -1,5 +1,4 @@
 const SITE = 'https://supabase.com';
-const VARIANT_PARAM = 'docs-ia-mvp-v1';
 
 export const ROOT = 'root';
 export const OPEN_TOOL = 'open_section';
@@ -12,11 +11,7 @@ const INSTRUCTIONS = `This is a tree test of the Supabase docs navigation. You c
 
 export function treeUrl(env) {
   const origin = env.DOCS_ORIGIN?.replace(/\/+$/, '') ?? SITE;
-  const url = new URL('/docs/nav-tree.json', origin);
-  if (env.DOCS_IA_VARIANT) {
-    url.searchParams.set(VARIANT_PARAM, env.DOCS_IA_VARIANT);
-  }
-  return url.toString();
+  return new URL('/docs/nav-tree.json', origin).toString();
 }
 
 function nodeAt(tree, id) {

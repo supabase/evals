@@ -23,11 +23,20 @@ describe('skipUnlessCli', () => {
     ).toBe(true);
   });
 
-  it('skips a hosted-linked eval', () => {
+  it('runs a hosted-linked cli eval', () => {
     expect(
       skipUnlessCli({
         id: 'e',
         metadata: { ...baseMetadata, hostedProject: true },
+      })
+    ).toBe(false);
+  });
+
+  it('skips a parked eval id', () => {
+    expect(
+      skipUnlessCli({
+        id: 'deploy-functions-002-deploy-and-call',
+        metadata: baseMetadata,
       })
     ).toBe(true);
   });
@@ -64,11 +73,20 @@ describe('skipUnlessDockerless', () => {
     ).toBe(true);
   });
 
-  it('skips a hosted-linked eval', () => {
+  it('skips a hosted-linked eval because a Docker-less sandbox cannot link a project', () => {
     expect(
       skipUnlessDockerless({
         id: 'e',
         metadata: { ...dockerlessMetadata, hostedProject: true },
+      })
+    ).toBe(true);
+  });
+
+  it('skips a parked eval id', () => {
+    expect(
+      skipUnlessDockerless({
+        id: 'deploy-auth-001-push-config-change',
+        metadata: dockerlessMetadata,
       })
     ).toBe(true);
   });

@@ -26,14 +26,17 @@ import {
   readSuiteFilters,
 } from '../lib/cli-args.js';
 import {
-  collectResultFiles,
+  findResultPaths,
   loadExperimentMetadata,
   readPrompt,
+  readResultFiles,
   ROOT,
   type ExperimentMetadata,
   type PromptData,
+  type ResultFile,
 } from '../lib/result-files.js';
-import type { Span } from 'braintrust';
+import { type McpTrace, mcpTraceSchema } from '../harness/mcp-trace.js';
+import type { BraintrustState, Span } from 'braintrust';
 
 const rawArgs = process.argv.slice(2);
 const EXPERIMENT_FILTERS = readRepeatedFlag(rawArgs, 'experiment').map(
@@ -93,6 +96,7 @@ interface PendingRow {
   modelId?: string;
   modelProvider?: string;
   transcript: TranscriptPart[];
+  mcpTrace?: McpTrace;
   toolLabels: (string | undefined)[];
   metadata: Record<string, unknown>;
   metrics: Record<string, number>;
@@ -317,40 +321,88 @@ export function ciRunUrl() {
     : {};
 }
 
-async function collectRows(
+export function scheduleName() {
+  const value = process.env.EVAL_SCHEDULE_NAME?.trim();
+  return value ? { schedule_name: value } : {};
+}
+
+export function ciRunCreatedAt() {
+  const value = process.env.EVAL_CI_RUN_CREATED_AT?.trim();
+  if (!value) {
+    return {};
+  }
+  if (!z.iso.datetime().safeParse(value).success) {
+    throw new Error(
+      `EVAL_CI_RUN_CREATED_AT must be an ISO 8601 timestamp, got "${value}"`
+    );
+  }
+  return { ci_run_created_at: value };
+}
+
+async function* collectGroups(
   experimentMetadata: Map<string, ExperimentMetadata>
-): Promise<Map<string, ExperimentGroup>> {
-  const files = await collectResultFiles({
+): AsyncGenerator<ExperimentGroup> {
+  const paths = await findResultPaths({
     includeExperiment: (experiment) =>
       EXPERIMENT_FILTERS.length === 0 ||
       EXPERIMENT_FILTERS.includes(normalizeExperimentName(experiment)),
-    includeSuite: (suite) =>
-      SUITE_FILTERS.length === 0 || SUITE_FILTERS.includes(suite),
     includeEval: (evalId) =>
       EVAL_FILTERS.length === 0 || EVAL_FILTERS.includes(evalId),
-    onUnparseable: (sourcePath, message) =>
-      console.warn(`⚠️  skipping ${sourcePath}: ${message}`),
   });
-
   const promptCache = new Map<string, PromptData>();
-  // One Braintrust experiment per experiment file and suite.
-  const byExperiment = new Map<string, ExperimentGroup>();
-
-  for (const { result, sourcePath, absolutePath } of files) {
-    if (!promptCache.has(result.eval)) {
-      promptCache.set(result.eval, await readPrompt(result.eval));
+  const groups = new Map<
+    string,
+    { suite: EvalSuite; experiment: string; paths: typeof paths }
+  >();
+  for (const path of paths) {
+    if (!promptCache.has(path.evalId)) {
+      promptCache.set(path.evalId, await readPrompt(path.evalId));
     }
-    const promptData = promptCache.get(result.eval);
-    const suite = promptData?.suite ?? result.suite;
-    if (!suite) {
-      console.warn(`⚠️  skipping ${sourcePath}: eval has no suite`);
-      continue;
-    }
+    // Use the current prompt's suite when an eval has moved.
+    const suite = promptCache.get(path.evalId)?.suite ?? path.suite;
     if (SUITE_FILTERS.length && !SUITE_FILTERS.includes(suite)) {
       continue;
     }
+    const key = `${suite}/${path.experiment}`;
+    const group = groups.get(key) ?? {
+      suite,
+      experiment: path.experiment,
+      paths: [],
+    };
+    group.paths.push(path);
+    groups.set(key, group);
+  }
+  for (const [key, { suite, experiment, paths: groupPaths }] of groups) {
+    const files = readResultFiles(groupPaths, (sourcePath, message) =>
+      console.warn(`⚠️  skipping ${sourcePath}: ${message}`)
+    );
+    const rows = await loadExperimentRows(
+      files,
+      suite,
+      experimentMetadata.get(key),
+      promptCache
+    );
+    if (rows.length) {
+      yield { suite, experiment, rows };
+    }
+  }
+}
 
-    const meta = experimentMetadata.get(`${suite}/${result.experiment}`);
+async function loadExperimentRows(
+  files: AsyncIterable<ResultFile>,
+  suite: EvalSuite,
+  meta: ExperimentMetadata | undefined,
+  promptCache: Map<string, PromptData>
+): Promise<PendingRow[]> {
+  const rows: PendingRow[] = [];
+
+  for await (const { result, sourcePath, absolutePath } of files) {
+    const promptData = promptCache.get(result.eval);
+    if (!promptData && !result.suite) {
+      console.warn(`⚠️  skipping ${sourcePath}: eval has no suite`);
+      continue;
+    }
+
     const display = result.experimentDisplay ?? meta?.display;
     const durationMs =
       result.agentRunDurationMs ??
@@ -367,7 +419,7 @@ async function collectRows(
       'session-archive.tar.gz'
     );
 
-    const row: PendingRow = {
+    rows.push({
       evalId: result.eval,
       prompt: promptData?.prompt ?? '',
       agentReport:
@@ -378,6 +430,7 @@ async function collectRows(
       modelId: display?.modelId,
       modelProvider: display?.modelProvider,
       transcript,
+      mcpTrace: mcpTraceSchema.catch([]).parse(result.mcpTrace),
       toolLabels: toolLabels(result.toolCalls),
       sessionArchivePath: existsSync(sessionArchivePath)
         ? sessionArchivePath
@@ -431,18 +484,9 @@ async function collectRows(
             ? { startTime: endTime - durationMs / 1000, endTime }
             : {}
       ),
-    };
-
-    const key = `${suite}::${result.experiment}`;
-    const group = byExperiment.get(key) ?? {
-      experiment: result.experiment,
-      suite,
-      rows: [],
-    };
-    group.rows.push(row);
-    byExperiment.set(key, group);
+    });
   }
-  return byExperiment;
+  return rows;
 }
 
 /**
@@ -480,10 +524,110 @@ export interface SpanSink {
   end(args?: { endTime?: number }): unknown;
 }
 
+function agentStart(row: Pick<PendingRow, 'startTime' | 'mcpTrace'>) {
+  return row.mcpTrace?.length
+    ? Math.min(
+        row.startTime ?? Infinity,
+        ...row.mcpTrace.map((rpc) => rpc.start / 1000)
+      )
+    : row.startTime;
+}
+
+function logMcpTrace(parent: SpanSink, messages: McpTrace = []) {
+  const servers = new Map<string, McpTrace>();
+  for (const rpc of messages) {
+    const trace = servers.get(rpc.server);
+    if (trace) trace.push(rpc);
+    else servers.set(rpc.server, [rpc]);
+  }
+
+  let endTime: number | undefined;
+  for (const [server, trace] of servers) {
+    const shortName = server.replace(/-mcp$/, '') || server;
+    const label = servers.has(shortName) ? server : shortName;
+    endTime = latest(endTime, logMcpServer(parent, label, trace));
+  }
+  return endTime;
+}
+
+const failedToolResult = z.object({
+  isError: z.literal(true),
+  structuredContent: z.object({ error: z.string() }).nullish().catch(null),
+  content: z.array(z.unknown()).catch([]),
+});
+const textBlock = z.object({ type: z.literal('text'), text: z.string() });
+
+/** Keep the error summary short. The span output retains the full response. */
+function toolErrorMessage(result: unknown, name: string) {
+  const failure = failedToolResult.safeParse(result).data;
+  if (!failure) return;
+
+  const messages = [
+    failure.structuredContent?.error,
+    ...failure.content.map((block) => textBlock.safeParse(block).data?.text),
+  ];
+
+  for (const message of messages) {
+    const summary = message
+      ?.trim()
+      .split('\n', 1)[0]
+      .replace(/^(?:Error:\s*)+/, '')
+      .trim();
+    if (summary) return summary;
+  }
+
+  return `${name} failed`;
+}
+
+function logMcpServer(parent: SpanSink, label: string, trace: McpTrace) {
+  const group = parent.startSpan({
+    name: `MCP (${label})`,
+    type: 'task',
+    startTime: Math.min(...trace.map((rpc) => rpc.start)) / 1000,
+  });
+  for (const { server, from, request, response, start, end } of trace) {
+    // https://github.com/braintrustdata/braintrust-spec/blob/main/skills/instrumentation-spec/references/features/mcp-servers.md#span-model
+    const method = request.method;
+    const name =
+      method === 'tools/call' || method === 'prompts/get'
+        ? z.object({ name: z.string() }).safeParse(request.params).data?.name
+        : undefined;
+    const span = group.startSpan({
+      name: name ? `${method} ${name}` : method,
+      type: method === 'tools/call' ? 'tool' : 'function',
+      startTime: start / 1000,
+    });
+    const metadata: Record<string, unknown> = {
+      server,
+      from,
+      'mcp.method.name': method,
+    };
+    if (request.id != null) {
+      metadata['jsonrpc.request.id'] = String(request.id);
+      metadata.responseCaptured = response !== undefined;
+    }
+    if (method === 'tools/call' && name) metadata['gen_ai.tool.name'] = name;
+
+    const event: LogEvent = { input: request, output: response, metadata };
+    if (response?.error) {
+      event.error = JSON.stringify(response.error);
+    } else if (method === 'tools/call') {
+      const error = toolErrorMessage(response?.result, name ?? method);
+      if (error) event.error = error;
+    }
+
+    span.log(event);
+    span.end({ endTime: end / 1000 });
+  }
+  const endTime = Math.max(...trace.map((rpc) => rpc.end)) / 1000;
+  group.end({ endTime });
+  return endTime;
+}
+
 /**
  * Mirrors Braintrust's Claude Code tracing under the Eval() `task` span: one
  * LLM span per model request, with its tool calls as siblings, and the score
- * span as a sibling of `task`. Each LLM span's input is the conversation so
+ * span as a sibling of `execution`. Each LLM span's input is the conversation so
  * far, which is what the Thread view renders.
  * https://github.com/braintrustdata/braintrust-coding-agent-plugins/blob/c0346dcdb16ae9f136b3abf83efb6458191f9300/bt-daemon/src/translate/claude.rs#L1173-L1300
  * https://github.com/braintrustdata/braintrust-spec/blob/b068e39112e081e45b6070e035877f1e2e83f9b7/skills/instrumentation-spec/references/features/eval-spans.md#trace-shape
@@ -495,14 +639,16 @@ export interface SpanSink {
  * https://github.com/braintrustdata/braintrust-coding-agent-plugins/blob/c0346dcdb16ae9f136b3abf83efb6458191f9300/bt-daemon/src/translate/codex.rs#L929-L932
  *
  *   eval                      0s → 50s
- *   ├─ setup                  0s → 2s   CLI boot until it records the prompt
- *   ├─ task                   2s → 38s
- *   │  ├─ llm (text + Skill)  2s → 4s
- *   │  ├─ Skill               4s → 5s
- *   │  ├─ llm (Bash only)     5s → 8s
- *   │  ├─ Bash                8s → 31s
- *   │  └─ llm (text)         31s → 38s
- *   ├─ teardown              38s → 40s  CLI exit until `agent.run()` returns
+ *   ├─ execution              0s → 40s
+ *   │  ├─ setup               0s → 2s   CLI boot until it records the prompt
+ *   │  ├─ MCP (supabase)      1s → 31s  one group per HTTP MCP server
+ *   │  ├─ task                2s → 38s
+ *   │  │  ├─ llm              2s → 4s
+ *   │  │  ├─ Skill            4s → 5s
+ *   │  │  ├─ llm              5s → 8s
+ *   │  │  ├─ Bash             8s → 31s
+ *   │  │  └─ llm             31s → 38s
+ *   │  └─ teardown           38s → 40s  CLI exit until `agent.run()` returns
  *   └─ passed (score)        40s → 50s  workspace export, checks, judges
  *      └─ gpt-6-sol (llm)    44s → 48s  one per judge call
  *
@@ -523,6 +669,7 @@ export function logTranscript(
     | 'modelId'
     | 'modelProvider'
     | 'transcript'
+    | 'mcpTrace'
     | 'toolLabels'
     | 'startTime'
     | 'endTime'
@@ -531,6 +678,11 @@ export function logTranscript(
     | 'scoringEndTime'
   >
 ): void {
+  const execution = parent.startSpan({
+    name: 'execution',
+    type: 'function',
+    startTime: agentStart(row),
+  });
   const [first] = row.transcript;
   const promptTime =
     row.promptTime ??
@@ -547,15 +699,16 @@ export function logTranscript(
           firstTime ?? Infinity
         );
   if (row.startTime !== undefined && setupEnd !== undefined) {
-    const setup = parent.startSpan({
+    const setup = execution.startSpan({
       name: 'setup',
       type: 'task',
       startTime: row.startTime,
     });
     setup.end({ endTime: setupEnd });
   }
+  const mcpEnd = logMcpTrace(execution, row.mcpTrace);
   const taskStart = setupEnd ?? row.startTime;
-  const task = parent.startSpan({
+  const task = execution.startSpan({
     name: 'task',
     type: 'task',
     startTime: taskStart,
@@ -702,17 +855,18 @@ export function logTranscript(
   }
   task.end({ endTime: latestTime });
 
-  const agentEnd = latest(latestTime, row.agentEndTime);
+  const agentEnd = latest(latest(latestTime, row.agentEndTime), mcpEnd);
   if (row.agentEndTime !== undefined) {
-    const teardown = parent.startSpan({
+    const teardown = execution.startSpan({
       name: 'teardown',
       type: 'task',
       startTime: latestTime,
     });
     teardown.end({ endTime: agentEnd });
   }
+  execution.end({ endTime: agentEnd });
   const scoreStart =
-    row.agentEndTime === undefined ? (row.endTime ?? latestTime) : agentEnd;
+    row.agentEndTime === undefined ? latest(row.endTime, agentEnd) : agentEnd;
   // `purpose: 'scorer'` keeps judge cost out of Braintrust's preset cost charts.
   // https://braintrust.dev/docs/kb/total-llm-cost-preset-requirements#what-is-happening
   const scorer = parent.startSpan({
@@ -764,34 +918,44 @@ async function main() {
   }
 
   const experimentMetadata = await loadExperimentMetadata();
-  const byExperiment = await collectRows(experimentMetadata);
-  if (byExperiment.size === 0) {
-    console.log('No matching results to upload.');
-    return;
-  }
-
   const info = repoInfo();
   // Distinguishes repeated runs on the same branch.
   const runId = randomUUID();
   // Shared so every experiment in one upload carries the same time.
   const stamp = utcStamp(new Date());
 
-  if (DRY) {
-    for (const { experiment, suite, rows } of byExperiment.values()) {
+  const braintrust = DRY ? undefined : await import('braintrust');
+  let state: BraintrustState | undefined;
+  let publishError: { cause: unknown } | undefined;
+  const onFlushError = (cause: unknown) => {
+    publishError ??= { cause };
+  };
+  let matched = false;
+  let runUrl: string | undefined;
+  const failedExperiments: string[] = [];
+  // https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#adding-a-job-summary
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+
+  for await (const { experiment, suite, rows } of collectGroups(
+    experimentMetadata
+  )) {
+    matched = true;
+    if (!braintrust) {
       const evals = new Set(rows.map((row) => row.evalId)).size;
       console.log(
         `${suite}: ${experiment}: ${rows.length} row(s), ${evals} eval(s)`
       );
+      continue;
     }
-    return;
-  }
 
-  const { Attachment, init, flush } = await import('braintrust');
-  const uploaded: { name: string; url: string }[] = [];
-
-  for (const { experiment, suite, rows } of byExperiment.values()) {
+    state ??= await braintrust.loginToState({
+      disableSpanCache: true,
+      onFlushError,
+    });
     const meta = experimentMetadata.get(`${suite}/${experiment}`);
-    const bt = init({
+    const bt = braintrust.init({
+      state,
+      setCurrent: false,
       projectId,
       experiment: experimentName(experiment, suite, info?.commit, stamp),
       repoInfo: info,
@@ -811,14 +975,17 @@ async function main() {
         ...(info?.branch ? { branch: info.branch } : {}),
         ...prUrl(),
         ...ciRunUrl(),
+        ...ciRunCreatedAt(),
+        ...scheduleName(),
       },
     });
 
     for (const row of rows) {
+      const startTime = agentStart(row);
       const root = bt.startSpan({
         name: row.evalId,
         type: 'eval',
-        ...(row.startTime ? { startTime: row.startTime } : {}),
+        ...(startTime ? { startTime } : {}),
       });
       root.log({
         input: row.prompt,
@@ -828,7 +995,8 @@ async function main() {
           ...row.metadata,
           ...(row.sessionArchivePath
             ? {
-                session_archive: new Attachment({
+                session_archive: new braintrust.Attachment({
+                  state,
                   data: row.sessionArchivePath,
                   filename: 'session-archive.tar.gz',
                   contentType: 'application/gzip',
@@ -842,38 +1010,52 @@ async function main() {
       root.end(row.endTime ? { endTime: row.endTime } : undefined);
     }
 
+    await bt.flush();
+    if (publishError) {
+      const key = `${suite}/${experiment}`;
+      console.error(`❌ ${key}:`, publishError.cause);
+      failedExperiments.push(key);
+      publishError = undefined;
+      continue;
+    }
     const summary = await bt.summarize({ summarizeScores: false });
     console.log(`✅ ${summary.experimentName} → ${summary.experimentUrl}`);
-    if (summary.experimentUrl) {
-      uploaded.push({
-        name: summary.experimentName,
-        url: summary.experimentUrl,
-      });
+    if (!summary.experimentUrl) {
+      continue;
+    }
+    if (!runUrl) {
+      runUrl = runViewUrl(summary.experimentUrl, runId);
+      console.log(`🔗 Braintrust run → ${runUrl}`);
+      if (summaryPath) {
+        // Manual runs get PR_URLS from eval-refresh.yml's branch lookup.
+        const { pr_url } = prUrl();
+        const prUrls = pr_url
+          ? [pr_url]
+          : (process.env.PR_URLS?.split(' ').filter(Boolean) ?? []);
+        const lines = [
+          ...relatedPrLines(prUrls),
+          `**Braintrust experiments:** [(view all)](${runUrl})`,
+          '',
+          '',
+        ];
+        await appendFile(summaryPath, lines.join('\n'));
+      }
+    }
+    if (summaryPath) {
+      await appendFile(
+        summaryPath,
+        `- [${summary.experimentName}](${summary.experimentUrl})\n`
+      );
     }
   }
 
-  await flush();
-  const [first] = uploaded;
-  if (!first) {
-    return;
+  if (!matched) {
+    console.log('No matching results to upload.');
   }
-  const runUrl = runViewUrl(first.url, runId);
-  console.log(`🔗 All experiments in this run → ${runUrl}`);
-  // https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#adding-a-job-summary
-  if (process.env.GITHUB_STEP_SUMMARY) {
-    // Manual runs get PR_URLS from eval-refresh.yml's branch lookup.
-    const { pr_url } = prUrl();
-    const prUrls = pr_url
-      ? [pr_url]
-      : (process.env.PR_URLS?.split(' ').filter(Boolean) ?? []);
-    const lines = [
-      ...relatedPrLines(prUrls),
-      `**Braintrust experiments:** [(view all)](${runUrl})`,
-      '',
-      ...uploaded.map(({ name, url }) => `- [${name}](${url})`),
-      '',
-    ];
-    await appendFile(process.env.GITHUB_STEP_SUMMARY, lines.join('\n'));
+  if (failedExperiments.length) {
+    throw new Error(
+      `Failed to upload to Braintrust: ${failedExperiments.join(', ')}`
+    );
   }
 }
 
