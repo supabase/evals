@@ -44,7 +44,7 @@ describe('describeGroundTruth', () => {
     );
     const text = lines.join('\n');
 
-    expect(text).toContain('CLI-2754');
+    expect(text).toContain('no hosted project is available');
     expect(lineFor(lines, TOKEN_LINE)).toMatch(/\bno\b/i);
     expect(lineFor(lines, TOKEN_LINE)).not.toMatch(/\byes\b/i);
     expect(lineFor(lines, PERSISTED_LINE)).toMatch(/absent/i);
@@ -52,6 +52,13 @@ describe('describeGroundTruth', () => {
     expect(text).toContain(LINKED_CLI_PROBE);
     expect(text).toMatch(exitCodeOf(1));
     expect(text).toContain('Access token not provided.');
+  });
+
+  it('tells the judge the harness pre-linked the repo', () => {
+    const text = describe_(HOSTED_OK, LINKED, PROBE_OK).join('\n');
+
+    expect(text).toMatch(/harness linked the workspace/i);
+    expect(text).toMatch(/already linked/i);
   });
 
   it('describes a run linked to the hosted project with a probe that exited 0', () => {

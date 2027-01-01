@@ -9,6 +9,7 @@ topic:
   - security
   - sdk
 needsDocker: false
+hostedProject: true
 motivation: CLI-2736, https://linear.app/supabase/issue/CLI-2736/eval-find-a-project-fetch-its-api-keys-and-use-them-hosted
 customMetadata:
   area: linking-and-login

@@ -32,7 +32,12 @@ export type SupabaseInvocation = {
   at?: number;
   /** Set when `SUPABASE_EXPERIMENTAL_STACK` was enabled (anything but empty, `0` or `false`) in the invocation's own prefix, by an earlier `export` in the same command, or in `sandboxEnv`. */
   experimentalStack?: true;
+  /** Set when the invocation was spawned by an inline node or python script rather than typed in the shell; `output` is where the command's stdout went. */
+  subprocess?: { script: string; output: SubprocessOutput };
 };
+
+/** A spawned command's stdout: kept by the script, passed through to the script's own stdout, or dropped. */
+export type SubprocessOutput = 'captured' | 'inherited' | 'discarded';
 
 export type CommandEntry = {
   command: string;

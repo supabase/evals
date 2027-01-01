@@ -7,14 +7,12 @@ import { describe, expect, it } from 'vitest';
 import { type NavTree, scoreDocsNav } from './navigation.js';
 
 const DOCS = 'https://supabase.com/docs';
-const VARIANT = '?docs-ia-mvp-v1=option-1';
 const SSO = 'guides/platform/sso';
 const API_KEYS = 'guides/getting-started/api-keys';
-const ROTATE = 'guides/security/rotate-leaked-api-keys';
 const TASK = 'Set up Google Workspace sign-in for our Supabase dashboard.';
 
-const TODAY: NavTree = {
-  name: 'today',
+const TREE: NavTree = {
+  name: 'docs',
   root: {
     label: 'Supabase Docs',
     children: [
@@ -41,35 +39,11 @@ const TODAY: NavTree = {
   },
 };
 
-const OPTION_1: NavTree = {
-  name: 'option-1',
-  root: {
-    label: 'Supabase Docs',
-    children: [
-      {
-        label: 'Run and manage',
-        children: [
-          {
-            label: 'Team',
-            route: '/guides/platform/team',
-            children: [{ label: 'SSO', route: `/${SSO}` }],
-          },
-          {
-            label: 'Security',
-            route: '/guides/security',
-            children: [{ label: 'Rotate a leaked key', route: `/${ROTATE}` }],
-          },
-        ],
-      },
-    ],
-  },
-};
-
 function fakeTrees() {
   const requested: string[] = [];
   async function fetchTree(url: string) {
     requested.push(url);
-    return url.includes('option-1') ? OPTION_1 : TODAY;
+    return TREE;
   }
   return { fetchTree, requested };
 }
@@ -113,12 +87,10 @@ async function score(
   {
     judge = rejectAll,
     targets = [SSO],
-    controlTargets,
-  }: { judge?: Judge; targets?: string[]; controlTargets?: string[] } = {}
+  }: { judge?: Judge; targets?: string[] } = {}
 ) {
   return scoreDocsNav(context(toolCalls, judge), {
     targets,
-    controlTargets,
     task: TASK,
     fetchTree: fakeTrees().fetchTree,
   });
@@ -146,25 +118,17 @@ describe('scoreDocsNav', () => {
     });
   });
 
-  it("loads the tree for the run's variant from the docs it opened", async () => {
+  it('loads the tree from the origin of the docs it opened', async () => {
     const preview = 'https://docs-git-ia-nav-supabase.vercel.app/docs';
     const trees = fakeTrees();
-    const run = async (variant: string) =>
-      scoreDocsNav(
-        context([
-          opened(`${preview}${variant}`),
-          opened(`${preview}/${SSO}${variant}#configure`),
-        ]),
-        { targets: [SSO], task: TASK, fetchTree: trees.fetchTree }
-      );
-    const option1 = await run(VARIANT);
-    await run('');
+    const result = await scoreDocsNav(
+      context([opened(preview), opened(`${preview}/${SSO}#configure`)]),
+      { targets: [SSO], task: TASK, fetchTree: trees.fetchTree }
+    );
     expect(trees.requested).toEqual([
-      'https://docs-git-ia-nav-supabase.vercel.app/docs/nav-tree.json?docs-ia-mvp-v1=option-1',
       'https://docs-git-ia-nav-supabase.vercel.app/docs/nav-tree.json',
     ]);
-    expect(JSON.parse(option1.checks?.[0]?.notes ?? '')).toMatchObject({
-      variant: 'option-1',
+    expect(JSON.parse(result.checks?.[0]?.notes ?? '')).toMatchObject({
       reachedTarget: SSO,
       maxHops: 3,
     });
@@ -210,19 +174,13 @@ describe('scoreDocsNav', () => {
     expect(navigation.wrongTurns).toEqual(['guides/somewhere-else']);
   });
 
-  it("judges wrong turns against the variant's tree", async () => {
-    const viaManage = await navigationOf([
-      opened(`${DOCS}${VARIANT}`),
-      opened(`${DOCS}/guides/platform${VARIANT}`),
-      opened(`${DOCS}/${SSO}${VARIANT}`),
-    ]);
-    const viaTeam = await navigationOf([
-      opened(`${DOCS}${VARIANT}`),
-      opened(`${DOCS}/guides/platform/team${VARIANT}`),
-      opened(`${DOCS}/${SSO}${VARIANT}`),
-    ]);
-    expect(viaManage.wrongTurns).toEqual(['guides/platform']);
-    expect(viaTeam.noWrongTurns).toBe(true);
+  it('judges wrong turns against the docs tree', async () => {
+    const viaStart = await navigationOf(
+      pages('', 'guides/getting-started', SSO)
+    );
+    const viaManage = await navigationOf(pages('', 'guides/platform', SSO));
+    expect(viaStart.wrongTurns).toEqual(['guides/getting-started']);
+    expect(viaManage.noWrongTurns).toBe(true);
   });
 
   it('ignores pages opened after the target', async () => {
@@ -233,17 +191,6 @@ describe('scoreDocsNav', () => {
   it('has wrong turns when it never reaches a target', async () => {
     const navigation = await navigationOf(pages(''));
     expect(navigation.noWrongTurns).toBe(false);
-  });
-
-  it('accepts control targets only on control runs', async () => {
-    const options = { targets: [ROTATE], controlTargets: [API_KEYS] };
-    const control = await navigationOf(pages('', API_KEYS), options);
-    const option1 = await navigationOf(
-      [opened(`${DOCS}${VARIANT}`), opened(`${DOCS}/${API_KEYS}${VARIANT}`)],
-      options
-    );
-    expect(control).toMatchObject({ reached: true, noWrongTurns: true });
-    expect(option1.reached).toBe(false);
   });
 
   it('judges opened pages in order when no target matches', async () => {
@@ -451,7 +398,7 @@ function choosePage(id: string, url = TREE_URL) {
 
 async function treeNavigationOf(
   toolCalls: ToolCallRecord[],
-  options: { targets?: string[]; controlTargets?: string[] } = {}
+  options: { targets?: string[] } = {}
 ) {
   const result = await score(toolCalls, options);
   return { result, navigation: JSON.parse(result.checks?.[0]?.notes ?? '{}') };
@@ -516,33 +463,23 @@ describe('scoreDocsNav on a tree test', () => {
     });
   });
 
-  it("loads the variant's tree from the url the navigator reports", async () => {
-    const url = `${TREE_URL}?docs-ia-mvp-v1=option-1`;
+  it('loads the tree from the url the navigator reports', async () => {
+    const url = TREE_URL;
     const trees = fakeTrees();
     const result = await scoreDocsNav(
       context([
         openSection('root', url),
-        openSection('1'),
-        openSection('1.1'),
-        choosePage('1.1.1', url),
+        openSection('2'),
+        openSection('2.1'),
+        choosePage('2.1.1', url),
       ]),
       { targets: [SSO], task: TASK, fetchTree: trees.fetchTree }
     );
     expect(trees.requested).toEqual([url]);
     expect(JSON.parse(result.checks?.[0]?.notes ?? '')).toMatchObject({
-      variant: 'option-1',
       reached: true,
       noWrongTurns: true,
     });
-  });
-
-  it('accepts control targets only on control runs', async () => {
-    const options = { targets: [ROTATE], controlTargets: [API_KEYS] };
-    const { navigation } = await treeNavigationOf(
-      [openSection('root'), openSection('1'), choosePage('1.1')],
-      options
-    );
-    expect(navigation).toMatchObject({ reached: true, noWrongTurns: true });
   });
 
   it('counts a refused open as a click', async () => {

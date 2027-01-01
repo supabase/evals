@@ -22,7 +22,7 @@ describe('database', () => {
       '/v1/projects/db-proj/database/query',
       { query: 'SELECT body FROM todos' }
     );
-    expect(status).toBe(200);
+    expect(status).toBe(201);
     expect(data).toHaveLength(1);
     expect(data[0].body).toBe('hello');
   });
@@ -43,7 +43,7 @@ describe('database', () => {
       }
     );
 
-    expect(status).toBe(200);
+    expect(status).toBe(201);
     expect(data).toEqual([{ n: 1 }]);
   });
 
@@ -141,7 +141,7 @@ describe('database', () => {
       `,
       }
     );
-    expect(setup.status).toBe(200);
+    expect(setup.status).toBe(201);
 
     const { status, data } = await request<Array<{ id: number }>>(
       app,
@@ -151,7 +151,7 @@ describe('database', () => {
         query: `SELECT id FROM items ORDER BY embedding OPERATOR(extensions.<=>) '[1,0,0]' LIMIT 2;`,
       }
     );
-    expect(status).toBe(200);
+    expect(status).toBe(201);
     expect(data.map((row) => row.id)).toEqual([1, 3]);
   });
 

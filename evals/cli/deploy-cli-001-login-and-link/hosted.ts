@@ -1,13 +1,13 @@
 import type { CheckResult, LocalStackEvalContext } from '@supabase-evals/core';
 
-export const HOSTED_CHECK_NAME = 'a hosted project is available to link';
+export const HOSTED_CHECK_NAME = 'a hosted project is available';
 
 export type HostedFacts =
   | { ok: true; ref: string }
   | { ok: false; notes: string };
 
 const NO_HOSTED_PROJECT =
-  'no hosted project in CI until the staging org lands (CLI-2754): the run has nothing to link to';
+  'no hosted project is available to this run: the repo has nothing to be linked to';
 
 export function readHostedFacts(
   ctx: Pick<LocalStackEvalContext, 'hostedRef' | 'hostedMgmt'>

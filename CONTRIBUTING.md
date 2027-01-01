@@ -42,6 +42,8 @@ Reserve LLM-as-a-judge checks via `ctx.judge()` for semantic or free-form outcom
 
 Prefer building checks declaratively and returning the list in one place instead of accumulating checks within branching logic, so the list remains stable if one path fails.
 
+Make sure your scorer works as expected by writing tests in `EVAL.test.ts` alongside `EVAL.ts`. Wire them into the root `pnpm test` script if needed.
+
 ## Adding an experiment
 
 Add a `*.experiment.ts` file under `experiments/<suite>/` for the agent, model, and runtime setup you want to compare. Experiment discovery only scans this suite directory depth, so supporting files can live beside experiments or in nested directories. Reuse the base configs exported from `experiments/presets.ts` where they fit.
@@ -50,7 +52,7 @@ The suite folder decides which evals the experiment runs: `experiments/<suite>/`
 
 ## Testing MCP changes
 
-Evals run the MCP server on the host over HTTP (`--http`), and agents connect to it with a per-run token. By default it is built from the supabase/mcp commit pinned in `DEFAULT_MCP_REVISION` ([`packages/core/src/index.ts`](packages/core/src/index.ts)). Change that constant to move every experiment and interface to another commit.
+Evals run the MCP server on the host over HTTP (`--http`). Agents connect with a per-run token. By default, both MCP and CLI evals use `npx` to run the exact version of `@supabase/mcp-server-supabase` pinned in [platform-lite](packages/platform-lite/package.json).
 
 ### Run local changes
 
@@ -78,10 +80,10 @@ supabaseMcpServer({ revision: '<full MCP commit SHA>' })
 localStackRuntime({ mcpRevision: '<full MCP commit SHA>' })
 ```
 
-To run a published release instead, use `supabaseMcpServer({ version: '<npm version>' })`. It needs a release with `--http-token`.
+To test another npm release, use `supabaseMcpServer({ version: '<npm version>' })`. The release must support `--http-token` (0.22.0 or later). Set either `version` or `revision`, never both.
 
 > [!NOTE]
-> `SUPABASE_MCP_REPO_PATH` overrides `revision` on the machine running the eval.
+> `SUPABASE_MCP_REPO_PATH` overrides both the npm version and the Git revision on the machine running the eval.
 
 ## Testing CLI changes
 
@@ -138,9 +140,11 @@ For internal dashboards, see the [guide to reading eval results in Hex](https://
 
 ## Publishing the benchmark
 
-The [evals web app](https://supabase.com/evals) fetches benchmark results from Braintrust at build time. To publish a benchmark, refresh every experiment in `experiments/benchmark/` in CI, then update the pins and rationales in [publication.ts](apps/web/src/data/publication.ts).
+The [evals web app](https://supabase.com/evals) fetches benchmark results from Braintrust at build time. After refreshing scenarios in CI, update their Braintrust experiment IDs in [benchmark-pins.ts](apps/web/src/data/benchmark-pins.ts) for each affected model and skills setting. Keep model rationales in [publication.ts](apps/web/src/data/publication.ts).
 
-For local UI work with a partial run, temporarily keep only the uploaded experiment IDs and their rationales in the catalog and start the server with `EVALS_ALLOW_PARTIAL=1 pnpm web`.
+Use [changelog.ts](apps/web/src/data/changelog.ts) only for new or refreshed benchmark results. Group updates by date, newest first.
+
+For local UI work with a partial run, temporarily keep only the uploaded results in the manifest and start the server with `EVALS_ALLOW_PARTIAL=1 pnpm web`.
 
 ## Reviewing an eval
 
@@ -184,7 +188,7 @@ Common workflows:
 - **Add or change a CLI eval.** Add the scenario under `evals/cli/<id>/` (see [Adding an eval](#adding-an-eval)); set `needsDocker: false` in its `PROMPT.md` frontmatter if it can run without Docker, open a PR, and add the `run-evals-changed` label. Find the results in the workflow run summary.
 - **Refresh every CLI eval.** Dispatch the [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml) workflow on `main` with `suite: cli`. Find the results in the workflow run summary. Leave `cli_stable_version`/`cli_beta_version`/`cli_next_version` blank to resolve npm's latest dist-tags, or pin them to reproduce a specific run.
 - **Analyze results over time.** See [Consuming results](#consuming-results).
-- **Scheduled runs.** The CLI team's schedule calls [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml). Results go to Braintrust.
+- **Scheduled runs.** The CLI team's schedule calls [Refresh eval results](https://github.com/supabase/evals/actions/workflows/eval-refresh.yml). Results go to Braintrust. Each experiment carries `ci_run_created_at` (when GitHub created the workflow run) when the GitHub API lookup succeeds, and `schedule_name` (`daily` or `weekly`) only when the run was triggered by cron, not dispatched by hand. Each row carries the `cli_version` the installed binary reports.
   - Daily, 04:20 UTC: the six `codex-gpt-6-luna-cli-*` arms.
   - Weekly, other models on stable and next. See `.github/workflows/cli-eval-schedule.yml` for the schedule and experiment list.
   - Edit the cadence and experiment lists in `.github/workflows/cli-eval-schedule.yml`.

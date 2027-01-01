@@ -6,6 +6,7 @@
  */
 
 import type { AgentHarness } from '../../index.js';
+import type { ReasoningEffortLevel } from '../../eval-metadata.js';
 import { createCliAgent } from '../engine.js';
 import type { AgentDefinition } from '../types.js';
 import {
@@ -25,6 +26,8 @@ export function opencodeAgent(
   options: {
     /** Gateway model slug, `vendor/model` (e.g. `moonshotai/kimi-k3`). */
     model?: OpenCodeModel;
+    /** Must match a variant supported by the model in OpenCode. */
+    reasoningEffort?: ReasoningEffortLevel;
     /** Override the pinned CLI version. */
     cliVersion?: string;
   } = {}
@@ -32,6 +35,7 @@ export function opencodeAgent(
   const model = options.model ?? DEFAULT_OPENCODE_MODEL;
   return createCliAgent(createOpencodeRunner(model), opencodeParser, {
     model,
+    reasoningEffort: options.reasoningEffort,
     cliVersion: options.cliVersion,
   });
 }

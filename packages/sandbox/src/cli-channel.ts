@@ -16,7 +16,7 @@ const NPM_PACKUMENT_URL = 'https://registry.npmjs.org/supabase';
 const NPM_INSTALL_V1_ACCEPT = 'application/vnd.npm.install-v1+json';
 
 // npm's beta dist-tag can carry a prerelease suffix like -rc.1, not just -beta.N.
-const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
+export const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
 
 // Only the -beta.N shape has a defined ordering the walk-back below can search.
 const BETA_SUFFIX_RE = /^\d+\.\d+\.\d+-beta\.\d+$/;

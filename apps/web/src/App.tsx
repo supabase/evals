@@ -1,5 +1,6 @@
 import { useQueryStates } from "nuqs"
 
+import { BenchmarkUpdates } from "@/components/benchmark-updates"
 import { EvalOverviewCards } from "@/components/eval-overview-cards"
 import { ExperimentRationale } from "@/components/experiment-rationale"
 import { PageContainer } from "@/components/page-container"
@@ -49,6 +50,7 @@ export function App() {
             </PageContainer>
             <PageContainer className="pb-24 md:pb-28">
               <ExperimentRationale />
+              <BenchmarkUpdates />
             </PageContainer>
             <SiteFooter />
           </>

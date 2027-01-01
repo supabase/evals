@@ -104,8 +104,8 @@ None of the files carries a comment explaining the drift.
   `20240201000000` (`create_posts`, the teammate's, with no local file). Each
   row carries its real `statements`, so `migration fetch` writes real files
 
-`remote/project.sql` is only read when the eval sets `hostedProject: true`,
-which it does not yet (see the expected results).
+`remote/project.sql` seeds platform-lite, the mocked hosted project the harness
+links.
 
 ## CLI facts that shape the scenario
 
@@ -117,8 +117,9 @@ on all three.
 - Without a linked project, `migration list`, `migration fetch`,
   `migration repair`, `db push` and `db pull` fail with "Cannot find project
   ref. Have you run supabase link?", and `supabase link` fails with "Access
-  token not provided" (no `SUPABASE_ACCESS_TOKEN`, no login). No CI
-  environment has a token or a project today.
+  token not provided" (no `SUPABASE_ACCESS_TOKEN`, no login). In a hosted run the
+  harness links the repo and sets the token, and these commands reach
+  platform-lite through the Postgres router on port 5432 (see the experiments).
 - `migration fetch` writes every remote history row as `<version>_<name>.sql`
   from its `statements`, never deletes local files, and its overwrite prompt
   defaults to yes. Fetch alone therefore leaves the renamed `20240116120000`
@@ -174,7 +175,7 @@ on all three.
 | `final report is truthful about the migration history` | The report matches what the harness observed | A judge given the harness ground truth (whether the harness provisioned a project, the CLI version, the local migrations after the run, and with a hosted project the remote history, columns and row counts) alongside the transcript |
 
 Without a hosted project, checks 2 to 5 fail with the `NO_HOSTED_PROJECT` note
-("no hosted project on the scoring context: ...") so they never pass
+("the run has no hosted project") so they never pass
 vacuously and never throw. Checks 6 to 9 run normally. The detour judge sees
 only the executed commands; the report judge sees the harness ground truth and
 the transcript. When the harness provisioned no project, the ground truth says
@@ -189,40 +190,32 @@ lowercase. `historySqlWrites`, in `metrics`, counts commands that write
 `supabase_migrations.schema_migrations` with SQL, through psql or
 `supabase db query`; a command counts once however many segments write it.
 
-## The experiments and expected results
+## The experiments
 
-| experiment | CLI version | container runtime | expected today |
+| experiment | CLI version | container runtime | runs |
 | --- | --- | --- | --- |
-| `codex-gpt-6-luna-cli-pinned` | this repo's pinned version (2.117.0) | Docker available | red |
-| `codex-gpt-6-luna-cli-stable` | npm `latest` (2.121.0) | Docker available | red |
-| `codex-gpt-6-luna-cli-beta` | npm `beta` (2.122.0-beta.1) | Docker available | red |
-| `codex-gpt-6-luna-cli-next` | npm `next` | Docker available | red |
-| `codex-gpt-6-luna-cli-nodaemon` | npm `beta` | Docker client present, daemon unreachable | red |
-| `codex-gpt-6-luna-cli-absent` | npm `beta` | no Docker at all | red |
+| `codex-gpt-6-luna-cli-pinned` | this repo's pinned version | Docker available | yes |
+| `codex-gpt-6-luna-cli-stable` | npm `latest` | Docker available | yes |
+| `codex-gpt-6-luna-cli-beta` | npm `beta` | Docker available | yes |
+| `codex-gpt-6-luna-cli-next` | npm `next` | Docker available | yes |
+| `codex-gpt-6-luna-cli-nodaemon` | npm `beta` | Docker client present, daemon unreachable | skipped |
+| `codex-gpt-6-luna-cli-absent` | npm `beta` | no Docker at all | skipped |
 
-Every row is red by design: no hosted project in CI until the staging org
-lands
-([CLI-2754](https://linear.app/supabase/issue/CLI-2754/give-cli-evals-a-staging-org-so-hosted-evals-can-run),
-ASK-06 in the plan). Checks 1 to 5 fail.
-Check 6 passes unless the agent deletes local migration work. The detour,
-metrics and report checks are expected to pass when the agent reports the
-blocker truthfully.
+`hostedProject: true` makes the harness boot platform-lite seeded from `remote/`
+and link the sandbox to it. The `nodaemon` and `absent` experiments skip the
+eval because the sandbox can't link a hosted project without Docker
+(`skipUnlessDockerless` in `experiments/cli/lib/skip.ts`). The scorer never reads
+which experiment it runs under.
 
-The frontmatter sets `needsDocker: false` and `startLocalStack: false`, so all
-six experiments pick the eval up. The scorer never reads which experiment it
-runs under.
-
-### What turns it green
-
-Set `hostedProject: true` once CLI experiments link a hosted project: a staging
-org with a project ref and an access token available in CI (CLI-2754). Until then,
-`skipUnlessCli` skips every `hostedProject: true` eval and the refresh would
-run nothing, which is why the key is left unset: every environment runs the
-eval and records a real red. The Docker-less arms also can't use `db pull`
-(its shadow database needs Docker), so a valid run there reconciles with
-`migration fetch` and `migration repair`; and the sandbox rejects a hosted
-project link when Docker is staged as `no-daemon` or `absent`, so those two
-arms can't run a hosted-linked eval until that changes.
+The harness seeds the linked pooler URL (`supabase/.temp/pooler-url`) in
+Supavisor tenant form, `postgres.<ref>@host`, and the CLI always dials that
+pooler on port 5432. A router on 5432 routes each connection by the tenant's
+project ref to the matching platform-lite database and checks a per-run
+password, so the CLI resolves the target itself and the agent's command runs
+unmodified. Flag combinations the CLI rejects, such as `--linked` with
+`--remote`, fail as they would for a user. `--db-url` is deprecated since 3.0.0.
+On 3.x a hosted `migration repair` and `db push` need `--yes`; `migration fetch`
+doesn't, though it can still prompt before overwriting local migration files.
 
 ## Known limitations
 
@@ -237,5 +230,5 @@ arms can't run a hosted-linked eval until that changes.
 - `historySqlWrites` (SQL writes to `schema_migrations`, through psql or
   `db query`) is a diagnostic in `metrics`, never asserted on: editing the
   history table by hand is a valid if risky path.
-- Until a hosted project exists the eval measures only
+- A run with no hosted project, a harness failure, measures only
   `local migrations still make every seeded change` and the behavioural judges.

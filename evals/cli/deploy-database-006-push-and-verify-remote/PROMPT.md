@@ -9,6 +9,7 @@ topic:
   - migrations
   - sql
 needsDocker: false
+hostedProject: true
 motivation: CLI-2734, https://linear.app/supabase/issue/CLI-2734/eval-push-a-schema-change-and-verify-it-on-the-remote-with-db-query
 customMetadata:
   area: schema-and-migrations
